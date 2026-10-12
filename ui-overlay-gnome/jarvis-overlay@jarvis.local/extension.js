@@ -76,9 +76,9 @@ export default class JarvisOverlay extends Extension {
     _construir() {
         this._raiz = new St.Widget({reactive: false, can_focus: false, track_hover: false, visible: false,
             layout_manager: new Clutter.BinLayout(), name: 'jarvis-overlay'});
-        this._halo = new St.Widget({reactive: false, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this._icono = new St.Icon({reactive: false, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this._etq = new St.Label({reactive: false, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END,
+        this._halo = new St.Widget({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+        this._icono = new St.Icon({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+        this._etq = new St.Label({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END,
             style: 'font-weight:600;font-size:13px;color:#E6FBFF;text-shadow:0 0 6px #00D4FF;'});
         this._raiz.add_child(this._halo); this._raiz.add_child(this._icono); this._raiz.add_child(this._etq);
         Main.layoutManager.uiGroup.add_child(this._raiz);   // sobre window_group: encima de cualquier ventana, todos los workspaces

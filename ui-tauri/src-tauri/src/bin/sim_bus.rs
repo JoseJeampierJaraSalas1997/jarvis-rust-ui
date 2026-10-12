@@ -17,11 +17,14 @@ fn main() {
     for c in l.incoming() {
         let Ok(mut c) = c else { continue };
         std::thread::spawn(move || {
+            let modulos = std::env::var("SIM_MODO").as_deref() == Ok("modulos");
             let mut sim = ui_core::Sim::new();
+            let mut simm = ui_core::SimModulos::new();
             let paso = Duration::from_millis(20);
             let mut prox = std::time::Instant::now();
             loop {
-                for m in sim.tick() { if c.write_all((m.to_string() + "\n").as_bytes()).is_err() { return; } }
+                let msgs = if modulos { simm.tick() } else { sim.tick() };
+                for m in msgs { if c.write_all((m.to_string() + "\n").as_bytes()).is_err() { return; } }
                 prox += paso;
                 std::thread::sleep(prox.saturating_duration_since(std::time::Instant::now()));
             }

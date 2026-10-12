@@ -32,7 +32,18 @@ fn main() {
         .setup(|app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };
-            if std::env::var("JARVIS_UI_SIM").as_deref() == Ok("1") {
+            if std::env::var("JARVIS_UI_SIM").as_deref() == Ok("modulos") {
+                eprintln!("modo simulado módulos 50 Hz");
+                std::thread::spawn(move || {
+                    let mut sim = SimModulos::new();
+                    let mut prox = Instant::now();
+                    loop {
+                        for m in sim.tick() { let t = mono_ns(); if let Ok(s) = parse_linea(&m.to_string()) { enviar(s, t); } }
+                        prox += Duration::from_millis(20);
+                        std::thread::sleep(prox.saturating_duration_since(Instant::now()));
+                    }
+                });
+            } else if std::env::var("JARVIS_UI_SIM").as_deref() == Ok("1") {
                 eprintln!("modo simulado 50 Hz");
                 std::thread::spawn(move || {
                     let mut sim = Sim::new();

@@ -1,0 +1,34 @@
+[org/gnome/shell]
+enabled-extensions=['jarvis-overlay@jarvis.local', 'jarvis-test-unsafe@jarvis.local']
+disable-user-extensions=false
+welcome-dialog-last-shown-version='999'
+last-selected-power-profile='performance'
+
+[org/gnome/shell/extensions/jarvis-overlay]
+socket-ruta='/home/jp_admin/jarvis-personal/rust-bench/ui-overlay-gnome/nested-test/run/jarvis/bus-v1-sim.sock'
+posicion='centro'
+tamano=200
+ocultar-tras-ms=0
+
+[org/gnome/desktop/app-folders]
+folder-children=['System', 'Utilities', 'YaST', 'Pardus']
+
+[org/gnome/desktop/app-folders/folders/System]
+name='X-GNOME-Shell-System.directory'
+translate=true
+apps=['nm-connection-editor.desktop', 'org.gnome.DejaDup.desktop', 'org.gnome.baobab.desktop', 'org.gnome.DiskUtility.desktop', 'im-config.desktop', 'org.gnome.Logs.desktop', 'org.gnome.Sysprof.desktop', 'org.gnome.tweaks.desktop']
+
+[org/gnome/desktop/app-folders/folders/Utilities]
+name='X-GNOME-Shell-Utilities.directory'
+translate=true
+apps=['org.gnome.Papers.desktop', 'org.gnome.FileRoller.desktop', 'org.gnome.font-viewer.desktop', 'org.gnome.Loupe.desktop', 'org.gnome.seahorse.Application.desktop']
+
+[org/gnome/desktop/app-folders/folders/YaST]
+name='suse-yast.directory'
+translate=true
+categories=['X-SuSE-YaST']
+
+[org/gnome/desktop/app-folders/folders/Pardus]
+name='X-Pardus-Apps.directory'
+translate=true
+categories=['X-Pardus-Apps']

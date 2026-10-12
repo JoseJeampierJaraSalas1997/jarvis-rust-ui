@@ -1,0 +1,7 @@
+# This file is created by ibus-daemon, please do not modify it.
+# This file allows processes on the machine to find the
+# ibus session bus with the below address.
+# If the IBUS_ADDRESS environment variable is set, it will
+# be used rather than this file.
+IBUS_ADDRESS=unix:path=/home/jp_admin/jarvis-personal/rust-bench/ui-overlay-gnome/nested-test/cache/ibus/dbus-g1fRlXK1,guid=b503ffd603f446791a11300c6acd7309
+IBUS_DAEMON_PID=396007

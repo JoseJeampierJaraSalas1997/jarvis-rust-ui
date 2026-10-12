@@ -168,8 +168,69 @@ mod tests {
         }
     }
     #[test]
+    fn sim_modulos_valido() {
+        let mut s = SimModulos::new();
+        for _ in 0..10 { for m in s.tick() { parse_linea(&m.to_string()).unwrap(); } }
+    }
+    #[test]
     fn sim_valido() {
         let mut s = Sim::new();
         for _ in 0..10 { for m in s.tick() { parse_linea(&m.to_string()).unwrap(); } }
     }
 }
+
+/// Simulador de los módulos de entrenamiento/prueba (PROPUESTA, nombres aún no en bus-v1.schema.json):
+/// mic.nivel 50 Hz, calibracion.*, estado.cambio, turno.resultado, enrolamiento.*. Ciclo de 30 s.
+pub struct SimModulos { seq: u64, t0: u64, fase: &'static str, turno: u64, enr: u32 }
+impl SimModulos {
+    pub fn new() -> Self { Self { seq: 0, t0: mono_ns(), fase: "", turno: 0, enr: 0 } }
+    fn ev(&mut self, nombre: &str, datos: Value) -> Value {
+        self.seq += 1;
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        json!({"v":1,"tipo":"evento","nombre":nombre,"ts":ts,"seq":self.seq,"datos":datos})
+    }
+    pub fn tick(&mut self) -> Vec<Value> {
+        let ahora = mono_ns(); let t = (ahora - self.t0) as f64 / 1e9; let c = t % 30.0; let mut o = vec![];
+        let fase = if c < 8.0 { "mic" } else if c < 18.0 { "turno" } else { "enrol" };
+        let voz = (0.5 + 0.5 * (t * 1.7).sin()).powi(3);
+        let rms = (0.02 + 0.6 * voz * (0.7 + 0.3 * (t * 23.0).sin())).clamp(0.0, 1.0);
+        let pico = (rms * 1.4).min(1.0);
+        let db = 20.0 * rms.max(1e-4).log10();
+        if fase != self.fase {
+            self.fase = fase;
+            match fase {
+                "mic" => o.push(self.ev("calibracion.inicio", json!({"sesion_id":"cal-1","duracion_ms":8000,"objetivo_dbfs":[-30.0,-12.0]}))),
+                "turno" => o.push(self.ev("calibracion.resultado", json!({"sesion_id":"cal-1","ok":true,"ruido_dbfs":-52.3,"voz_dbfs":-18.4,"snr_db":33.9,"clip_pct":0.0,"umbral_vad":0.012,"ganancia_sugerida_db":0.0,"sim":true}))),
+                _ => { self.enr = 0; o.push(self.ev("enrolamiento.inicio", json!({"sesion_id":"enr-1","perfil":"jeampier","frases_total":5}))) }
+            }
+        }
+        // mic.nivel: siempre a 50 Hz durante las pruebas (el backend lo emite solo con una suscripción activa)
+        o.push(self.ev("mic.nivel", json!({"hz":50,"frames":[{"t_mono_ns":ahora,"rms":rms,"pico":pico,"dbfs":(db*10.0).round()/10.0,"vad":rms>0.05,"clip":false}]})));
+        if fase == "turno" {
+            let k = c - 8.0; let sub = k % 5.0;
+            let e = if sub < 1.5 { "escuchando" } else if sub < 2.5 { "pensando" } else if sub < 4.5 { "hablando" } else { "inactivo" };
+            let clave = (k / 5.0) as u64;
+            if sub < 0.02 { self.turno += 1; o.push(self.ev("estado.cambio", json!({"estado":"escuchando","modo": if clave % 2 == 0 {"ptt"} else {"oneshot"},"motivo":"sim"}))); }
+            if (sub - 1.5).abs() < 0.011 { o.push(self.ev("estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}))); }
+            if (sub - 2.5).abs() < 0.011 { o.push(self.ev("estado.cambio", json!({"estado":"hablando","modo":"ptt","motivo":"sim"}))); }
+            if (sub - 4.5).abs() < 0.011 {
+                o.push(self.ev("estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"})));
+                let ok = self.turno % 4 != 0;
+                o.push(self.ev("turno.resultado", json!({"turno_id":format!("t-{}",self.turno),"modo": if clave % 2 == 0 {"ptt"} else {"oneshot"},
+                    "ok":ok,"transcripcion": if ok {"¿qué hora es?"} else {""},"motivo_fallo": if ok {Value::Null} else {json!("sin_voz")},
+                    "lat_ms":{"stt":180,"llm_primer_token":420,"tts_primer_audio":260,"total":980},"sim":true})));
+            }
+            let _ = e;
+        }
+        if fase == "enrol" {
+            let k = c - 18.0; let n = (k / 2.4) as u32;
+            if n > self.enr && self.enr < 5 {
+                self.enr += 1;
+                o.push(self.ev("enrolamiento.frase", json!({"sesion_id":"enr-1","indice":self.enr,"total":5,"texto":"Jarvis, abre el calendario","ok":true,"calidad":0.82,"motivo":Value::Null})));
+                if self.enr == 5 { o.push(self.ev("enrolamiento.fin", json!({"sesion_id":"enr-1","ok":true,"perfil":"jeampier","umbral_verificacion":0.71,"sim":true}))); }
+            }
+        }
+        o
+    }
+}
+impl Default for SimModulos { fn default() -> Self { Self::new() } }

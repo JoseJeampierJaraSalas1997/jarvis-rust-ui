@@ -1,0 +1,58 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Jarvis · Entrenamiento y prueba (mock)</title>
+<style>
+:root{--bg:#02050A;--tx:#E6FBFF;--a1:#00D4FF;--a2:#00E5B0;--a3:#0088FF;--urg:#FF6B4A;--warn:#E8B84A;--panel:rgba(4,14,24,.85);--line:rgba(0,212,255,.25)}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:"Rajdhani","Exo 2",sans-serif}
+h1{font-family:"Orbitron",sans-serif;letter-spacing:.2em;font-size:13px;opacity:.7;margin:14px 18px}
+main{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:0 18px 18px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-height:420px;display:flex;flex-direction:column;gap:10px}
+h2{margin:0;font-size:12px;letter-spacing:.2em;font-family:"IBM Plex Mono",monospace;opacity:.8}
+canvas{width:100%;height:150px;background:#000a;border-radius:6px}
+.big{font:600 28px "IBM Plex Mono",monospace}.mut{opacity:.65;font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border:1px solid var(--a1);border-radius:999px;font-weight:700}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--a1);box-shadow:0 0 10px var(--a1)}
+table{width:100%;border-collapse:collapse;font:12px "IBM Plex Mono",monospace}td,th{padding:3px 4px;border-bottom:1px solid #0ff1;text-align:left}
+.ok{color:var(--a2)}.ko{color:var(--urg)}.steps{display:flex;gap:6px}.steps i{flex:1;height:10px;border-radius:5px;background:#0ff2}.steps i.on{background:var(--a2);box-shadow:0 0 8px var(--a2)}
+.tag{font-size:10px;color:var(--warn)}
+</style></head><body>
+<h1>JARVIS · ENTRENAMIENTO Y PRUEBA <span class="tag">MOCK · datos simulados</span></h1>
+<main>
+<section id="mic"><h2>1 · PRUEBA DE MICRÓFONO</h2>
+ <canvas id="vu" width="600" height="300"></canvas>
+ <div><span class="big" id="db">-∞</span> <span class="mut">dBFS · pico <b id="pk">–</b> · VAD <b id="vad">–</b></span></div>
+ <div class="mut">Zona objetivo: <b id="obj">–</b></div>
+ <div id="cal" class="mut">Calibración: esperando…</div></section>
+<section id="turnos"><h2>2 · PRUEBA PTT / ONE-SHOT</h2>
+ <div><span class="pill"><span class="dot" id="edot"></span><span id="est">inactivo</span></span> <span class="mut" id="modo"></span></div>
+ <table><thead><tr><th>turno</th><th>modo</th><th>resultado</th><th>total ms</th></tr></thead><tbody id="tt"></tbody></table>
+ <div class="mut" id="ult"></div></section>
+<section id="enr"><h2>3 · ENROLAMIENTO DE VOZ</h2>
+ <div class="steps" id="steps"></div>
+ <div class="big" id="frase">—</div>
+ <div class="mut" id="enrst">Esperando sesión…</div></section>
+</main>
+<script>
+const T=window.__TAURI__,$=id=>document.getElementById(id);
+const COL={inactivo:'#00D4FF',escuchando:'#00E5B0',pensando:'#0088FF',hablando:'#00D4FF',urgente:'#FF6B4A',pausado:'#7a8a99',error:'#E8B84A'};
+let hist=new Array(150).fill(0),pk=0,objetivo=[-30,-12],total=5;
+const vu=$('vu'),g=vu.getContext('2d');
+function dibujar(){const W=vu.width,H=vu.height;g.clearRect(0,0,W,H);
+ const y=d=>H-(Math.max(-60,Math.min(0,d))+60)/60*H;
+ g.fillStyle='rgba(0,229,176,.10)';g.fillRect(0,y(objetivo[1]),W,y(objetivo[0])-y(objetivo[1]));
+ g.strokeStyle='#00D4FF';g.lineWidth=2;g.beginPath();hist.forEach((d,i)=>{const x=i/(hist.length-1)*W;i?g.lineTo(x,y(d)):g.moveTo(x,y(d))});g.stroke();
+ g.fillStyle='#E8B84A';g.fillRect(0,y(pk)-1,W,2);requestAnimationFrame(dibujar);}
+requestAnimationFrame(dibujar);
+function ev({payload:{sobre:s}}){const d=s.datos||{};
+ switch(s.nombre){
+ case 'mic.nivel':{const f=d.frames.at(-1);hist.push(f.dbfs);hist.shift();pk=Math.max(pk-0.3,20*Math.log10(Math.max(f.pico,1e-4)));
+   $('db').textContent=f.dbfs.toFixed(1);$('pk').textContent=pk.toFixed(1);$('vad').textContent=f.vad?'sí':'no';break;}
+ case 'calibracion.inicio':objetivo=d.objetivo_dbfs;$('obj').textContent=`${objetivo[0]} … ${objetivo[1]} dBFS`;$('cal').textContent='Calibración: habla con normalidad 8 s…';break;
+ case 'calibracion.resultado':$('cal').innerHTML=`Calibración: <b class="${d.ok?'ok':'ko'}">${d.ok?'OK':'revisar'}</b> · ruido ${d.ruido_dbfs} dBFS · voz ${d.voz_dbfs} dBFS · SNR ${d.snr_db} dB · clip ${d.clip_pct}%`;break;
+ case 'estado.cambio':$('est').textContent=d.estado;$('modo').textContent=d.modo?('modo '+d.modo):'';$('edot').style.background=COL[d.estado];$('edot').style.boxShadow='0 0 10px '+COL[d.estado];break;
+ case 'turno.resultado':{const r=document.createElement('tr');r.innerHTML=`<td>${d.turno_id}</td><td>${d.modo}</td><td class="${d.ok?'ok':'ko'}">${d.ok?'✓ '+d.transcripcion:'✗ '+d.motivo_fallo}</td><td>${d.lat_ms?.total??'–'}</td>`;
+   $('tt').prepend(r);while($('tt').children.length>8)$('tt').lastChild.remove();
+   $('ult').textContent=d.lat_ms?`STT ${d.lat_ms.stt} · LLM 1er token ${d.lat_ms.llm_primer_token} · TTS 1er audio ${d.lat_ms.tts_primer_audio} ms (simulado)`:'';break;}
+ case 'enrolamiento.inicio':total=d.frases_total;$('steps').innerHTML='<i></i>'.repeat(total);$('enrst').textContent=`Perfil ${d.perfil}: lee ${total} frases`;$('frase').textContent='—';break;
+ case 'enrolamiento.frase':$('steps').children[d.indice-1]?.classList.add('on');$('frase').textContent=`«${d.texto}»`;$('enrst').textContent=`Frase ${d.indice}/${d.total} · calidad ${d.calidad}`;break;
+ case 'enrolamiento.fin':$('enrst').innerHTML=d.ok?`<b class="ok">Perfil ${d.perfil} enrolado</b> · umbral ${d.umbral_verificacion}`:`<b class="ko">Falló</b>`;break;}}
+if(T)T.event.listen('bus',ev);
+</script></body></html>
