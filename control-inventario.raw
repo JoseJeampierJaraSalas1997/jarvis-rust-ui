@@ -1,0 +1,138 @@
+## sesion
+XDG_SESSION_TYPE=wayland DESKTOP=ubuntu:GNOME
+GNOME Shell 50.1
+(eval):5: command not found: mutter
+(eval):5: no matches found: libmutter-*
+Ubuntu 26.04.1 LTS
+## portales
+xdg-desktop-portal	1.21.1+ds-1ubuntu3.1
+xdg-desktop-portal-backend	
+xdg-desktop-portal-gnome	50.0-0ubuntu1
+xdg-desktop-portal-gtk	1.15.3-2ubuntu1
+xdg-desktop-portal-kde	
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Account             interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Background          interface -                 -            -
+.version                                   property  u                 2            emits-change
+org.freedesktop.portal.Camera              interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Clipboard           interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.DynamicLauncher     interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Email               interface -                 -            -
+.version                                   property  u                 4            emits-change
+org.freedesktop.portal.FileChooser         interface -                 -            -
+.version                                   property  u                 4            emits-change
+org.freedesktop.portal.GameMode            interface -                 -            -
+.version                                   property  u                 4            emits-change
+org.freedesktop.portal.GlobalShortcuts     interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Inhibit             interface -                 -            -
+.version                                   property  u                 3            emits-change
+org.freedesktop.portal.InputCapture        interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Location            interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.MemoryMonitor       interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.NetworkMonitor      interface -                 -            -
+.GetAvailable                              method    -                 b            -
+.version                                   property  u                 3            emits-change
+org.freedesktop.portal.Notification        interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.OpenURI             interface -                 -            -
+.version                                   property  u                 5            emits-change
+org.freedesktop.portal.PowerProfileMonitor interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Print               interface -                 -            -
+.version                                   property  u                 4            emits-change
+org.freedesktop.portal.ProxyResolver       interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Realtime            interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.RemoteDesktop       interface -                 -            -
+.AvailableDeviceTypes                      property  u                 7            emits-change
+.version                                   property  u                 2            emits-change
+org.freedesktop.portal.ScreenCast          interface -                 -            -
+.AvailableCursorModes                      property  u                 7            emits-change
+.AvailableSourceTypes                      property  u                 7            emits-change
+.version                                   property  u                 5            emits-change
+org.freedesktop.portal.Screenshot          interface -                 -            -
+.version                                   property  u                 2            emits-change
+org.freedesktop.portal.Secret              interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Settings            interface -                 -            -
+.version                                   property  u                 2            emits-change
+org.freedesktop.portal.Trash               interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Usb                 interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.Wallpaper           interface -                 -            -
+.version                                   property  u                 1            emits-change
+org.freedesktop.portal.WebExtensions       interface -                 -            -
+.version                                   property  u                 1            emits-change
+RemoteDesktop version: u 2
+ScreenCast version: u 5
+GlobalShortcuts version: u 1
+InputCapture version: u 1
+RD AvailableDeviceTypes: u 7
+SC AvailableSourceTypes: u 7
+SC AvailableCursorModes: u 7
+IC SupportedCapabilities: u 15
+## libei
+	liboeffis.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/liboeffis.so.1
+	libeis.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libeis.so.1
+	libei.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libei.so.1
+ii  libei1:amd64                                    1.5.0-3                                     amd64        Emulated Input client library
+ii  libeis1:amd64                                   1.5.0-3                                     amd64        Emulated Input server library
+ii  liboeffis1:amd64                                1.5.0-3                                     amd64        RemoteDesktop portal DBus helper library
+## ydotool
+crw-rw----+ 1 root root 10, 223 Oct 12 09:05 /dev/uinput
+uid=1000(jp_admin) gid=1000(jp_admin) groups=1000(jp_admin),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users),111(lpadmin),114(lxd),972(ollama),973(docker)
+## atspi
+:1.40                                          38249 gsd-a11y-settin jp_admin :1.40         user@1000.service -       -
+org.a11y.Bus                                   38155 at-spi-bus-laun jp_admin :1.28         user@1000.service -       -
+org.freedesktop.a11y.Manager                   38107 gnome-shell     jp_admin :1.26         user@1000.service -       -
+org.gnome.SettingsDaemon.A11ySettings          38249 gsd-a11y-settin jp_admin :1.40         user@1000.service -       -
+false
+s "unix:path=/run/user/1000/at-spi/bus,guid=d7202454c0b8774dc24ca7826acce910"
+## shell/mutter names
+org.gnome.Mutter.ColorManager
+org.gnome.Mutter.DisplayConfig
+org.gnome.Mutter.IdleMonitor
+org.gnome.Mutter.InputCapture
+org.gnome.Mutter.InputMapping
+org.gnome.Mutter.RemoteDesktop
+org.gnome.Mutter.ScreenCast
+org.gnome.Mutter.ServiceChannel
+org.gnome.Mutter.X11
+org.gnome.Shell
+org.gnome.Shell.AudioDeviceSelection
+org.gnome.Shell.Brightness
+org.gnome.Shell.CalendarServer
+org.gnome.Shell.Extensions
+org.gnome.Shell.HotplugSniffer
+org.gnome.Shell.Introspect
+org.gnome.Shell.Notifications
+org.gnome.Shell.ScreenShield
+org.gnome.Shell.Screencast
+org.gnome.Shell.Screenshot
+org.gnome.Shell.Wacom.PadOsd
+org.freedesktop.DBus.Introspectable interface -         -            -
+org.freedesktop.DBus.Peer           interface -         -            -
+org.freedesktop.DBus.Properties     interface -         -            -
+org.gnome.Mutter.RemoteDesktop      interface -         -            -
+.SupportedDeviceTypes               property  u         7            emits-change
+.Version                            property  i         1            emits-change
+i 1
+i 4
+## rust
+(eval):24: command not found: rustc
+(eval):24: command not found: cargo
+(eval):24: no existe el archivo o el directorio: /home/jp_admin/.cargo/bin/rustc
+## atajos
+['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom0/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom1/']
+/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom0/ | 'Jarvis PTT' | '<Super>space' | '/home/jp_admin/jarvis-personal/app/.venv/bin/jarvis-ctl ptt'
+/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom1/ | 'Jarvis escucha (manos libres)' | '<Control><Alt>j' | '/home/jp_admin/jarvis-personal/app/.venv/bin/jarvis-ctl escucha'

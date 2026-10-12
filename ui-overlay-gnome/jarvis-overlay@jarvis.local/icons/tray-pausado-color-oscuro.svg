@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><title>Jarvis tray · Micrófono en pausa · color-oscuro</title>
+<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><rect x="5" y="7" width="2" height="6" fill="#000"/><rect x="9" y="7" width="2" height="6" fill="#000"/></mask></defs><path d="M1 15V8a7 7 0 0 1 14 0v7z" fill="#F0A08C" mask="url(#m)"/>
+</svg>

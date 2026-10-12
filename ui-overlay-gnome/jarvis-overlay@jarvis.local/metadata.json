@@ -1,0 +1,8 @@
+{
+  "uuid": "jarvis-overlay@jarvis.local",
+  "name": "Jarvis Overlay",
+  "description": "Overlay siempre encima con el estado de Jarvis (escuchando/pensando/hablando) y reacción al RMS del TTS. Lee bus-v1 (Unix socket JSONL) con fallback D-Bus.",
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.jarvis-overlay",
+  "version": 1
+}
