@@ -10,10 +10,11 @@ export const TIPOS = {
   skill:    {nombre: 'Skill',    plural: 'Skills',    col: '#FFC24A', forma: 'rombo'},
   sesion:   {nombre: 'Sesión',   plural: 'Sesiones',  col: '#6FA8FF', forma: 'cuadro'},
   proyecto: {nombre: 'Proyecto', plural: 'Proyectos', col: '#B48CFF', forma: 'hex'},
+  tarea:    {nombre: 'Tarea',    plural: 'Tareas',    col: '#FF8A5B', forma: 'tri'},   // v1.4: delegaciones a Claude Code
 };
-const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto'];
+const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea'];
 // prioridad para mostrar etiqueta cuando no caben todas
-const PRIO = {proyecto: 0, dato: 1, skill: 2, sesion: 3};
+const PRIO = {proyecto: 0, tarea: 1, dato: 2, skill: 3, sesion: 4};
 const MAX_ETQ = 26;
 
 export function icono(forma, col) {
@@ -22,13 +23,14 @@ export function icono(forma, col) {
     rombo: '<path d="M6 1.5L10.5 6 6 10.5 1.5 6z"/>',
     cuadro: '<rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"/>',
     hex: '<path d="M6 1l4.3 2.5v5L6 11 1.7 8.5v-5z"/>',
+    tri: '<path d="M6 1.3L10.8 10H1.2z"/>',
     yo: '<circle cx="6" cy="6" r="4.5" fill="none" stroke-width="1.4"/><circle cx="6" cy="6" r="1.8"/>',
   }[forma];
   return `<svg class="gico" viewBox="0 0 12 12" aria-hidden="true" fill="${col}" stroke="${col}">${f}</svg>`;
 }
 const corta = (s) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > MAX_ETQ ? s.slice(0, MAX_ETQ - 1).trimEnd() + '…' : s; };
 
-export function iniciarGrafo({escena, cmd, panel, debug, log}) {
+export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
   const $ = (id) => document.getElementById(id);
   const capa = $('gcapa'), tip = $('gtip'), ley = $('gley'), vacio = $('gvacio'), resumen = $('gres');
   let g = null;                 // grafo normalizado (nodos, aristas, actualizado)
@@ -124,6 +126,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log}) {
     const lr = ley.hidden ? null : ley.getBoundingClientRect();
     const ocupado = [];
     if (lr) ocupado.push({x: lr.left - 6, y: lr.top - 6, w: lr.width + 12, h: lr.height + 12});
+    for (const o of (obstaculos && obstaculos()) || []) ocupado.push({x: o.left - 6, y: o.top - 6, w: o.width + 12, h: o.height + 12});
     // «yo»: debajo del núcleo
     if (yoEl) {
       const w = yoEl.offsetWidth, h = yoEl.offsetHeight;

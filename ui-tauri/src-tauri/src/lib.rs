@@ -136,6 +136,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             "memoria.cambio" => {
                 if !(s.datos.is_object() || s.datos.is_null()) { return Err("memoria.cambio con datos no objeto".into()); }
             }
+            // v1.4 — delegar desarrollo a Claude Code
+            n if n.starts_with("delegacion.") => { Delegacion::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -143,11 +145,13 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
 }
 
 /// Vías del router (`turno.intencion`, contrato app-v1 §v1.2). No se rechazan otras (ver `validar`).
-pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente"];
+/// v1.4 añade `delegar_desarrollo`.
+pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
-pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto"];
+/// v1.4 añade `tarea` (una por delegación a Claude Code).
+pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea"];
 /// Máximo de nodos que la UI dibuja (el resto se descarta al normalizar).
 pub const MAX_NODOS: usize = 400;
 
@@ -193,6 +197,232 @@ impl Grafo {
         }
         Ok(Grafo { nodos, aristas, actualizado: d.get("actualizado").cloned().unwrap_or(Value::Null), descartadas })
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// v1.4 — Delegar desarrollo a Claude Code (contrato app-v1 §v1.4). Solo se ejecuta tras un clic de Confirmar en la app.
+// ---------------------------------------------------------------------------------------------------------------
+/// Fases de `delegacion.progreso`.
+pub const FASES_DELEG: &[&str] = &["inicio", "herramienta", "texto", "fin"];
+/// Resultados de `delegacion.fin`.
+pub const RESULTADOS_DELEG: &[&str] = &["ok", "error", "cancelada", "tiempo_agotado"];
+/// Tipos de destino de una delegación.
+pub const TIPOS_DESTINO: &[&str] = &["nuevo", "existente"];
+/// Tipos de `proyectos.listar`.
+pub const TIPOS_PROYECTO: &[&str] = &["repo", "jarvis"];
+/// Tope de la instrucción (caracteres) en la solicitud y en la edición del usuario.
+pub const MAX_INSTRUCCION: usize = 20_000;
+/// Herramientas permitidas / prohibidas a Claude Code (contrato §v1.4.5; el simulador y el bus falso las usan).
+pub const PERMITIDOS_DELEG: &[&str] = &["Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git log:*)", "Bash(ls:*)", "Bash(mkdir:*)",
+    "Bash(python3:*)", "Bash(python:*)", "Bash(pytest:*)", "Bash(uv:*)", "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(cargo:*)"];
+pub const PROHIBIDOS_DELEG: &[&str] = &["Bash(git push:*)", "Bash(git merge:*)", "Bash(git rebase:*)", "Bash(git reset:*)", "Bash(git checkout:*)",
+    "Bash(sudo:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(rm -rf:*)", "Bash(systemctl:*)"];
+
+fn d_txt<'a>(d: &'a Value, k: &str, ctx: &str) -> Result<&'a str, String> {
+    d.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("{ctx} sin {k} (texto)"))
+}
+/// Texto obligatorio no vacío (tras recortar) y de como mucho `max` caracteres.
+fn d_txt_lleno<'a>(d: &'a Value, k: &str, ctx: &str, max: usize) -> Result<&'a str, String> {
+    let t = d_txt(d, k, ctx)?;
+    if t.trim().is_empty() { return Err(format!("{ctx} {k} vacío")); }
+    if t.chars().count() > max { return Err(format!("{ctx} {k} de más de {max} caracteres")); }
+    Ok(t)
+}
+fn d_opt_txt<'a>(d: &'a Value, k: &str, ctx: &str) -> Result<Option<&'a str>, String> {
+    match d.get(k) { None | Some(Value::Null) => Ok(None), Some(v) => v.as_str().map(Some).ok_or_else(|| format!("{ctx} {k} no es texto")) }
+}
+/// Nombre de rama git razonable (sin espacios, `..`, `~^:?*[\`, ni empezar por `-` o `/`).
+pub fn rama_valida(r: &str) -> bool {
+    !r.is_empty() && r.len() <= 200 && !r.starts_with(['-', '/']) && !r.ends_with(['/', '.']) && !r.contains("..") && !r.contains("//")
+        && !r.ends_with(".lock") && r.chars().all(|c| c.is_ascii_graphic() && !"~^:?*[\\".contains(c))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DestinoDeleg { pub tipo: String, pub ruta: String,
+                          #[serde(skip_serializing_if = "Option::is_none")] pub repo: Option<String>, pub rama: String }
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PermisosDeleg { pub permitidos: Vec<String>, pub prohibidos: Vec<String> }
+/// `delegacion.solicitud`: Jarvis preparó una tarea de desarrollo y espera la confirmación del usuario.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolicitudDeleg { pub solicitud_id: String, pub nonce: String, pub titulo: String, pub instruccion: String,
+                            pub destino: DestinoDeleg, pub permisos: PermisosDeleg, pub caduca_ts: f64 }
+impl SolicitudDeleg {
+    pub fn desde(d: &Value) -> Result<SolicitudDeleg, String> {
+        let c = "delegacion.solicitud";
+        let solicitud_id = d_txt_lleno(d, "solicitud_id", c, 200)?.to_string();
+        let nonce = d_txt_lleno(d, "nonce", c, 512)?.to_string();
+        let titulo = d_txt_lleno(d, "titulo", c, 300)?.trim().to_string();
+        let instruccion = d_txt_lleno(d, "instruccion", c, MAX_INSTRUCCION)?.to_string();
+        let de = d.get("destino").filter(|v| v.is_object()).ok_or(format!("{c} sin destino (objeto)"))?;
+        let tipo = d_txt(de, "tipo", "destino")?;
+        if !TIPOS_DESTINO.contains(&tipo) { return Err(format!("{c} destino.tipo inválido {tipo}")); }
+        let ruta = d_txt_lleno(de, "ruta", "destino", 4096)?.to_string();
+        let repo = d_opt_txt(de, "repo", "destino")?.filter(|r| !r.trim().is_empty()).map(String::from);
+        let rama = d_txt(de, "rama", "destino")?;
+        if !rama_valida(rama) { return Err(format!("{c} destino.rama inválida {rama:?}")); }
+        let pe = d.get("permisos").filter(|v| v.is_object()).ok_or(format!("{c} sin permisos (objeto)"))?;
+        let lista = |k: &str| -> Result<Vec<String>, String> {
+            let a = pe.get(k).and_then(|v| v.as_array()).ok_or(format!("{c} permisos.{k} no es una lista"))?;
+            if a.len() > 200 { return Err(format!("{c} permisos.{k} con más de 200 entradas")); }
+            a.iter().map(|x| x.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 300).map(String::from)
+                .ok_or(format!("{c} permisos.{k} con una entrada que no es texto"))).collect()
+        };
+        let permisos = PermisosDeleg { permitidos: lista("permitidos")?, prohibidos: lista("prohibidos")? };
+        let caduca_ts = d.get("caduca_ts").and_then(|v| v.as_f64()).filter(|x| *x > 0.0 && x.is_finite()).ok_or(format!("{c} sin caduca_ts (ts > 0)"))?;
+        Ok(SolicitudDeleg { solicitud_id, nonce, titulo, instruccion, destino: DestinoDeleg { tipo: tipo.into(), ruta, repo, rama: rama.into() }, permisos, caduca_ts })
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CommitDeleg { pub sha: String, pub mensaje: String }
+/// `delegacion.fin`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FinDeleg { pub delegacion_id: String, pub resultado: String, pub resumen: String, pub rama: String, pub ruta: String,
+                      pub commits: Vec<CommitDeleg>, pub archivos_cambiados: u64, pub duracion_s: f64 }
+impl FinDeleg {
+    pub fn desde(d: &Value) -> Result<FinDeleg, String> {
+        let c = "delegacion.fin";
+        let delegacion_id = d_txt_lleno(d, "delegacion_id", c, 200)?.to_string();
+        let resultado = d_txt(d, "resultado", c)?;
+        if !RESULTADOS_DELEG.contains(&resultado) { return Err(format!("{c} resultado inválido {resultado}")); }
+        let resumen = d_txt(d, "resumen", c)?.to_string();
+        let rama = d_txt(d, "rama", c)?.to_string();
+        let ruta = d_txt(d, "ruta", c)?.to_string();
+        let cs = d.get("commits").and_then(|v| v.as_array()).ok_or(format!("{c} sin commits (lista)"))?;
+        if cs.len() > 1000 { return Err(format!("{c} con más de 1000 commits")); }
+        let commits = cs.iter().enumerate().map(|(i, x)| {
+            let sha = x.get("sha").and_then(|v| v.as_str()).filter(|s| (4..=64).contains(&s.len()) && s.chars().all(|ch| ch.is_ascii_hexdigit()))
+                .ok_or(format!("{c} commit {i} con sha inválido"))?;
+            let mensaje = x.get("mensaje").and_then(|v| v.as_str()).ok_or(format!("{c} commit {i} sin mensaje"))?;
+            Ok(CommitDeleg { sha: sha.to_lowercase(), mensaje: mensaje.into() })
+        }).collect::<Result<Vec<_>, String>>()?;
+        let archivos_cambiados = d.get("archivos_cambiados").and_then(|v| v.as_u64()).ok_or(format!("{c} sin archivos_cambiados (entero >= 0)"))?;
+        let duracion_s = d.get("duracion_s").and_then(|v| v.as_f64()).filter(|x| *x >= 0.0 && x.is_finite()).ok_or(format!("{c} sin duracion_s (>= 0)"))?;
+        Ok(FinDeleg { delegacion_id, resultado: resultado.into(), resumen, rama, ruta, commits, archivos_cambiados, duracion_s })
+    }
+}
+/// Eventos `delegacion.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Delegacion {
+    Solicitud(SolicitudDeleg),
+    Progreso { delegacion_id: String, fase: String, herramienta: Option<String>, detalle: Option<String> },
+    Fin(FinDeleg),
+}
+impl Delegacion {
+    /// Valida e interpreta un `delegacion.*` del contrato; `Ok(None)` si es otro evento.
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<Delegacion>, String> {
+        Ok(Some(match nombre {
+            "delegacion.solicitud" => Delegacion::Solicitud(SolicitudDeleg::desde(d)?),
+            "delegacion.progreso" => {
+                let c = "delegacion.progreso";
+                let id = d_txt_lleno(d, "delegacion_id", c, 200)?.to_string();
+                let fase = d_txt(d, "fase", c)?;
+                if !FASES_DELEG.contains(&fase) { return Err(format!("{c} fase inválida {fase}")); }
+                Delegacion::Progreso { delegacion_id: id, fase: fase.into(), herramienta: d_opt_txt(d, "herramienta", c)?.map(String::from),
+                                       detalle: d_opt_txt(d, "detalle", c)?.map(String::from) }
+            }
+            "delegacion.fin" => Delegacion::Fin(FinDeleg::desde(d)?),
+            _ => return Ok(None),
+        }))
+    }
+    pub fn desde(s: &Sobre) -> Option<Delegacion> {
+        if s.tipo != "evento" { return None; }
+        Delegacion::validar(&s.nombre, &s.datos).ok().flatten()
+    }
+}
+
+/// Datos de `delegacion.responder` que manda la webview, revisados antes de salir al bus: solo los campos del contrato,
+/// `nonce` presente, `aprobado` booleano; con aprobación, la instrucción editada (1..MAX_INSTRUCCION) y el destino
+/// (`existente` exige `repo`). Nunca se inventa una aprobación: sin `aprobado:true` explícito se manda `false`.
+pub fn validar_responder(d: &Value) -> Result<Value, String> {
+    let c = "delegacion.responder";
+    let id = d_txt_lleno(d, "solicitud_id", c, 200)?;
+    let nonce = d_txt_lleno(d, "nonce", c, 512)?;
+    let aprobado = d.get("aprobado").and_then(|v| v.as_bool()).ok_or(format!("{c} sin aprobado (bool)"))?;
+    let mut o = json!({"solicitud_id": id, "nonce": nonce, "aprobado": aprobado});
+    if !aprobado { return Ok(o); }
+    if let Some(i) = d_opt_txt(d, "instruccion", c)? {
+        if i.trim().is_empty() { return Err(format!("{c} instruccion vacía")); }
+        if i.chars().count() > MAX_INSTRUCCION { return Err(format!("{c} instruccion de más de {MAX_INSTRUCCION} caracteres")); }
+        o["instruccion"] = json!(i);
+    }
+    match d.get("destino") {
+        None | Some(Value::Null) => {}
+        Some(de) => {
+            let tipo = d_txt(de, "tipo", "destino")?;
+            if !TIPOS_DESTINO.contains(&tipo) { return Err(format!("{c} destino.tipo inválido {tipo}")); }
+            let repo = d_opt_txt(de, "repo", "destino")?.filter(|r| !r.trim().is_empty());
+            if tipo == "existente" && repo.is_none() { return Err(format!("{c} destino existente sin repo")); }
+            o["destino"] = match (tipo, repo) { ("existente", Some(r)) => json!({"tipo": tipo, "repo": r}), _ => json!({"tipo": tipo}) };
+        }
+    }
+    Ok(o)
+}
+/// Datos de `delegacion.cancelar`: solo `delegacion_id`.
+pub fn validar_cancelar_deleg(d: &Value) -> Result<Value, String> {
+    Ok(json!({"delegacion_id": d_txt_lleno(d, "delegacion_id", "delegacion.cancelar", 200)?}))
+}
+
+/// Clave de orden de `fecha` (ts numérico o ISO 8601): más reciente primero.
+fn clave_fecha(v: &Value) -> (f64, String) {
+    match v { Value::Number(n) => (n.as_f64().unwrap_or(0.0), String::new()), Value::String(s) => (0.0, s.clone()), _ => (0.0, String::new()) }
+}
+/// `resp` de `delegacion.listar` normalizada: `en_curso` (objeto con `delegacion_id` o `null`) e `historial` ordenado del más
+/// reciente al más antiguo; las entradas mal formadas se descartan (`descartados`).
+pub fn normalizar_listado(d: &Value) -> Result<Value, String> {
+    if !d.is_object() { return Err("delegacion.listar no es un objeto".into()); }
+    let h = match d.get("historial") { None | Some(Value::Null) => vec![], Some(v) => v.as_array().cloned().ok_or("delegacion.listar historial no es una lista")? };
+    let mut historial = vec![];
+    let mut descartados = 0;
+    for e in h.iter().take(1000) {
+        let ok = (|| -> Result<Value, String> {
+            let c = "historial";
+            let id = d_txt_lleno(e, "delegacion_id", c, 200)?;
+            let titulo = d_txt(e, "titulo", c)?;
+            let resultado = d_txt(e, "resultado", c)?;
+            if !RESULTADOS_DELEG.contains(&resultado) { return Err(format!("resultado {resultado}")); }
+            let fecha = e.get("fecha").filter(|v| v.is_number() || v.is_string()).cloned().unwrap_or(Value::Null);
+            let destino = match e.get("destino") {
+                Some(Value::String(s)) => json!({"tipo": Value::Null, "ruta": s}),
+                Some(o @ Value::Object(_)) => json!({"tipo": o.get("tipo").and_then(|v| v.as_str()).filter(|t| TIPOS_DESTINO.contains(t)),
+                                                     "ruta": o.get("ruta").and_then(|v| v.as_str()).unwrap_or(""),
+                                                     "repo": o.get("repo").and_then(|v| v.as_str())}),
+                _ => Value::Null,
+            };
+            let commits = e.get("commits").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| {
+                Some(json!({"sha": x.get("sha")?.as_str()?, "mensaje": x.get("mensaje")?.as_str()?}))
+            }).collect::<Vec<_>>());
+            Ok(json!({"delegacion_id": id, "fecha": fecha, "titulo": titulo, "destino": destino,
+                      "rama": e.get("rama").and_then(|v| v.as_str()).unwrap_or(""), "resultado": resultado,
+                      "resumen": e.get("resumen").and_then(|v| v.as_str()).unwrap_or(""), "commits": commits}))
+        })();
+        match ok { Ok(v) => historial.push(v), Err(_) => descartados += 1 }
+    }
+    historial.sort_by(|a, b| { let (x, y) = (clave_fecha(&a["fecha"]), clave_fecha(&b["fecha"]));
+                               y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal).then(y.1.cmp(&x.1)) });
+    let en_curso = d.get("en_curso").filter(|v| v.get("delegacion_id").and_then(|x| x.as_str()).is_some_and(|x| !x.is_empty()))
+        .cloned().unwrap_or(Value::Null);
+    Ok(json!({"en_curso": en_curso, "historial": historial, "descartados": descartados}))
+}
+/// `resp` de `proyectos.listar` normalizada: `nombre`, `ruta` absoluta (o `~/…`) y `tipo` repo|jarvis; sin duplicados por
+/// ruta, ordenados por nombre; las entradas mal formadas se descartan. Máximo 500.
+pub fn normalizar_proyectos(d: &Value) -> Result<Value, String> {
+    let a = d.get("proyectos").and_then(|v| v.as_array()).ok_or("proyectos.listar sin proyectos (lista)")?;
+    let mut vistos = std::collections::HashSet::new();
+    let mut out: Vec<Value> = vec![];
+    let mut descartados = 0;
+    for p in a {
+        let t = |k: &str| p.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+        match (t("nombre"), t("ruta"), t("tipo")) {
+            (Some(n), Some(r), Some(ti)) if TIPOS_PROYECTO.contains(&ti) && (r.starts_with('/') || r.starts_with("~/")) && !r.contains("/../")
+                && n.chars().count() <= 200 && r.len() <= 4096 => {
+                if out.len() < 500 && vistos.insert(r.to_string()) { out.push(json!({"nombre": n, "ruta": r, "tipo": ti})); }
+            }
+            _ => descartados += 1,
+        }
+    }
+    out.sort_by_key(|p| p["nombre"].as_str().unwrap_or("").to_lowercase());
+    Ok(json!({"proyectos": out, "descartados": descartados}))
 }
 
 /// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1; v1.1 añade `rechazado`).
@@ -392,7 +622,7 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -481,6 +711,8 @@ pub enum Aviso {
     Enrolamiento(Enrolamiento),
     /// v1.2: la memoria/skills cambiaron (la UI vuelve a pedir `memoria.grafo`).
     MemoriaCambio,
+    /// v1.4: solicitud, progreso o fin de una delegación a Claude Code.
+    Delegacion(Delegacion),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -521,7 +753,8 @@ impl SesionF1 {
                     }
                     "memoria.cambio" => out.push(Aviso::MemoriaCambio),
                     _ => if let Some(t) = Turno::desde(s) { out.push(Aviso::Turno(t)) }
-                         else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) },
+                         else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) }
+                         else if let Some(e) = Delegacion::desde(s) { out.push(Aviso::Delegacion(e)) },
                 }
             }
             _ => {}
@@ -591,7 +824,65 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, con: Arc<Conexion>, mut 
 pub struct Sim { seq: u64, t0: u64, n: u64, estado: String, grabando: bool, turno: Option<String>, n_ptt: u64,
                  cola: VecDeque<(u64, &'static str, Value)>, ciclico: bool, ultimo: u64, perfil: PerfilSim,
                  /// v1.2: grafo de memoria de ejemplo (nodos, aristas); crece con «recuerda que…»
-                 grafo: (Vec<Value>, Vec<Value>) }
+                 grafo: (Vec<Value>, Vec<Value>),
+                 /// v1.4: delegaciones a Claude Code simuladas
+                 deleg: DelegSim }
+
+/// Solicitud de delegación pendiente de confirmar (simulador).
+struct SolPendSim { id: String, nonce: String, caduca_ts: f64, titulo: String, slug: String, destino: Value }
+/// Delegaciones simuladas (v1.4): una pendiente, una en curso (con su propia cola de eventos, para que `turno.cancelar` y
+/// la conversación no la toquen) y el historial.
+#[derive(Default)]
+struct DelegSim { n: u64, pendiente: Option<SolPendSim>, en_curso: Option<Value>, cola: VecDeque<(u64, &'static str, Value)>,
+                  historial: Vec<Value>, herramientas: u32 }
+
+/// Segundos UNIX (reloj de pared; `caduca_ts` y `fecha` de las delegaciones).
+pub fn ahora_ts() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() }
+/// `AAAAMMDD-HHMM` en hora local (para la rama `jarvis/<slug>-<AAAAMMDD-HHMM>`).
+pub fn sello_local() -> String {
+    let t = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    format!("{:04}{:02}{:02}-{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+}
+const VACIAS_SLUG: &[&str] = &["un", "una", "unos", "el", "la", "los", "las", "de", "del", "que", "en", "para", "con", "y", "me", "mi", "por", "favor",
+    "jarvis", "desarrolla", "desarrollame", "desarrollar", "programa", "programame", "programar", "crea", "creame", "crear", "hazme", "haz",
+    "claude", "code", "pequena", "pequeno", "simple", "caduca", "rapido", "rapida", "repo", "proyecto"];
+/// Slug ASCII de una descripción (máx. 4 palabras significativas): «Desarróllame un conversor de monedas» → `conversor-monedas`.
+pub fn slug_de(t: &str) -> String {
+    let plano: String = t.to_lowercase().chars().map(|c| match c { 'á' | 'à' | 'ä' => 'a', 'é' | 'è' | 'ë' => 'e', 'í' | 'ì' | 'ï' => 'i',
+        'ó' | 'ò' | 'ö' => 'o', 'ú' | 'ù' | 'ü' => 'u', 'ñ' => 'n', c if c.is_ascii_alphanumeric() => c, _ => ' ' }).collect();
+    let p: Vec<&str> = plano.split_whitespace().filter(|w| !VACIAS_SLUG.contains(w)).take(4).collect();
+    if p.is_empty() { "tarea".into() } else { p.join("-") }
+}
+/// Título legible de una petición: sin el verbo inicial ni «Jarvis», con mayúscula y sin punto final (máx. 80).
+pub fn titulo_de(t: &str) -> String {
+    let mut w: Vec<&str> = t.split_whitespace().collect();
+    let fuera = |x: &str| { let l = x.to_lowercase(); let l = l.trim_matches(|c: char| !c.is_alphanumeric());
+        ["jarvis", "desarrolla", "desarróllame", "desarrollame", "programa", "prográmame", "programame", "crea", "créame", "creame", "hazme", "haz",
+         "por", "favor", "con", "claude", "code", "un", "una", "en"].contains(&l) };
+    while w.first().is_some_and(|x| fuera(x)) { w.remove(0); }
+    let s = w.join(" ");
+    let s = s.trim_end_matches(['.', '!', '?', ',']).trim();
+    let mut c = s.chars();
+    let t: String = match c.next() { Some(f) => f.to_uppercase().chain(c).collect(), None => "Tarea de desarrollo".into() };
+    if t.chars().count() > 80 { format!("{}…", t.chars().take(79).collect::<String>()) } else { t }
+}
+/// Instrucción de ejemplo (la real la redacta gemma4 en el backend).
+pub fn instruccion_ejemplo(desc: &str, nuevo: bool) -> String {
+    format!("## Objetivo\n{desc}\n\n## Alcance\n- {}\n- Código claro, comentado en español, y un `README.md` con cómo ejecutarlo.\n- Pruebas automáticas de lo principal.\n\n\
+## Criterios de aceptación\n1. Se ejecuta siguiendo el README, sin pasos manuales ocultos.\n2. Las pruebas pasan (`pytest -q` o el equivalente del lenguaje).\n\
+3. Cada paso relevante queda en un commit con mensaje en español.\n\n## Reglas\n- Trabaja **solo en este directorio**.\n\
+- Haz commits en la rama actual; **no hagas push ni merge**.\n- Termina con un resumen en español de lo hecho y cómo probarlo.",
+        if nuevo { "Proyecto nuevo desde cero (el directorio está vacío salvo el commit inicial)." } else { "Cambios acotados sobre el código existente; no reorganices lo que no haga falta." })
+}
+/// Repos de ejemplo de `proyectos.listar` (simulador y bus falso).
+pub fn proyectos_ejemplo() -> Vec<Value> {
+    [("aybar-front-web", "~/aybar/aybar-front-web", "repo"), ("hermes", "~/jarvis-personal/hermes", "repo"),
+     ("jarvis-app", "~/jarvis-personal/wt-app", "repo"), ("rust-bench", "~/jarvis-personal/rust-bench", "repo"),
+     ("conversor-monedas", "~/jarvis-proyectos/conversor-monedas", "jarvis"), ("notas-cli", "~/jarvis-proyectos/notas-cli", "jarvis")]
+        .iter().map(|(n, r, t)| json!({"nombre": n, "ruta": r, "tipo": t})).collect()
+}
 
 /// Grafo de memoria de ejemplo del simulador (v1.2): «yo» + datos, skills, una sesión y un proyecto.
 pub fn grafo_ejemplo() -> (Vec<Value>, Vec<Value>) {
@@ -641,7 +932,8 @@ const MS: u64 = 1_000_000;
 impl Sim {
     pub fn new() -> Self {
         let mut s = Self { seq: 0, t0: mono_ns(), n: 0, estado: "inactivo".into(), grabando: false, turno: None, n_ptt: 0,
-                           cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default(), grafo: grafo_ejemplo() };
+                           cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default(), grafo: grafo_ejemplo(),
+                           deleg: DelegSim::default() };
         let t = s.t0 + 1500 * MS;
         s.demo(t);
         s
@@ -718,6 +1010,12 @@ impl Sim {
             self.prog(t + 3200 * MS, "turno.agente", agente("fin", None, None));
             self.hablar(t + 3300 * MS, id, &["Encontré tres resultados relevantes.", "Te dejo el resumen en pantalla."],
                 Some("Encontré esto:\n\n1. **Resultado uno** — resumen breve de la primera fuente.\n2. **Resultado dos** — otra fuente con datos complementarios.\n3. **Resultado tres** — una opinión distinta.\n\n_Modo simulado: no se consultó la web de verdad._"));
+        } else if low.contains("desarroll") || low.contains("desarróll") || low.contains("claude") || low.contains("prográmame") || low.contains("programame") {
+            // v1.4: delegar desarrollo → solicitud en pantalla (nada se ejecuta hasta Confirmar)
+            self.prog(t, "turno.intencion", intencion("delegar_desarrollo"));
+            let sol = self.solicitud_deleg(texto, if low.contains("caduca") { 20.0 } else { 600.0 });
+            self.respuesta(t, id, &["Te dejé la tarea en pantalla para que la revises y confirmes."], None);
+            self.prog(t + 1000 * MS, "delegacion.solicitud", sol);
         } else if low.contains("código") || low.contains("codigo") || low.contains("script") {
             self.prog(t, "turno.intencion", intencion("conversar"));
             self.respuesta(t, id, &["Te escribí una función en Python que cuenta palabras.", "La tienes completa en pantalla."], Some(RESPUESTA_CODIGO));
@@ -728,6 +1026,92 @@ impl Sim {
             self.respuesta(t, id, &[&eco, "Estoy en modo simulado, así que solo repito lo que escribes.",
                                      "Con el backend en marcha te responderé de verdad."], None);
         }
+    }
+    /// v1.4: prepara una solicitud de delegación (queda pendiente con su nonce) y devuelve sus datos.
+    fn solicitud_deleg(&mut self, texto: &str, caduca_s: f64) -> Value {
+        let low = texto.to_lowercase();
+        self.deleg.n += 1;
+        let k = self.deleg.n;
+        let existente = proyectos_ejemplo().into_iter().find(|p| { let n = p["nombre"].as_str().unwrap(); low.contains(n) || low.contains(&n.replace('-', " ")) });
+        let slug = match &existente { Some(p) => format!("{}-{}", p["nombre"].as_str().unwrap(), slug_de(texto).split('-').next().unwrap_or("cambio")), None => slug_de(texto) };
+        let rama = format!("jarvis/{slug}-{}", sello_local());
+        let destino = match &existente {
+            Some(p) => json!({"tipo":"existente","ruta":format!("~/jarvis-personal/delegaciones/{slug}"),"repo":p["ruta"],"rama":rama}),
+            None => json!({"tipo":"nuevo","ruta":format!("~/jarvis-proyectos/{slug}"),"rama":rama}),
+        };
+        let id = format!("sol-{k}");
+        let nonce = format!("{:016x}", mono_ns() ^ (k << 40) ^ 0x9e37_79b9_7f4a_7c15);
+        let caduca_ts = ahora_ts() + caduca_s;
+        let titulo = titulo_de(texto);
+        let datos = json!({"solicitud_id":id,"nonce":nonce,"titulo":titulo,"instruccion":instruccion_ejemplo(&titulo, existente.is_none()),
+            "destino":destino,"permisos":{"permitidos":PERMITIDOS_DELEG,"prohibidos":PROHIBIDOS_DELEG},"caduca_ts":caduca_ts});
+        self.deleg.pendiente = Some(SolPendSim { id, nonce, caduca_ts, titulo, slug, destino });
+        datos
+    }
+    /// v1.4: arranca la delegación confirmada (progreso con varias herramientas ~20 s y fin con 3 commits).
+    fn iniciar_deleg(&mut self, p: SolPendSim, destino: Value) -> String {
+        let id = format!("del-{}", self.deleg.n);
+        let ahora = mono_ns();
+        let ruta = destino["ruta"].as_str().unwrap_or("").to_string();
+        let rama = destino["rama"].as_str().unwrap_or("").to_string();
+        let modulo = p.slug.replace('-', "_");
+        self.deleg.en_curso = Some(json!({"delegacion_id":id,"titulo":p.titulo,"inicio_ts":ahora_ts(),"rama":rama,"destino":destino,"fase":"inicio"}));
+        self.deleg.herramientas = 0;
+        let pasos: Vec<(&str, Option<&str>, String)> = vec![
+            ("inicio", None, format!("Claude Code arrancó en {ruta}")),
+            ("herramienta", Some("TodoWrite"), "plan de 4 pasos".into()),
+            ("herramienta", Some("Write"), format!("{modulo}.py")),
+            ("herramienta", Some("Write"), format!("tests/test_{modulo}.py")),
+            ("herramienta", Some("Bash"), "pytest -q".into()),
+            ("texto", None, "Las 6 pruebas pasan; ahora el README.".into()),
+            ("herramienta", Some("Edit"), "README.md".into()),
+            ("herramienta", Some("Bash"), "git commit -m \"README con cómo ejecutarlo\"".into()),
+            ("fin", None, "Claude Code terminó".into()),
+        ];
+        let mut t = ahora + 300 * MS;
+        for (fase, h, det) in pasos {
+            let mut v = json!({"delegacion_id":id,"fase":fase,"detalle":det});
+            if let Some(h) = h { v["herramienta"] = json!(h); }
+            self.deleg.cola.push_back((t, "delegacion.progreso", v));
+            t += 2200 * MS;
+        }
+        let commits = self.commits_deleg(3, &modulo);
+        let resumen = format!("Creé **{}** en `{ruta}`:\n\n- `{modulo}.py` con la lógica principal.\n- `tests/test_{modulo}.py` con 6 pruebas (todas pasan).\n\
+- `README.md` con cómo ejecutarlo.\n\n**Cómo probarlo:**\n\n```bash\ncd {ruta}\npython3 -m pytest -q\n```", p.titulo);
+        self.deleg.cola.push_back((t, "delegacion.fin", json!({"delegacion_id":id,"resultado":"ok","resumen":resumen,"rama":rama,"ruta":ruta,
+            "commits":commits,"archivos_cambiados":4,"duracion_s":((t - ahora) / MS) as f64 / 1000.0})));
+        id
+    }
+    fn commits_deleg(&self, n: usize, modulo: &str) -> Vec<Value> {
+        let msjs = [format!("Estructura inicial y {modulo}.py"), format!("Pruebas de {modulo}"), "README con cómo ejecutarlo".to_string()];
+        (0..n).map(|i| json!({"sha": format!("{:07x}", (self.deleg.n * 0x2f9b3 + i as u64 * 0x51ed27 + 0xa1b2c3) & 0xfff_ffff), "mensaje": msjs[i % 3]})).collect()
+    }
+    /// Al emitir un evento de la cola de delegación: lleva el estado (en curso, historial, grafo).
+    fn al_emitir_deleg(&mut self, nombre: &str, d: &Value) -> Vec<(&'static str, Value)> {
+        let mut extra = vec![];
+        if nombre == "delegacion.progreso" {
+            if d["fase"] == "herramienta" { self.deleg.herramientas += 1; }
+            if let Some(e) = self.deleg.en_curso.as_mut() { for k in ["fase", "herramienta", "detalle"] { e[k] = d.get(k).cloned().unwrap_or(Value::Null); } }
+        } else if nombre == "delegacion.fin" {
+            let Some(e) = self.deleg.en_curso.take() else { return extra };
+            self.deleg.cola.clear();
+            self.deleg.historial.push(json!({"delegacion_id":d["delegacion_id"],"fecha":ahora_ts(),"titulo":e["titulo"],"destino":e["destino"],
+                "rama":d["rama"],"resultado":d["resultado"],"resumen":d["resumen"],"commits":d["commits"]}));
+            // grafo: nodo proyecto (por destino) y nodo tarea (por delegación)
+            let des = &e["destino"];
+            let base = des["repo"].as_str().or(des["ruta"].as_str()).unwrap_or("").to_string();
+            let pid = format!("proy-{}", slug_de(base.rsplit('/').next().unwrap_or("x")));
+            if !self.grafo.0.iter().any(|n| n["id"] == pid.as_str()) {
+                self.grafo.0.push(json!({"id":pid,"tipo":"proyecto","etiqueta":base.rsplit('/').next().unwrap_or("proyecto"),"detalle":format!("Proyecto en {base}.")}));
+                self.grafo.1.push(json!({"de":"yo","a":pid,"tipo":"proyecto"}));
+            }
+            let tid = format!("tarea-{}", d["delegacion_id"].as_str().unwrap_or("x"));
+            self.grafo.0.push(json!({"id":tid,"tipo":"tarea","etiqueta":e["titulo"],
+                "detalle":format!("Delegada a Claude Code · {} · rama {}", d["resultado"].as_str().unwrap_or(""), d["rama"].as_str().unwrap_or(""))}));
+            self.grafo.1.push(json!({"de":tid,"a":pid,"tipo":"en"}));
+            extra.push(("memoria.cambio", json!({})));
+        }
+        extra
     }
     fn ocupado(&self) -> bool { !self.cola.is_empty() || (self.estado != "inactivo" && !self.grabando) }
     fn nuevo_turno(&mut self) -> String { self.n += 1; let id = format!("t-{}", self.n); self.turno = Some(id.clone()); id }
@@ -751,6 +1135,43 @@ impl Sim {
             "memoria.grafo" => {
                 let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
                 Ok(json!({"nodos": self.grafo.0, "aristas": self.grafo.1, "actualizado": ts}))
+            }
+            // v1.4 — delegar desarrollo
+            "proyectos.listar" => Ok(json!({"proyectos": proyectos_ejemplo()})),
+            "delegacion.listar" => Ok(json!({"en_curso": self.deleg.en_curso, "historial": self.deleg.historial})),
+            "delegacion.responder" => {
+                let d = validar_responder(datos).map_err(|e| format!("invalido: {e}"))?;
+                let p = self.deleg.pendiente.as_ref().filter(|p| d["solicitud_id"] == p.id.as_str())
+                    .ok_or("invalido: solicitud desconocida o ya respondida")?;
+                if d["nonce"] != p.nonce.as_str() { return Err("invalido: nonce incorrecto".into()); }
+                if ahora_ts() > p.caduca_ts { self.deleg.pendiente = None; return Err("invalido: la solicitud caducó".into()); }
+                if d["aprobado"] != true { self.deleg.pendiente = None; return Ok(json!({})); }
+                if self.deleg.en_curso.is_some() { return Err("ocupado: ya hay una delegación en curso".into()); }
+                let p = self.deleg.pendiente.take().unwrap();
+                let mut destino = p.destino.clone();
+                if let Some(de) = d.get("destino") {
+                    let slug = p.slug.clone();
+                    destino = match de["repo"].as_str() {
+                        Some(r) => json!({"tipo":"existente","ruta":format!("~/jarvis-personal/delegaciones/{slug}"),"repo":r,"rama":p.destino["rama"]}),
+                        None => json!({"tipo":"nuevo","ruta":format!("~/jarvis-proyectos/{slug}"),"rama":p.destino["rama"]}),
+                    };
+                }
+                let id = self.iniciar_deleg(p, destino);
+                Ok(json!({"delegacion_id": id}))
+            }
+            "delegacion.cancelar" => {
+                let d = validar_cancelar_deleg(datos).map_err(|e| format!("invalido: {e}"))?;
+                let Some(e) = self.deleg.en_curso.clone().filter(|e| e["delegacion_id"] == d["delegacion_id"]) else { return Ok(json!({"cancelada": false})) };
+                self.deleg.cola.clear();
+                let modulo = e["titulo"].as_str().map(slug_de).unwrap_or_default().replace('-', "_");
+                let commits = self.commits_deleg(if self.deleg.herramientas >= 3 { 1 } else { 0 }, &modulo);
+                let t0 = e["inicio_ts"].as_f64().unwrap_or(ahora_ts());
+                self.deleg.cola.push_back((ahora, "delegacion.progreso", json!({"delegacion_id":e["delegacion_id"],"fase":"fin","detalle":"detenida por el usuario"})));
+                self.deleg.cola.push_back((ahora, "delegacion.fin", json!({"delegacion_id":e["delegacion_id"],"resultado":"cancelada",
+                    "resumen":"Detuviste la delegación. Lo que ya estaba en commits se queda en la rama; el resto se descartó.",
+                    "rama":e["rama"],"ruta":e["destino"]["ruta"],"commits":commits,"archivos_cambiados":commits.len() as u64 * 2,
+                    "duracion_s":((ahora_ts() - t0) * 10.0).round() / 10.0})));
+                Ok(json!({"cancelada": true}))
             }
             "perfil.estado" => {
                 let p = &self.perfil;
@@ -866,6 +1287,13 @@ impl Sim {
             if nombre == "estado.cambio" { self.estado = datos["estado"].as_str().unwrap_or("inactivo").to_string(); }
             out.push(self.sobre(nombre, datos));
             self.ultimo = ahora;
+        }
+        // v1.4: la delegación tiene su propia cola (no la corta turno.cancelar ni bloquea la conversación)
+        while self.deleg.cola.front().is_some_and(|(tt, _, _)| *tt <= ahora) {
+            let (_, nombre, datos) = self.deleg.cola.pop_front().unwrap();
+            let extra = self.al_emitir_deleg(nombre, &datos);
+            out.push(self.sobre(nombre, datos));
+            for (n, d) in extra { out.push(self.sobre(n, d)); }
         }
         if self.ciclico && self.cola.is_empty() && !self.grabando && self.estado == "inactivo" && ahora - self.ultimo > 2000 * MS {
             self.demo(ahora);
@@ -1261,7 +1689,7 @@ mod tests {
         assert_eq!(g.nodos.len(), 8);
         assert_eq!(g.aristas.len(), 8);
         assert_eq!(g.descartadas, 0);
-        for t in TIPOS_NODO { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
+        for t in TIPOS_NODO.iter().filter(|t| **t != "tarea") { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
         // solo «yo», sin aristas
         let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Jeampier"}],"aristas":[],"actualizado":0})).unwrap();
         assert_eq!((g.nodos.len(), g.aristas.len()), (1, 0));
@@ -1313,6 +1741,182 @@ mod tests {
         let r = m.iter().find(|x| x["nombre"] == "turno.respuesta").unwrap();
         assert!(r["datos"]["texto_completo"].as_str().unwrap().contains("```python"));
         assert!(!r["datos"]["hablado"].as_str().unwrap().contains("```"));
+    }
+    fn solicitud_ok() -> Value {
+        json!({"solicitud_id":"sol-1","nonce":"n0nce-abc","titulo":"Conversor de monedas","instruccion":"## Objetivo\nHaz un conversor.",
+               "destino":{"tipo":"nuevo","ruta":"~/jarvis-proyectos/conversor-monedas","rama":"jarvis/conversor-monedas-20261013-1015"},
+               "permisos":{"permitidos":PERMITIDOS_DELEG,"prohibidos":PROHIBIDOS_DELEG},"caduca_ts":1_760_000_000.5})
+    }
+    fn fin_ok() -> Value {
+        json!({"delegacion_id":"del-1","resultado":"ok","resumen":"Hecho **bien**.","rama":"jarvis/x-20261013-1015","ruta":"~/jarvis-proyectos/x",
+               "commits":[{"sha":"A1B2C3D","mensaje":"Inicial"},{"sha":"4e5f6a7b8c9d","mensaje":"Pruebas"}],"archivos_cambiados":4,"duracion_s":812.4})
+    }
+    #[test]
+    fn deleg_eventos_parsean() {
+        let mut ses = SesionF1::default();
+        let s = parse_linea(&ev("delegacion.solicitud", solicitud_ok())).unwrap();
+        let Some(Aviso::Delegacion(Delegacion::Solicitud(sol))) = ses.procesar(&s).pop() else { panic!("sin solicitud") };
+        assert_eq!((sol.destino.tipo.as_str(), sol.destino.repo.as_ref(), sol.permisos.permitidos.len(), sol.permisos.prohibidos.len()),
+                   ("nuevo", None, PERMITIDOS_DELEG.len(), PROHIBIDOS_DELEG.len()));
+        // existente con repo
+        let mut d = solicitud_ok();
+        d["destino"] = json!({"tipo":"existente","ruta":"~/jarvis-personal/delegaciones/x","repo":"~/aybar/aybar-front-web","rama":"jarvis/x-1"});
+        let Some(Delegacion::Solicitud(sol)) = Delegacion::desde(&parse_linea(&ev("delegacion.solicitud", d)).unwrap()) else { panic!() };
+        assert_eq!(sol.destino.repo.as_deref(), Some("~/aybar/aybar-front-web"));
+        for f in FASES_DELEG {
+            let s = parse_linea(&ev("delegacion.progreso", json!({"delegacion_id":"del-1","fase":f,"herramienta":"Write","detalle":"main.py"}))).unwrap();
+            assert!(matches!(Delegacion::desde(&s), Some(Delegacion::Progreso { fase, herramienta: Some(_), .. }) if fase == *f));
+        }
+        let s = parse_linea(&ev("delegacion.progreso", json!({"delegacion_id":"del-1","fase":"inicio"}))).unwrap();
+        assert_eq!(Delegacion::desde(&s), Some(Delegacion::Progreso { delegacion_id: "del-1".into(), fase: "inicio".into(), herramienta: None, detalle: None }));
+        let s = parse_linea(&ev("delegacion.fin", fin_ok())).unwrap();
+        let Some(Aviso::Delegacion(Delegacion::Fin(f))) = ses.procesar(&s).pop() else { panic!("sin fin") };
+        assert_eq!((f.commits.len(), f.commits[0].sha.as_str(), f.archivos_cambiados), (2, "a1b2c3d", 4));
+        for r in RESULTADOS_DELEG { let mut d = fin_ok(); d["resultado"] = json!(r); d["commits"] = json!([]); parse_linea(&ev("delegacion.fin", d)).unwrap(); }
+        // hola se suscribe a delegacion.*
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        assert!(v["datos"]["suscribir"].as_array().unwrap().iter().any(|x| x == "delegacion.*"));
+    }
+    #[test]
+    fn deleg_eventos_invalidos() {
+        let con = |k: &str, v: Value| { let mut d = solicitud_ok(); d[k] = v; ev("delegacion.solicitud", d) };
+        let dest = |v: Value| con("destino", v);
+        let sin = |k: &str| { let mut d = solicitud_ok(); d.as_object_mut().unwrap().remove(k); ev("delegacion.solicitud", d) };
+        let fin = |k: &str, v: Value| { let mut d = fin_ok(); d[k] = v; ev("delegacion.fin", d) };
+        let mut casos = vec![sin("nonce"), sin("caduca_ts"), sin("permisos"), sin("destino"), sin("instruccion"),
+            con("nonce", json!("")), con("titulo", json!("  ")), con("caduca_ts", json!(-1)), con("caduca_ts", json!("mañana")),
+            con("instruccion", json!("x".repeat(MAX_INSTRUCCION + 1))),
+            con("permisos", json!({"permitidos":"Read","prohibidos":[]})), con("permisos", json!({"permitidos":[3],"prohibidos":[]})),
+            dest(json!({"tipo":"remoto","ruta":"/x","rama":"r"})), dest(json!({"tipo":"nuevo","ruta":"","rama":"r"})),
+            dest(json!({"tipo":"nuevo","ruta":"/x","rama":"mala rama"})), dest(json!({"tipo":"nuevo","ruta":"/x","rama":"a..b"})),
+            dest(json!({"tipo":"nuevo","ruta":"/x","rama":"-x"})), dest(json!({"tipo":"nuevo","ruta":"/x"})),
+            ev("delegacion.progreso", json!({"delegacion_id":"d","fase":"medio"})), ev("delegacion.progreso", json!({"fase":"inicio"})),
+            ev("delegacion.progreso", json!({"delegacion_id":"d","fase":"herramienta","herramienta":5})),
+            fin("resultado", json!("bien")), fin("commits", json!("abc")), fin("commits", json!([{"sha":"zzzzzzz","mensaje":"x"}])),
+            fin("commits", json!([{"sha":"abc1234"}])), fin("archivos_cambiados", json!(-2)), fin("duracion_s", json!(-1)), fin("resumen", json!(3))];
+        casos.push(ev("delegacion.fin", json!({"resultado":"ok"})));
+        for l in casos { assert!(parse_linea(&l).is_err(), "{} debió rechazarse", &l[..l.len().min(160)]); }
+        // otros delegacion.* desconocidos no se validan (versiones futuras)
+        assert!(parse_linea(&ev("delegacion.otra", json!({"x":1}))).is_ok());
+    }
+    #[test]
+    fn deleg_responder_y_listados() {
+        // responder: solo los campos del contrato; aprobado explícito; existente exige repo
+        let r = validar_responder(&json!({"solicitud_id":"s","nonce":"n","aprobado":true,"instruccion":"Haz X","destino":{"tipo":"existente","repo":"~/r"},"extra":1})).unwrap();
+        assert_eq!(r, json!({"solicitud_id":"s","nonce":"n","aprobado":true,"instruccion":"Haz X","destino":{"tipo":"existente","repo":"~/r"}}));
+        assert_eq!(validar_responder(&json!({"solicitud_id":"s","nonce":"n","aprobado":false,"instruccion":"x"})).unwrap(),
+                   json!({"solicitud_id":"s","nonce":"n","aprobado":false}));
+        assert_eq!(validar_responder(&json!({"solicitud_id":"s","nonce":"n","aprobado":true,"destino":{"tipo":"nuevo","repo":"~/r"}})).unwrap()["destino"], json!({"tipo":"nuevo"}));
+        for d in [json!({"solicitud_id":"s","aprobado":true}), json!({"solicitud_id":"s","nonce":"","aprobado":true}),
+                  json!({"solicitud_id":"s","nonce":"n","aprobado":"sí"}), json!({"solicitud_id":"s","nonce":"n"}),
+                  json!({"solicitud_id":"s","nonce":"n","aprobado":true,"instruccion":"   "}),
+                  json!({"solicitud_id":"s","nonce":"n","aprobado":true,"destino":{"tipo":"existente"}}),
+                  json!({"solicitud_id":"s","nonce":"n","aprobado":true,"destino":{"tipo":"luna"}})] {
+            assert!(validar_responder(&d).is_err(), "{d} debió rechazarse");
+        }
+        assert!(validar_cancelar_deleg(&json!({})).is_err());
+        assert_eq!(validar_cancelar_deleg(&json!({"delegacion_id":"d","x":1})).unwrap(), json!({"delegacion_id":"d"}));
+        // listado: más reciente primero, entradas malas fuera, en_curso sin id → null
+        let l = normalizar_listado(&json!({"en_curso":{"titulo":"x"},"historial":[
+            {"delegacion_id":"a","fecha":100.0,"titulo":"A","destino":{"tipo":"nuevo","ruta":"~/p/a"},"rama":"r","resultado":"ok","resumen":"s"},
+            {"delegacion_id":"b","fecha":300.0,"titulo":"B","destino":"~/p/b","rama":"r","resultado":"cancelada","resumen":"s"},
+            {"delegacion_id":"c","fecha":200.0,"titulo":"C","resultado":"rarísimo"}, {"titulo":"sin id","resultado":"ok"}]})).unwrap();
+        assert_eq!(l["en_curso"], Value::Null);
+        assert_eq!(l["historial"].as_array().unwrap().iter().map(|x| x["delegacion_id"].as_str().unwrap()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!((l["descartados"].as_u64(), l["historial"][0]["destino"]["ruta"].as_str()), (Some(2), Some("~/p/b")));
+        assert_eq!(normalizar_listado(&json!({})).unwrap()["historial"], json!([]), "historial ausente → vacío");
+        assert!(normalizar_listado(&json!({"historial":"x"})).is_err());
+        let l = normalizar_listado(&json!({"en_curso":{"delegacion_id":"d9","titulo":"T"}})).unwrap();
+        assert_eq!(l["en_curso"]["delegacion_id"], "d9");
+        // proyectos: rutas absolutas o ~/, tipo conocido, sin duplicados, ordenados
+        let p = normalizar_proyectos(&json!({"proyectos":[{"nombre":"zeta","ruta":"/home/j/zeta","tipo":"repo"},{"nombre":"Alfa","ruta":"~/jarvis-proyectos/alfa","tipo":"jarvis"},
+            {"nombre":"dup","ruta":"/home/j/zeta","tipo":"repo"},{"nombre":"rel","ruta":"rel/x","tipo":"repo"},{"nombre":"t","ruta":"/x","tipo":"otro"},{"ruta":"/y","tipo":"repo"}]})).unwrap();
+        assert_eq!(p["proyectos"].as_array().unwrap().iter().map(|x| x["nombre"].as_str().unwrap()).collect::<Vec<_>>(), ["Alfa", "zeta"]);
+        assert_eq!(p["descartados"], 3);
+        assert!(normalizar_proyectos(&json!({})).is_err());
+        // grafo con tarea
+        let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"J"},{"id":"p","tipo":"proyecto","etiqueta":"P"},{"id":"t","tipo":"tarea","etiqueta":"T"}],
+                                     "aristas":[{"de":"t","a":"p","tipo":"en"}]})).unwrap();
+        assert_eq!(g.nodos[2].tipo, "tarea");
+    }
+    #[test]
+    fn deleg_auxiliares() {
+        assert_eq!(slug_de("Desarróllame una app de conversión de monedas, por favor"), "app-conversion-monedas");
+        assert_eq!(slug_de("¡¡!!"), "tarea");
+        assert_eq!(titulo_de("Jarvis, desarrolla un conversor de monedas en Python."), "Conversor de monedas en Python");
+        assert!(rama_valida(&format!("jarvis/x-{}", sello_local())));
+        for r in ["", "a b", "a..b", "/a", "a/", "a.lock", "a~1", "a:b", "-x"] { assert!(!rama_valida(r), "{r:?}"); }
+        let p = normalizar_proyectos(&json!({"proyectos": proyectos_ejemplo()})).unwrap();
+        assert_eq!(p["proyectos"].as_array().unwrap().len(), proyectos_ejemplo().len());
+    }
+    #[test]
+    fn sim_delegacion() {
+        let mut s = Sim::new();
+        s.cola.clear(); s.estado = "inactivo".into();
+        let todo = |s: &mut Sim| { for e in s.deleg.cola.iter_mut() { e.0 = 0; } vaciar(s) };
+        // 1) petición → vía delegar_desarrollo, Jarvis lo dice y llega la solicitud (nada se ejecuta aún)
+        s.cmd("texto.enviar", &json!({"texto":"Jarvis, desarróllame un conversor de monedas en Python"})).unwrap();
+        let m = vaciar(&mut s);
+        assert!(m.iter().any(|x| x["nombre"] == "turno.intencion" && x["datos"]["via"] == "delegar_desarrollo"));
+        assert!(m.iter().any(|x| x["nombre"] == "turno.oracion" && x["datos"]["texto"].as_str().unwrap().contains("para que la revises y confirmes")));
+        let sol = m.iter().find(|x| x["nombre"] == "delegacion.solicitud").expect("solicitud")["datos"].clone();
+        let sv = SolicitudDeleg::desde(&sol).unwrap();
+        assert_eq!((sv.destino.tipo.as_str(), sv.titulo.as_str()), ("nuevo", "Conversor de monedas en Python"));
+        assert!(sv.destino.rama.starts_with("jarvis/conversor-monedas-python-") && sv.caduca_ts > ahora_ts() + 500.0, "{sv:?}");
+        assert!(s.deleg.en_curso.is_none() && s.deleg.cola.is_empty(), "sin confirmar no arranca nada");
+        // 2) nonce incorrecto / solicitud desconocida → invalido
+        let base = json!({"solicitud_id":sv.solicitud_id,"nonce":sv.nonce,"aprobado":true});
+        let mut mal = base.clone(); mal["nonce"] = json!("otro");
+        assert!(s.cmd("delegacion.responder", &mal).unwrap_err().starts_with("invalido"));
+        let mut mal = base.clone(); mal["solicitud_id"] = json!("sol-99");
+        assert!(s.cmd("delegacion.responder", &mal).unwrap_err().starts_with("invalido"));
+        // 3) confirmar con instrucción editada y destino existente
+        let rp = s.cmd("proyectos.listar", &json!({})).unwrap();
+        let repo = rp["proyectos"][0]["ruta"].as_str().unwrap().to_string();
+        let mut ok = base.clone(); ok["instruccion"] = json!("## Objetivo\nOtra cosa"); ok["destino"] = json!({"tipo":"existente","repo":repo});
+        let id = s.cmd("delegacion.responder", &ok).unwrap()["delegacion_id"].as_str().unwrap().to_string();
+        assert!(s.cmd("delegacion.responder", &ok).unwrap_err().starts_with("invalido"), "una solicitud solo se responde una vez");
+        let l = normalizar_listado(&s.cmd("delegacion.listar", &json!({})).unwrap()).unwrap();
+        assert_eq!((l["en_curso"]["delegacion_id"].as_str(), l["en_curso"]["destino"]["repo"].as_str()), (Some(id.as_str()), Some(repo.as_str())));
+        // 4) otra solicitud mientras hay una en curso → ocupado
+        s.cmd("texto.enviar", &json!({"texto":"desarrolla una lista de tareas"})).unwrap();
+        let sol2 = vaciar(&mut s).into_iter().find(|x| x["nombre"] == "delegacion.solicitud").unwrap()["datos"].clone();
+        let r2 = json!({"solicitud_id":sol2["solicitud_id"],"nonce":sol2["nonce"],"aprobado":true});
+        assert!(s.cmd("delegacion.responder", &r2).unwrap_err().starts_with("ocupado"));
+        // 5) progreso con varias herramientas y fin con commits; el grafo gana proyecto + tarea
+        let n0 = s.grafo.0.len();
+        let m = todo(&mut s);
+        let herr: Vec<&str> = m.iter().filter(|x| x["nombre"] == "delegacion.progreso" && x["datos"]["fase"] == "herramienta")
+            .map(|x| x["datos"]["herramienta"].as_str().unwrap()).collect();
+        assert_eq!(herr, ["TodoWrite", "Write", "Write", "Bash", "Edit", "Bash"]);
+        let fin = FinDeleg::desde(&m.iter().find(|x| x["nombre"] == "delegacion.fin").unwrap()["datos"]).unwrap();
+        assert_eq!((fin.resultado.as_str(), fin.commits.len(), fin.delegacion_id.as_str()), ("ok", 3, id.as_str()));
+        assert!(m.iter().any(|x| x["nombre"] == "memoria.cambio"));
+        let g = Grafo::desde(&s.cmd("memoria.grafo", &json!({})).unwrap()).unwrap();
+        assert_eq!(g.nodos.len(), n0 + 2);
+        assert!(g.nodos.iter().any(|n| n.tipo == "tarea") && g.aristas.iter().any(|a| a.tipo == "en"));
+        let l = normalizar_listado(&s.cmd("delegacion.listar", &json!({})).unwrap()).unwrap();
+        assert_eq!((l["en_curso"].is_null(), l["historial"][0]["resultado"].as_str(), l["historial"][0]["commits"].as_array().map(|a| a.len())), (true, Some("ok"), Some(3)));
+        // 6) la segunda solicitud sigue pendiente: ahora sí se puede confirmar; luego se cancela
+        let id2 = s.cmd("delegacion.responder", &r2).unwrap()["delegacion_id"].as_str().unwrap().to_string();
+        assert_eq!(s.cmd("delegacion.cancelar", &json!({"delegacion_id":"otra"})).unwrap()["cancelada"], false);
+        assert_eq!(s.cmd("delegacion.cancelar", &json!({"delegacion_id":id2})).unwrap()["cancelada"], true);
+        let m = todo(&mut s);
+        let fin = m.iter().find(|x| x["nombre"] == "delegacion.fin").unwrap();
+        assert_eq!(fin["datos"]["resultado"], "cancelada");
+        assert!(!m.iter().any(|x| x["nombre"] == "delegacion.progreso" && x["datos"]["fase"] == "herramienta"), "tras cancelar no hay más herramientas");
+        // 7) caducidad
+        s.cmd("texto.enviar", &json!({"texto":"desarrolla algo que caduca"})).unwrap();
+        let sol3 = vaciar(&mut s).into_iter().find(|x| x["nombre"] == "delegacion.solicitud").unwrap()["datos"].clone();
+        assert!(sol3["caduca_ts"].as_f64().unwrap() < ahora_ts() + 30.0);
+        s.deleg.pendiente.as_mut().unwrap().caduca_ts = ahora_ts() - 1.0;
+        let e = s.cmd("delegacion.responder", &json!({"solicitud_id":sol3["solicitud_id"],"nonce":sol3["nonce"],"aprobado":true})).unwrap_err();
+        assert!(e.starts_with("invalido") && e.contains("caduc"), "{e}");
+        // 8) rechazar (Cancelar en la tarjeta)
+        s.cmd("texto.enviar", &json!({"texto":"desarrolla un juego"})).unwrap();
+        let sol4 = vaciar(&mut s).into_iter().find(|x| x["nombre"] == "delegacion.solicitud").unwrap()["datos"].clone();
+        assert_eq!(s.cmd("delegacion.responder", &json!({"solicitud_id":sol4["solicitud_id"],"nonce":sol4["nonce"],"aprobado":false})).unwrap(), json!({}));
+        assert!(s.deleg.en_curso.is_none() && s.deleg.pendiente.is_none());
     }
     #[test]
     fn sim_valido() {

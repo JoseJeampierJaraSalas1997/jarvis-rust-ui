@@ -54,6 +54,24 @@ la burbuja se sustituye por `texto_completo` en **markdown seguro** (`md.js`: DO
 monoespaciado con scroll horizontal y «Copiar»; enlaces no navegables con la URL en el title). Respuestas con código o
 largas: burbuja ancha, «Ver en grande» (lector modal, Esc cierra) y «Copiar todo»; se desplaza a su inicio.
 
+**Delegar desarrollo a Claude Code** (contrato app-v1 §v1.4, `dist/deleg.js`): al llegar `delegacion.solicitud` aparece en la
+conversación una **tarjeta de confirmación** (nodo de acción azul): título, instrucción completa en markdown seguro (botón
+«Editar» → textarea con contador; «Listo» / «Descartar cambios»; marca «EDITADA»), destino («Proyecto nuevo» en
+`~/jarvis-proyectos/…` o «Repo existente» con un selector filtrable alimentado por `proyectos.listar`; el repo propuesto por Jarvis
+viene preseleccionado), rama, directorio, permisos permitidos/prohibidos (plegable) y cuenta atrás de caducidad (ámbar el último
+minuto). **Nunca se auto-confirma**: «Confirmar» solo responde a un clic real o a Enter/Espacio con el foco puesto en él (los clics
+sintéticos `isTrusted:false` se ignoran), se arma 1,2 s después de aparecer y no recibe el foco automáticamente. Confirmar manda
+`delegacion.responder` con el `nonce` y, si cambiaron, la `instruccion` y el `destino`; Cancelar manda `aprobado:false`. Al caducar
+(o si el backend responde `invalido`) la tarjeta queda deshabilitada con «no se ejecutó nada»; `ocupado` → aviso y sigue pendiente.
+**En curso**: tira HUD arriba a la izquierda (la escena se encoge para dejarle sitio) con fase, herramienta actual + detalle de
+`delegacion.progreso`, las 3 herramientas anteriores, cronómetro, rama y **Detener** con confirmación (`delegacion.cancelar`); la
+cabecera muestra «Desarrollo 03:12». Con `delegacion.fin`: la tira pasa a ✓ Terminada / Error / Cancelada / Tiempo agotado (15 s,
+«Ver resultado») y en la conversación aparece la tarjeta de resultado: resumen en markdown, rama, ruta con «Copiar ruta», commits
+(sha corto + mensaje) y nº de archivos. **Historial**: botón «Desarrollo» de la cabecera → panel modal con `delegacion.listar`
+(en curso + historial, resultado, fecha, destino, rama, resumen y commits plegables; Esc cierra, Tab no sale). Al conectar se pide
+`delegacion.listar` para recuperar una delegación en curso. En el grafo, `tarea` ▲ naranja (sector junto a los proyectos) con su
+leyenda; la vía `delegar_desarrollo` se etiqueta «Desarrollo».
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -65,10 +83,20 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_SIM` | `1` conversación simulada · `ciclo` turnos en bucle (medir, `medir.sh`) · `modulos` simulador de módulos |
 | `JARVIS_UI_DEBUG=1` | HUD de fps/latencia y logs `FPS`/`LATENCIA`/`UI turno …` en stderr (textos solo con `JARVIS_DEBUG_TEXT=1`) |
 | `JARVIS_UI_QS` | Abre otra página/consulta (p. ej. `/prototipo-ab.html` = prototipo visual con teclas 1–0) |
-| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector` |
+| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`. `!deleg:confirmar` es el ÚNICO camino sin clic y solo existe con esta variable |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.4: `hola` también suscribe `delegacion.*`. `validar` revisa `delegacion.solicitud` (`SolicitudDeleg`: ids/nonce no vacíos,
+  título ≤ 300, instrucción 1..20 000, destino `nuevo|existente` con ruta y rama git válida, permisos como listas de texto,
+  `caduca_ts` > 0), `delegacion.progreso` (fase `inicio|herramienta|texto|fin`) y `delegacion.fin` (`FinDeleg`: resultado
+  `ok|error|cancelada|tiempo_agotado`, commits con sha hex, `archivos_cambiados` entero, `duracion_s` ≥ 0) → `Aviso::Delegacion`.
+  `enviar_cmd` filtra lo que sale (`validar_responder`: solo `solicitud_id`/`nonce`/`aprobado` explícito/`instruccion`/`destino`,
+  `existente` exige `repo`; `validar_cancelar_deleg`) y normaliza lo que entra (`normalizar_listado`: historial del más reciente al
+  más antiguo, entradas malas descartadas; `normalizar_proyectos`: rutas absolutas o `~/`, tipo `repo|jarvis`, sin duplicados).
+  `TIPOS_NODO` añade `tarea`. Simulador: «desarrolla…/desarróllame…/claude…» → solicitud (repo existente si se nombra uno de
+  `proyectos.listar`; «caduca» → 20 s), progreso con 6 herramientas en ~20 s, fin con 3 commits, nodos proyecto + tarea en el grafo,
+  cancelación e historial.
 - v1.3: `enviar_cmd` normaliza la `resp` de `enrolamiento.iniciar` (`InicioEnrol`: siempre `pasos` validados —fase
   frase|parrafo|libre, índices 1..n, texto, `min_voz_s` 0–600 o el de la fase—, también desde `frases` v1.1) y la de
   `perfil.estado` (`normalizar_perfil`: `far_estimado`/`frr_estimado` en 0..1 o `null`, `version_enrolamiento`,
@@ -101,3 +129,7 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   simulador (recordar / búsqueda web ~4 s con `turno.agente` / respuesta con código). `gjs -m tests/limitador.test.mjs`: limitador de 30 fps.
 - `node tests/voz.test.mjs`: formato de la seguridad / FAR / FRR (sin calibración → no se muestra nada).
 - `node tests/md.test.mjs`: markdown seguro (estructura, código, tablas, HTML crudo que queda como texto).
+- `node tests/deleg.test.mjs`: cronómetro, duraciones, slug de la rama y fechas de la delegación.
+- v1.4 en `cargo test`: eventos `delegacion.*` válidos/inválidos, `validar_responder`, listados y simulador de punta a punta
+  (solicitud, nonce, edición + destino existente, ocupado, progreso, fin con commits, grafo, cancelación, caducidad, rechazo).
+  En `bus_falso.py`: el mismo flujo (`--probar`), `--con-historial` (4 delegaciones pasadas y sus nodos `tarea`) y `--caduca S`.

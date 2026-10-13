@@ -13,7 +13,7 @@ export const C={bg:'#02050A',a1:'#00D4FF',a2:'#00E5B0',a3:'#0088FF',a4:'#FF4D5E'
 
 /**
  * opts: { contenedor, rm (reducir movimiento), low (bajo consumo), bandas(t,id) -> [graves,medios,agudos] 0..1 | null,
- *         reservaDerecha() -> px ocupados por el panel a la derecha, alFrame(dt), alLayout() (cambió el encuadre o el grafo) }
+ *         reservaDerecha() -> px ocupados por el panel a la derecha, reservaArriba() -> px ocupados arriba (v1.4), alFrame(dt), alLayout() (cambió el encuadre o el grafo) }
  * Estados de escena: idle | listening | thinking | speaking | urgente | pausado | error.
  */
 export function iniciarEscena(opts){
@@ -69,8 +69,8 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
  // Disposición determinista (mismo grafo → mismas posiciones): un sector angular por tipo, en el plano de la
  // pantalla (no rota) para que las etiquetas no bailen; con muchos nodos se reparten en 2–3 anillos.
  const TIPOS={yo:{col:'#E6FBFF',forma:'yo',tam:.5},proyecto:{col:'#B48CFF',forma:'hex',tam:.3},skill:{col:'#FFC24A',forma:'rombo',tam:.24},
-  sesion:{col:'#6FA8FF',forma:'cuadro',tam:.2},dato:{col:C.a2,forma:'circulo',tam:.22}};
- const ORDEN=['proyecto','skill','sesion','dato'];   // sectores en sentido horario desde arriba
+  sesion:{col:'#6FA8FF',forma:'cuadro',tam:.2},dato:{col:C.a2,forma:'circulo',tam:.22},tarea:{col:'#FF8A5B',forma:'tri',tam:.24}};
+ const ORDEN=['proyecto','tarea','skill','sesion','dato'];   // sectores en sentido horario desde arriba (v1.4: tareas junto a sus proyectos)
  const RS=2.12;                                      // las aristas de «yo» salen de la superficie de la esfera
  const texForma={};
  function formaTex(f){if(texForma[f])return texForma[f];const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
@@ -79,6 +79,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   if(f=='circulo')x.arc(32,32,10,0,7);
   else if(f=='rombo'){x.moveTo(32,19);x.lineTo(45,32);x.lineTo(32,45);x.lineTo(19,32);x.closePath()}
   else if(f=='cuadro')x.rect(22,22,20,20);
+  else if(f=='tri'){x.moveTo(32,18);x.lineTo(45,43);x.lineTo(19,43);x.closePath()}
   else if(f=='hex'){for(let i=0;i<6;i++){const a=i/6*Math.PI*2+Math.PI/6;x.lineTo(32+Math.cos(a)*13,32+Math.sin(a)*13)}x.closePath()}
   if(f=='yo'){x.arc(32,32,15,0,7);x.stroke();x.beginPath();x.arc(32,32,6,0,7);x.fill()}else x.fill();
   return texForma[f]=new THREE.CanvasTexture(c);}
@@ -158,10 +159,12 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);comp.setSize(innerWidth,innerHeight);
   const visH=2*9*Math.tan(THREE.MathUtils.degToRad(22.5)),visW=visH*cam.aspect;
   const res=Math.min(innerWidth*.6,(opts.reservaDerecha&&opts.reservaDerecha())||0);const libre=innerWidth-res;
+  // v1.4: franja ocupada arriba (tira de la delegación en curso): la escena se encoge y baja para no quedar debajo
+  const arr=Math.min(innerHeight*.4,(opts.reservaArriba&&opts.reservaArriba())||0);const fH=(innerHeight-arr)/innerHeight;
   // con grafo: anillos + margen para las etiquetas (≈1,4 u a cada lado); sin grafo, solo la esfera
   const ext=G.R?[2*G.R+2.9,2*G.R+1.2]:[8.2,7.4];
-  const s=Math.min(1,(libre/innerWidth*visW)/ext[0],visH/ext[1]);
-  root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s,0);root.updateMatrixWorld(true);
+  const s=Math.min(1,(libre/innerWidth*visW)/ext[0],visH*fH/ext[1]);
+  root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s-(arr/2)/innerHeight*visH,0);root.updateMatrixWorld(true);
   opts.alLayout&&opts.alLayout();}
  // posiciones en píxeles CSS de los nodos (para etiquetas, tooltip y hover en el DOM)
  const vtmp=new THREE.Vector3();

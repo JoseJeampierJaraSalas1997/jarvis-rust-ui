@@ -38,7 +38,17 @@ fn estado_conexion(app: State<'_, App>) -> bool {
 /// Error: `"<codigo>: <mensaje>"` (`desconectado`, `timeout`, `ocupado`, `invalido`, `desconocido`…).
 #[tauri::command]
 async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result<Value, String> {
+    // v1.4: lo que sale hacia la delegación se revisa aquí (solo los campos del contrato; nonce y aprobado explícitos)
+    let datos = match nombre.as_str() {
+        "delegacion.responder" => validar_responder(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "delegacion.cancelar" => validar_cancelar_deleg(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "delegacion.listar" | "proyectos.listar" => json!({}),
+        _ => datos,
+    };
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
+    // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
+    if nombre == "delegacion.listar" { return normalizar_listado(&r).map_err(|e| format!("invalido: {e}")); }
+    if nombre == "proyectos.listar" { return normalizar_proyectos(&r).map_err(|e| format!("invalido: {e}")); }
     // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)
     if nombre == "memoria.grafo" {
         let g = Grafo::desde(&r).map_err(|e| format!("invalido: {e}"))?;

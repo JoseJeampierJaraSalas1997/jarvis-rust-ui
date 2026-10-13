@@ -3,10 +3,12 @@
 // v1.1: panel «Mi voz» (voz.js: perfil.*, enrolamiento.*) y verificación de hablante (turno.hablante).
 // v1.2 «Cerebro»: grafo REAL de memoria (grafo.js: memoria.grafo / memoria.cambio), respuesta completa en markdown
 // seguro (md.js: turno.respuesta), vía del router (turno.intencion) y progreso del agente (turno.agente).
+// v1.4: delegar desarrollo a Claude Code (deleg.js: delegacion.* — tarjeta de confirmación, tira en curso, historial).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
 import {renderMarkdown, copiarTexto} from './md.js';
+import {iniciarDeleg} from './deleg.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
@@ -50,13 +52,16 @@ function bandasTTS(t, id) {
 
 // ---------- escena ----------
 let grafo = null;   // grafo.js (se crea cuando existe cmd)
+let deleg = null;   // deleg.js (v1.4)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
+  reservaArriba: () => deleg?.reservaArriba() || 0,
   alLayout: () => grafo?.colocar(),
   alFrame: cfg.debug ? frameDebug : null,
 });
 new ResizeObserver(() => escena.encuadre()).observe($('panel'));
+new ResizeObserver(() => escena.encuadre()).observe($('dtira'));   // v1.4: la tira de la delegación reserva su franja arriba
 
 // ---------- conversación ----------
 const log = $('log');
@@ -128,6 +133,7 @@ const VIAS = {
   recordar: {etq: 'Memoria', ico: '<circle cx="8" cy="8" r="2" fill="currentColor"/><circle cx="3" cy="4" r="1.3" fill="currentColor"/><circle cx="13" cy="4.5" r="1.3" fill="currentColor"/><circle cx="12" cy="12.5" r="1.3" fill="currentColor"/><path d="M4 4.7L6.5 7M12 5.4L9.6 7.2M11.3 11.6L9.4 9.4" stroke="currentColor" stroke-width="1.1"/>'},
   buscar_web: {etq: 'Búsqueda web', ico: '<circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.6 8h10.8M8 2.4c-2.2 3-2.2 8.2 0 11.2M8 2.4c2.2 3 2.2 8.2 0 11.2" fill="none" stroke="currentColor" stroke-width="1.1"/>'},
   tarea_agente: {etq: 'Tarea', ico: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'},
+  delegar_desarrollo: {etq: 'Desarrollo', ico: '<path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
 const VIAS_ALIAS = {chat: 'conversar', tool: 'tarea_agente', gramatica: ['Comando', 'tarea_agente'], aclarar: ['Aclaración', 'conversar']};
@@ -302,7 +308,7 @@ function setConexion(c) {
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
-  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); }
+  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -339,6 +345,16 @@ async function autotest() {
   if (p === '!libre') { if (ocupado() || grabando || enviando || turnoActivo) return setTimeout(autotest, 300); pasos.shift(); return setTimeout(autotest, 200); }
   if (p === '!lector') { pasos.shift(); const ult = [...turnos.values()].reverse().find((x) => x.completo); if (ult) abrirLector(ult); return setTimeout(autotest, 300); }
   if (p === '!cerrarlector') { pasos.shift(); cerrarLector(); return setTimeout(autotest, 200); }
+  // v1.4: «!deleg:<acción>[:arg]» (solicitud, editar, escribir:<texto>, listo, existente, nuevo, filtro:<t>, repo:<n>, permisos,
+  // ver, confirmar, cancelar, caducada, progreso[:n], detener, detener-si, fin, resultado, cerrartira); «!desarrollo» / «!cerrardesarrollo»
+  if (p.startsWith('!deleg:')) {
+    const [, accion, ...resto] = p.split(':');
+    const ms = deleg.prueba(accion, resto.join(':'));
+    if (ms < 0) return setTimeout(autotest, 250);
+    pasos.shift(); return setTimeout(autotest, ms);
+  }
+  if (p === '!desarrollo') { pasos.shift(); deleg.abrir(); return setTimeout(autotest, 600); }
+  if (p === '!cerrardesarrollo') { pasos.shift(); deleg.cerrar(); return setTimeout(autotest, 200); }
   if (p === '!detener') { pasos.shift(); await detener(); return setTimeout(autotest, 150); }
   if (p === '!mic') { if (ocupado() && !grabando) return setTimeout(autotest, 400); pasos.shift(); await alternarMic(); return setTimeout(autotest, 150); }
   if (ocupado() || grabando || enviando) return setTimeout(autotest, 400);
@@ -367,7 +383,10 @@ function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
 const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
 grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
-  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => deleg?.obstaculos() || []});
+deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
+  alCambiarTira: () => requestAnimationFrame(() => escena.encuadre())});
 
 async function enviarTexto() {
   const texto = norm($('txt').value) && $('txt').value.trim();
@@ -405,6 +424,7 @@ $('mic').addEventListener('click', alternarMic);
 $('stop').addEventListener('click', detener);
 addEventListener('keydown', (e) => {
   if (voz.abierto()) return;   // el panel Mi voz gestiona su teclado (Esc cierra, Ctrl+Espacio graba la frase)
+  if (deleg.abierto()) return; // el panel Desarrollo gestiona su teclado (Esc cierra, Tab no sale)
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -436,6 +456,7 @@ if (T) {
     } else if (n.startsWith('turno.')) onTurno(n, d);
     else if (n.startsWith('enrolamiento.')) voz.evento(n, d);
     else if (n.startsWith('memoria.')) grafo.evento(n, d);
+    else if (n.startsWith('delegacion.')) deleg.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);

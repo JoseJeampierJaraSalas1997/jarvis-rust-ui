@@ -19,10 +19,18 @@ con min_voz_s; enrolamiento.frase añade fase y segmentos; en «parrafo»/«libr
 e impostores 99; turno.hablante añade confianza; perfil.estado añade far_estimado, frr_estimado, version_enrolamiento y
 recomendado_reenrolar. --perfil-v1 arranca con un perfil antiguo (5 frases, recomendado_reenrolar:true) y --enrol-v1 imita un
 backend v1.1 (frases en vez de pasos, sin calibración ni confianza).
-No reproduce audio ni abre el micrófono.
+v1.4 (delegar desarrollo a Claude Code): «desarrolla …»/«desarróllame …»/«claude …» → turno.intencion delegar_desarrollo,
+Jarvis dice «Te dejé la tarea en pantalla…» y publica delegacion.solicitud (nonce, destino nuevo o existente si se nombra un
+repo de proyectos.listar, rama jarvis/<slug>-<AAAAMMDD-HHMM>, permisos, caduca_ts a --caduca s; con «caduca» en el texto, 20 s).
+delegacion.responder (nonce/caducidad → invalido, otra en curso → ocupado; acepta instruccion y destino editados) arranca una
+ejecución falsa: delegacion.progreso inicio → TodoWrite, Write, Write, Bash, texto, Edit, Bash → fin (~2,2 s por paso) y
+delegacion.fin ok con 3 commits; añade al grafo el proyecto y la tarea (memoria.cambio) y al historial (delegacion.listar).
+delegacion.cancelar → delegacion.fin cancelada. --con-historial arranca con 4 delegaciones pasadas (y sus nodos tarea).
+No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
   python3 tests/bus_falso.py [--sock RUTA] [--con-perfil | --perfil-v1] [--enrol-v1] [--sin-modelo] [--grafo vacio|ejemplo|grande]
+                             [--con-historial] [--caduca S]
   python3 tests/bus_falso.py --probar           # autoprueba: arranca el servidor y lo ejercita con un cliente
   JARVIS_BUS_SOCK=RUTA ./src-tauri/target/release/ui-tauri
 """
@@ -100,6 +108,67 @@ def grafo_inicial(tipo):
     return nodos, aristas
 
 
+# v1.4 — delegar desarrollo (mismas listas que el contrato §v1.4.5 y PERMITIDOS_DELEG/PROHIBIDOS_DELEG de lib.rs)
+PERMITIDOS = ["Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+              "Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git log:*)", "Bash(ls:*)", "Bash(mkdir:*)",
+              "Bash(python3:*)", "Bash(python:*)", "Bash(pytest:*)", "Bash(uv:*)", "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(cargo:*)"]
+PROHIBIDOS = ["Bash(git push:*)", "Bash(git merge:*)", "Bash(git rebase:*)", "Bash(git reset:*)", "Bash(git checkout:*)",
+              "Bash(sudo:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(rm -rf:*)", "Bash(systemctl:*)"]
+PROYECTOS = [("aybar-front-web", "~/aybar/aybar-front-web", "repo"), ("hermes", "~/jarvis-personal/hermes", "repo"),
+             ("jarvis-app", "~/jarvis-personal/wt-app", "repo"), ("rust-bench", "~/jarvis-personal/rust-bench", "repo"),
+             ("wt-backend", "~/jarvis-personal/wt-backend", "repo"), ("modelo-datos", "~/aybar/modelo-datos", "repo"),
+             ("conversor-monedas", "~/jarvis-proyectos/conversor-monedas", "jarvis"), ("notas-cli", "~/jarvis-proyectos/notas-cli", "jarvis")]
+VACIAS = {"un", "una", "unos", "el", "la", "los", "las", "de", "del", "que", "en", "para", "con", "y", "me", "mi", "por", "favor", "jarvis",
+          "desarrolla", "desarrollame", "desarrollar", "programa", "programame", "programar", "crea", "creame", "crear", "hazme", "haz",
+          "claude", "code", "pequena", "pequeno", "simple", "caduca", "rapido", "rapida", "repo", "proyecto"}
+
+
+def slug_de(texto):
+    plano = texto.lower().translate(str.maketrans("áàäéèëíìïóòöúùüñ", "aaaeeeiiiooouuun"))
+    plano = "".join(c if c.isascii() and c.isalnum() else " " for c in plano)
+    p = [w for w in plano.split() if w not in VACIAS][:4]
+    return "-".join(p) or "tarea"
+
+
+def titulo_de(texto):
+    w = texto.split()
+    fuera = {"jarvis", "desarrolla", "desarróllame", "desarrollame", "programa", "prográmame", "programame", "crea", "créame", "creame",
+             "hazme", "haz", "por", "favor", "con", "claude", "code", "un", "una", "en"}
+    while w and w[0].lower().strip(",.;:!¡¿?") in fuera:
+        w.pop(0)
+    t = " ".join(w).rstrip(".!?,").strip()
+    t = (t[:1].upper() + t[1:]) if t else "Tarea de desarrollo"
+    return t if len(t) <= 80 else t[:79] + "…"
+
+
+def instruccion_de(objetivo, nuevo):
+    alcance = ("Proyecto nuevo desde cero (el directorio está vacío salvo el commit inicial)." if nuevo
+               else "Cambios acotados sobre el código existente; no reorganices lo que no haga falta.")
+    return (f"## Objetivo\n{objetivo}\n\n## Alcance\n- {alcance}\n- Código claro, comentado en español, y un `README.md` con cómo ejecutarlo.\n"
+            "- Pruebas automáticas de lo principal.\n\n## Criterios de aceptación\n1. Se ejecuta siguiendo el README, sin pasos manuales ocultos.\n"
+            "2. Las pruebas pasan (`pytest -q` o el equivalente del lenguaje).\n3. Cada paso relevante queda en un commit con mensaje en español.\n\n"
+            "## Reglas\n- Trabaja **solo en este directorio**.\n- Haz commits en la rama actual; **no hagas push ni merge**.\n"
+            "- Termina con un resumen en español de lo hecho y cómo probarlo.")
+
+
+def historial_ejemplo():
+    """4 delegaciones pasadas (--con-historial): resultados variados, para el panel Desarrollo y los nodos tarea del grafo."""
+    ahora = time.time()
+    h = [("del-h1", ahora - 3 * 86400, "Conversor de monedas en Python", {"tipo": "nuevo", "ruta": "~/jarvis-proyectos/conversor-monedas"},
+          "jarvis/conversor-monedas-20261010-1842", "ok", "Creé el conversor con `conversor.py`, 6 pruebas y README.\n\n**Probar:** `python3 -m pytest -q`",
+          [("3fa9c21", "Estructura inicial y conversor.py"), ("b71e0d4", "Pruebas del conversor"), ("9c0d2e1", "README con cómo ejecutarlo")]),
+         ("del-h2", ahora - 2 * 86400, "Lista de notas por línea de comandos", {"tipo": "nuevo", "ruta": "~/jarvis-proyectos/notas-cli"},
+          "jarvis/notas-cli-20261011-0930", "ok", "CLI `notas` con añadir/listar/borrar y almacenamiento en JSON.",
+          [("41de8aa", "CLI de notas con argparse"), ("0be3f19", "Pruebas y README")]),
+         ("del-h3", ahora - 86400 + 3600, "Botón de modo oscuro en la web pública", {"tipo": "existente", "ruta": "~/jarvis-personal/delegaciones/aybar-front-web-boton",
+          "repo": "~/aybar/aybar-front-web"}, "jarvis/aybar-front-web-boton-20261012-1105", "tiempo_agotado",
+          "Se alcanzó el tope de 30 min con las pruebas de Laravel a medias. Quedó 1 commit con el interruptor y el CSS.", [("7aa01f3", "Interruptor de modo oscuro")]),
+         ("del-h4", ahora - 5400, "Script para renombrar fotos por fecha", {"tipo": "nuevo", "ruta": "~/jarvis-proyectos/renombrar-fotos"},
+          "jarvis/renombrar-fotos-20261013-0811", "cancelada", "Detuviste la delegación antes del primer commit.", [])]
+    return [{"delegacion_id": i, "fecha": round(f, 3), "titulo": t, "destino": d, "rama": r, "resultado": res, "resumen": rs,
+             "commits": [{"sha": a, "mensaje": m} for a, m in c]} for i, f, t, d, r, res, rs, c in h]
+
+
 def ruta_por_defecto():
     rt = os.environ.get("XDG_RUNTIME_DIR")
     if not rt:
@@ -173,7 +242,7 @@ class Jarvis:
         return {"existe": False, "activo": False, "frases": 0, "umbral": None, "version_enrolamiento": None,
                 "far_estimado": None, "frr_estimado": None, "recomendado_reenrolar": False}
 
-    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False):
+    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False, con_historial=False, caduca=600.0):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -182,6 +251,13 @@ class Jarvis:
         self.enrol_v1 = enrol_v1
         self.nodos, self.aristas = grafo_inicial(grafo)
         self.t_agente = 1.0   # escala de los tiempos del agente (la autoprueba la acorta)
+        # v1.4: delegaciones (pendiente de confirmar, en curso y su tarea asyncio, historial)
+        self.caduca, self.t_deleg, self.n_deleg = caduca, 1.0, 0
+        self.deleg_pend, self.deleg_curso, self.deleg_tarea, self.historial = None, None, None, []
+        if con_historial:
+            self.historial = historial_ejemplo()
+            for e in self.historial:
+                self.grafo_tarea(e)
         if perfil_v1:   # perfil del método anterior: sin calibración, el backend v1.3 recomienda reenrolar
             self.perfil = {"existe": True, "activo": True, "frases": 5, "umbral": 0.6}
             if not enrol_v1:
@@ -302,6 +378,168 @@ class Jarvis:
         except asyncio.CancelledError:
             pass
 
+    # ---------- v1.4: delegar desarrollo ----------
+    def grafo_tarea(self, e):
+        """Nodo proyecto (por destino) y nodo tarea (por delegación) en memoria.grafo, como el backend real."""
+        de = e["destino"]
+        base = de.get("repo") or de.get("ruta") or ""
+        nombre = base.rstrip("/").rsplit("/", 1)[-1] or "proyecto"
+        pid = "proy-" + slug_de(nombre)
+        if not any(n["id"] == pid for n in self.nodos):
+            self.nodos.append({"id": pid, "tipo": "proyecto", "etiqueta": nombre, "detalle": f"Proyecto en {base}."})
+            if any(n["id"] == "yo" for n in self.nodos):
+                self.aristas.append({"de": "yo", "a": pid, "tipo": "proyecto"})
+        tid = "tarea-" + e["delegacion_id"]
+        res = {"ok": "terminada", "error": "con error", "cancelada": "cancelada", "tiempo_agotado": "tiempo agotado"}[e["resultado"]]
+        self.nodos.append({"id": tid, "tipo": "tarea", "etiqueta": e["titulo"],
+                           "detalle": f"Delegada a Claude Code · {res} · rama {e['rama']} · {len(e.get('commits') or [])} commits"})
+        self.aristas.append({"de": tid, "a": pid, "tipo": "en"})
+
+    def solicitud(self, texto):
+        low = texto.lower()
+        self.n_deleg += 1
+        k = self.n_deleg
+        existente = next((p for p in PROYECTOS if p[0] in low or p[0].replace("-", " ") in low), None)
+        slug = f"{existente[0]}-{slug_de(texto).split('-')[0]}" if existente else slug_de(texto)
+        rama = f"jarvis/{slug}-{time.strftime('%Y%m%d-%H%M')}"
+        if existente:
+            destino = {"tipo": "existente", "ruta": f"~/jarvis-personal/delegaciones/{slug}", "repo": existente[1], "rama": rama}
+        else:
+            destino = {"tipo": "nuevo", "ruta": f"~/jarvis-proyectos/{slug}", "rama": rama}
+        titulo = titulo_de(texto)
+        d = {"solicitud_id": f"sol-{k}", "nonce": secrets.token_hex(16), "titulo": titulo,
+             "instruccion": instruccion_de(titulo, existente is None), "destino": destino,
+             "permisos": {"permitidos": PERMITIDOS, "prohibidos": PROHIBIDOS},
+             "caduca_ts": round(time.time() + (20.0 if "caduca" in low else self.caduca), 3)}
+        self.deleg_pend = dict(d, slug=slug)
+        self.log(f"delegacion.solicitud {d['solicitud_id']} destino={destino['tipo']} caduca en {d['caduca_ts'] - time.time():.0f} s")
+        return d
+
+    async def ejecutar(self, did, sol, destino, instruccion):
+        """Ejecución FALSA de Claude Code: solo publica progreso y fin (no lanza procesos)."""
+        ruta, rama, modulo = destino["ruta"], destino["rama"], sol["slug"].replace("-", "_")
+        t0 = time.monotonic()
+        pasos = [("inicio", None, f"Claude Code arrancó en {ruta}"), ("herramienta", "TodoWrite", "plan de 4 pasos"),
+                 ("herramienta", "Write", f"{modulo}.py"), ("herramienta", "Write", f"tests/test_{modulo}.py"),
+                 ("herramienta", "Bash", "pytest -q"), ("texto", None, "Las 6 pruebas pasan; ahora el README."),
+                 ("herramienta", "Edit", "README.md"), ("herramienta", "Bash", 'git commit -m "README con cómo ejecutarlo"'),
+                 ("fin", None, "Claude Code terminó")]
+        self.n_herr = 0
+        try:
+            for fase, h, det in pasos:
+                await asyncio.sleep(2.2 * self.t_deleg if fase != "inicio" else 0.3 * self.t_deleg)
+                d = {"delegacion_id": did, "fase": fase, "detalle": det}
+                if h:
+                    d["herramienta"] = h
+                    self.n_herr += 1
+                self.deleg_curso.update(fase=fase, herramienta=h, detalle=det)
+                self.pub("delegacion.progreso", d)
+            commits = self.commits(3, modulo)
+            resumen = (f"Creé **{sol['titulo']}** en `{ruta}`:\n\n- `{modulo}.py` con la lógica principal.\n"
+                       f"- `tests/test_{modulo}.py` con 6 pruebas (todas pasan).\n- `README.md` con cómo ejecutarlo.\n\n"
+                       f"**Cómo probarlo:**\n\n```bash\ncd {ruta}\npython3 -m pytest -q\n```")
+            self.terminar(did, "ok", resumen, commits, 4, time.monotonic() - t0)
+        except asyncio.CancelledError:
+            pass
+
+    def commits(self, n, modulo):
+        msjs = [f"Estructura inicial y {modulo}.py", f"Pruebas de {modulo}", "README con cómo ejecutarlo"]
+        return [{"sha": secrets.token_hex(20), "mensaje": msjs[i % 3]} for i in range(n)]
+
+    def terminar(self, did, resultado, resumen, commits, archivos, dur):
+        e = self.deleg_curso
+        self.deleg_curso, self.deleg_tarea = None, None
+        fin = {"delegacion_id": did, "resultado": resultado, "resumen": resumen, "rama": e["rama"], "ruta": e["destino"]["ruta"],
+               "commits": commits, "archivos_cambiados": archivos, "duracion_s": round(dur, 1)}
+        self.pub("delegacion.fin", fin)
+        h = {"delegacion_id": did, "fecha": round(time.time(), 3), "titulo": e["titulo"], "destino": e["destino"], "rama": e["rama"],
+             "resultado": resultado, "resumen": resumen, "commits": commits}
+        self.historial.append(h)
+        self.grafo_tarea(h)
+        self.pub("memoria.cambio", {})
+        self.log(f"delegacion.fin {did} {resultado} ({len(commits)} commits)")
+
+    def cmd_deleg(self, nombre, d):
+        if nombre == "proyectos.listar":
+            return True, {"proyectos": [{"nombre": n, "ruta": r, "tipo": t} for n, r, t in PROYECTOS]}
+        if nombre == "delegacion.listar":
+            en = None
+            if self.deleg_curso:
+                en = {k: self.deleg_curso.get(k) for k in ("delegacion_id", "titulo", "inicio_ts", "rama", "destino", "fase", "herramienta", "detalle")}
+            return True, {"en_curso": en, "historial": list(reversed(self.historial))}
+        if nombre == "delegacion.responder":
+            p = self.deleg_pend
+            if not isinstance(d.get("aprobado"), bool) or not d.get("nonce"):
+                return False, ("invalido", "faltan nonce o aprobado")
+            if not p or d.get("solicitud_id") != p["solicitud_id"]:
+                return False, ("invalido", "solicitud desconocida o ya respondida")
+            if not secrets.compare_digest(str(d["nonce"]), p["nonce"]):
+                return False, ("invalido", "nonce incorrecto")
+            if time.time() > p["caduca_ts"]:
+                self.deleg_pend = None
+                return False, ("invalido", "la solicitud caducó")
+            if not d["aprobado"]:
+                self.deleg_pend = None
+                self.log(f"delegacion.responder {p['solicitud_id']}: cancelada por el usuario")
+                return True, {}
+            if self.deleg_curso:
+                return False, ("ocupado", "ya hay una delegación en curso")
+            instr = d.get("instruccion")
+            if instr is not None and (not isinstance(instr, str) or not instr.strip() or len(instr) > 20000):
+                return False, ("invalido", "instruccion vacía o demasiado larga")
+            destino = dict(p["destino"])
+            de = d.get("destino")
+            if isinstance(de, dict):
+                if de.get("tipo") == "existente":
+                    if not de.get("repo"):
+                        return False, ("invalido", "destino existente sin repo")
+                    destino = {"tipo": "existente", "ruta": f"~/jarvis-personal/delegaciones/{p['slug']}", "repo": de["repo"], "rama": destino["rama"]}
+                elif de.get("tipo") == "nuevo":
+                    destino = {"tipo": "nuevo", "ruta": f"~/jarvis-proyectos/{p['slug']}", "rama": destino["rama"]}
+                else:
+                    return False, ("invalido", "destino.tipo inválido")
+            self.deleg_pend = None
+            did = f"del-{p['solicitud_id'].split('-')[-1]}-{secrets.token_hex(3)}"
+            self.deleg_curso = {"delegacion_id": did, "titulo": p["titulo"], "inicio_ts": round(time.time(), 3), "rama": destino["rama"],
+                                "destino": destino, "fase": "inicio", "herramienta": None, "detalle": None,
+                                "instruccion_editada": instr is not None, "t0": time.monotonic()}
+            self.log(f"delegacion.responder {p['solicitud_id']}: confirmada → {did} (instrucción {'editada' if instr is not None else 'original'},"
+                     f" destino {destino['tipo']} {destino.get('repo') or destino['ruta']})")
+            self.deleg_tarea = asyncio.ensure_future(self.ejecutar(did, p, destino, instr or p["instruccion"]))
+            return True, {"delegacion_id": did}
+        if nombre == "delegacion.cancelar":
+            e = self.deleg_curso
+            if not d.get("delegacion_id"):
+                return False, ("invalido", "falta delegacion_id")
+            if not e or e["delegacion_id"] != d["delegacion_id"]:
+                return True, {"cancelada": False}
+            if self.deleg_tarea:
+                self.deleg_tarea.cancel()
+            modulo = e["titulo"] and slug_de(e["titulo"]).replace("-", "_")
+            commits = self.commits(1 if getattr(self, "n_herr", 0) >= 3 else 0, modulo)
+            self.pub("delegacion.progreso", {"delegacion_id": e["delegacion_id"], "fase": "fin", "detalle": "detenida por el usuario"})
+            self.terminar(e["delegacion_id"], "cancelada", "Detuviste la delegación. Lo que ya estaba en commits se queda en la rama; el resto se descartó.",
+                          commits, 2 * len(commits), time.monotonic() - e["t0"])
+            return True, {"cancelada": True}
+        return None
+
+    async def solicitar(self, tid, texto):
+        """Vía delegar_desarrollo: solicitud en pantalla y Jarvis lo dice (no se ejecuta nada hasta delegacion.responder)."""
+        try:
+            self.set_estado("pensando")
+            self.pub("turno.intencion", {"turno_id": tid, "via": "delegar_desarrollo"})
+            await asyncio.sleep(0.8)
+            self.pub("delegacion.solicitud", self.solicitud(texto))
+            frase = "Te dejé la tarea en pantalla para que la revises y confirmes."
+            self.set_estado("hablando")
+            self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": frase})
+            await self.envelope(tid, 0, 2.0)
+            self.pub("turno.respuesta", {"turno_id": tid, "texto_completo": frase, "hablado": frase})
+            self.pub("turno.fin", {"turno_id": tid, "resultado": "ok"})
+            self.set_estado("inactivo")
+        except asyncio.CancelledError:
+            pass
+
     async def envelope(self, tid, idx, dur):
         lat = 40_000_000
         t0 = time.monotonic_ns() + lat
@@ -318,6 +556,9 @@ class Jarvis:
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
+        if "desarroll" in low or "desarróll" in low or "claude" in low or "prográmame" in low or "programame" in low:
+            self.log(f"router {tid}: delegar_desarrollo")
+            return self.solicitar(tid, texto)
         if low.startswith("recuerda que"):
             dato = texto[12:].strip().rstrip(".") or "algo"
             self.log(f"router {tid}: recordar")
@@ -348,6 +589,9 @@ class Jarvis:
             return True, {"nodos": self.nodos, "aristas": self.aristas, "actualizado": round(time.time(), 3)}
         if nombre == "estado.get":
             return True, self.estado
+        r = self.cmd_deleg(nombre, d)
+        if r is not None:
+            return r
         if nombre == "perfil.estado":
             return True, self.estado_perfil()
         if nombre == "perfil.activar":
@@ -548,7 +792,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -603,6 +847,88 @@ async def probar(ruta):
         nodos, aristas = grafo_inicial(tipo)
         ids = {x["id"] for x in nodos}
         assert len(nodos) == n and len(ids) == n and all(a["de"] in ids and a["a"] in ids for a in aristas), tipo
+
+    # v1.4 — delegar desarrollo: solicitud, nonce, edición + destino existente, ocupado, progreso, fin, historial, grafo,
+    # cancelación, caducidad y rechazo
+    j.t_deleg = 0.25   # ~4 s por delegación: da tiempo a probar «ocupado» mientras corre
+    eventos.clear()
+    ps = (await cmd("proyectos.listar"))["datos"]["proyectos"]
+    assert len(ps) == len(PROYECTOS) and all(p["ruta"].startswith("~/") and p["tipo"] in ("repo", "jarvis") for p in ps), ps
+    assert (await cmd("delegacion.listar"))["datos"] == {"en_curso": None, "historial": []}
+    t = (await cmd("texto.enviar", {"texto": "Jarvis, desarróllame un conversor de monedas en Python"}))["datos"]["turno_id"]
+    await hasta("turno.intencion", lambda d: d["turno_id"] == t and d["via"] == "delegar_desarrollo")
+    sol = (await hasta("delegacion.solicitud"))["datos"]
+    assert sol["titulo"] == "Conversor de monedas en Python" and sol["destino"]["tipo"] == "nuevo", sol
+    assert sol["destino"]["ruta"] == "~/jarvis-proyectos/conversor-monedas-python" and sol["destino"]["rama"].startswith("jarvis/conversor-monedas-python-"), sol
+    assert sol["permisos"] == {"permitidos": PERMITIDOS, "prohibidos": PROHIBIDOS} and sol["caduca_ts"] > time.time() + 500 and len(sol["nonce"]) == 32, sol
+    assert "no hagas push ni merge" in sol["instruccion"], sol["instruccion"]
+    await hasta("turno.oracion", lambda d: d["turno_id"] == t and "para que la revises y confirmes" in d["texto"])
+    await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+    assert j.deleg_curso is None, "sin confirmar no se ejecuta nada"
+    base = {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"], "aprobado": True}
+    assert (await cmd("delegacion.responder", dict(base, nonce="otro")))["datos"]["codigo"] == "invalido"
+    assert (await cmd("delegacion.responder", dict(base, solicitud_id="sol-99")))["datos"]["codigo"] == "invalido"
+    assert (await cmd("delegacion.responder", {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"]}))["datos"]["codigo"] == "invalido"
+    editada = sol["instruccion"].replace("## Reglas", "- Añade también una opción --inversa.\n\n## Reglas")
+    rd = await cmd("delegacion.responder", dict(base, instruccion=editada, destino={"tipo": "existente", "repo": ps[0]["ruta"]}))
+    did = rd["datos"]["delegacion_id"]
+    assert j.deleg_curso["instruccion_editada"] and j.deleg_curso["destino"]["repo"] == ps[0]["ruta"], j.deleg_curso
+    assert (await cmd("delegacion.responder", base))["datos"]["codigo"] == "invalido", "una solicitud se responde una sola vez"
+    en = (await cmd("delegacion.listar"))["datos"]["en_curso"]
+    assert en["delegacion_id"] == did and en["destino"]["tipo"] == "existente", en
+    # otra solicitud mientras hay una en curso → ocupado (y sigue pendiente)
+    t2 = (await cmd("texto.enviar", {"texto": "desarrolla una lista de tareas"}))["datos"]["turno_id"]
+    sol2 = (await hasta("delegacion.solicitud"))["datos"]
+    await hasta("turno.fin", lambda d: d["turno_id"] == t2)
+    base2 = {"solicitud_id": sol2["solicitud_id"], "nonce": sol2["nonce"], "aprobado": True}
+    assert (await cmd("delegacion.responder", base2))["datos"]["codigo"] == "ocupado"
+    herr = []
+    while True:
+        m = (await hasta("delegacion.progreso", lambda d: d["delegacion_id"] == did))["datos"]
+        if m["fase"] == "herramienta":
+            herr.append(m["herramienta"])
+        if m["fase"] == "fin":
+            break
+    assert herr == ["TodoWrite", "Write", "Write", "Bash", "Edit", "Bash"], herr
+    fin = (await hasta("delegacion.fin", lambda d: d["delegacion_id"] == did))["datos"]
+    assert fin["resultado"] == "ok" and len(fin["commits"]) == 3 and fin["archivos_cambiados"] == 4 and fin["duracion_s"] >= 0, fin
+    assert fin["ruta"].startswith("~/jarvis-personal/delegaciones/") and all(len(c["sha"]) == 40 for c in fin["commits"]), fin
+    await hasta("memoria.cambio")
+    g = (await cmd("memoria.grafo"))["datos"]
+    assert any(n["tipo"] == "tarea" for n in g["nodos"]) and any(n["id"] == "proy-aybar-front-web" for n in g["nodos"]), g["nodos"][-2:]
+    ids = {n["id"] for n in g["nodos"]}
+    assert all(a["de"] in ids and a["a"] in ids for a in g["aristas"])
+    ls = (await cmd("delegacion.listar"))["datos"]
+    assert ls["en_curso"] is None and ls["historial"][0]["delegacion_id"] == did and ls["historial"][0]["resultado"] == "ok", ls
+    # ahora la segunda sí arranca; se detiene
+    did2 = (await cmd("delegacion.responder", base2))["datos"]["delegacion_id"]
+    await hasta("delegacion.progreso", lambda d: d["delegacion_id"] == did2 and d["fase"] == "herramienta")
+    assert (await cmd("delegacion.cancelar", {"delegacion_id": "otra"}))["datos"] == {"cancelada": False}
+    assert (await cmd("delegacion.cancelar", {"delegacion_id": did2}))["datos"] == {"cancelada": True}
+    fin2 = (await hasta("delegacion.fin", lambda d: d["delegacion_id"] == did2))["datos"]
+    assert fin2["resultado"] == "cancelada", fin2
+    await asyncio.sleep(0.2)
+    assert not any(m["nombre"] == "delegacion.progreso" and m["datos"]["delegacion_id"] == did2 and m["datos"]["fase"] == "herramienta" for m in eventos)
+    # caducidad
+    t3 = (await cmd("texto.enviar", {"texto": "desarrolla algo que caduca"}))["datos"]["turno_id"]
+    sol3 = (await hasta("delegacion.solicitud"))["datos"]
+    assert sol3["caduca_ts"] < time.time() + 30, sol3
+    await hasta("turno.fin", lambda d: d["turno_id"] == t3)
+    j.deleg_pend["caduca_ts"] = time.time() - 1
+    e3 = (await cmd("delegacion.responder", {"solicitud_id": sol3["solicitud_id"], "nonce": sol3["nonce"], "aprobado": True}))["datos"]
+    assert e3["codigo"] == "invalido" and "caduc" in e3["mensaje"], e3
+    # rechazo (Cancelar en la tarjeta)
+    t4 = (await cmd("texto.enviar", {"texto": "desarrolla un juego del ahorcado"}))["datos"]["turno_id"]
+    sol4 = (await hasta("delegacion.solicitud"))["datos"]
+    await hasta("turno.fin", lambda d: d["turno_id"] == t4)
+    assert (await cmd("delegacion.responder", {"solicitud_id": sol4["solicitud_id"], "nonce": sol4["nonce"], "aprobado": False}))["datos"] == {}
+    assert j.deleg_curso is None and j.deleg_pend is None
+    # repo existente nombrado en la petición
+    t5 = (await cmd("texto.enviar", {"texto": "desarrolla en hermes un comando de ayuda"}))["datos"]["turno_id"]
+    sol5 = (await hasta("delegacion.solicitud"))["datos"]
+    assert sol5["destino"]["tipo"] == "existente" and sol5["destino"]["repo"] == "~/jarvis-personal/hermes", sol5["destino"]
+    await hasta("turno.fin", lambda d: d["turno_id"] == t5)
+    assert len(historial_ejemplo()) == 4
 
     # v1.1 — voz del usuario
     eventos.clear()
@@ -691,13 +1017,16 @@ def main():
     ap.add_argument("--enrol-v1", action="store_true", help="imita un backend v1.1: frases en vez de pasos, sin calibración")
     ap.add_argument("--sin-modelo", action="store_true", help="perfil.estado con modelo_ok:false (reconocimiento no disponible)")
     ap.add_argument("--grafo", choices=["vacio", "ejemplo", "grande"], default="ejemplo", help="memoria.grafo inicial (solo «yo», 8 o 60 nodos)")
+    ap.add_argument("--con-historial", action="store_true", help="arranca con 4 delegaciones pasadas (historial y nodos tarea)")
+    ap.add_argument("--caduca", type=float, default=600.0, help="segundos hasta que caduca una delegacion.solicitud (por defecto 600)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
     log = lambda m: print(f"[bus_falso] {m}", file=sys.stderr, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # para que se borre el socket al terminar
     try:
         asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo, grafo=a.grafo,
-                                                                          perfil_v1=a.perfil_v1, enrol_v1=a.enrol_v1))
+                                                                          perfil_v1=a.perfil_v1, enrol_v1=a.enrol_v1,
+                                                                          con_historial=a.con_historial, caduca=a.caduca))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
