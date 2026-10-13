@@ -4,11 +4,11 @@ no usar en la sesión real).
 
 La app con el autotest recorre: A) estudio por carpetas (lista, marcar/desmarcar, excluidas, ninguna → deshabilitado, confirmar con
 las carpetas elegidas); B) flujos: crear por la entrevista → borrador editable (edición, clic sintético ignorado, guardar), panel
-«Flujos» (lista, ver, borrar con confirmación) y ejecución (parámetro, pasos, confirmación de un paso, fin). Capturas con el snapshot
+«Flujos» (lista, ver, borrar: solicitud del backend → tarjeta de confirmación anti-clic) y ejecución (parámetro, pasos, confirmación de un paso, fin). Capturas con el snapshot
 de WebKit (`PRE-NN-*.png`) y alguna del escritorio anidado.
 Variables: SOCK, CAP, PRE, BIN, T (las exporta capturas-anidadas.sh). WAYLAND_DISPLAY apunta al shell anidado.
 """
-import glob, os, subprocess, sys, time
+import glob, os, re, subprocess, sys, time
 
 T, CAP, PRE, BIN, SOCK = (os.environ[k] for k in ("T", "CAP", "PRE", "BIN", "SOCK"))
 assert os.environ.get("WAYLAND_DISPLAY", "").startswith("jarvis-app-"), "solo dentro del shell anidado"
@@ -95,9 +95,10 @@ PASOS = "|".join([
     "!flu:verborrador", "!captura:05-flujo-borrador",
     "!flu:editar:Cierre del día — equipo", "!flu:confirmarpaso:1", "!flu:sintetico", "!flu:verborrador", "!captura:06-flujo-borrador-editado",
     "!flu:guardar", "!flu:guardado", "!flu:verborrador", "!captura:07-flujo-guardado",
-    # panel «Flujos»: lista, ver, borrar
+    # panel «Flujos»: lista, ver; borrar = solicitud del backend → tarjeta de confirmación (anti-clic) en la conversación
     "!flu:panel", "!flu:lista", "!captura:08-panel-flujos", "!flu:ver:1", "!captura:09-panel-flujos-ver",
-    "!flu:borrar:3", "!captura:10-panel-flujos-borrar", "!flu:borrar-si", "!esperar:600", "!captura:11-panel-flujos-tras-borrar",
+    "!flu:borrar:3", "!flu:borrado", "!flu:borrar-sintetico", "!flu:verborrado", "!captura:10-flujo-borrar-tarjeta",
+    "!flu:borrar-si", "!esperar:600", "!flu:verborrado", "!captura:11-flujo-borrado", "!flu:panel", "!flu:lista", "!flu:cerrarpanel",
     # ejecución: parámetro (pregunta), pasos, confirmación y fin
     "!flu:ejecutar:0", "!preg:pregunta", "!esperar:500", "!captura:12-flujo-parametro", "!preg:opcion:0",
     "!flu:paso:2", "!esperar:300", "!captura:13-flujo-ejecucion", "!flu:esperando", "!esperar:400", "!captura:14-flujo-esperando",
@@ -118,14 +119,19 @@ def run():
     time.sleep(0.5)
     p.terminate(); b.terminate(); p.wait(10); b.wait(10)
     txt = open(ruta, errors="replace").read()
-    for patron, nombre in (("carpetas=7 marcadas=4", "estudio: 7 carpetas, 4 marcadas por defecto"),
-                           ("estudio.responder est-1 aprobado", "estudio: confirmado con las carpetas elegidas"),
-                           ("flujo.borrador", "flujo: borrador recibido"),
-                           ("flujo clic sintético → pendiente", "flujo: clic sintético ignorado"),
-                           ("flujo.guardar cierre-del-dia", "flujo: guardado"), ("editado=true", "flujo: se manda el flujo editado"),
-                           ("flujo.borrar", "flujo: borrado tras confirmar"), ("flujo.ejecutar", "flujo: ejecutado desde el panel"),
-                           ("flujo.progreso nueva ejecución", "flujo: progreso recibido"), ("flujo.fin", "flujo: fin recibido")):
-        comprobar(nombre, patron in txt)
+    for patron, nombre in ((r"carpetas=7 marcadas=4", "estudio: 7 carpetas, 4 marcadas por defecto"),
+                           (r"estudio\.responder s-[0-9a-f]+ aprobado", "estudio: confirmado con las carpetas elegidas"),
+                           (r"flujo\.borrador cierre-del-dia\S* modo=crear", "flujo: borrador recibido (con nonce y caducidad)"),
+                           (r"flujo clic sintético → pendiente", "flujo: clic sintético ignorado"),
+                           (r"flujo\.guardar cierre-del-dia\S* aprobado", "flujo: guardado (con nonce)"), (r"editado=true", "flujo: se manda el flujo editado"),
+                           (r"flujo\.borrar \S+ → solicitud s-[0-9a-f]+", "flujo: «Borrar» solo pide la solicitud"),
+                           (r"flujo\.borrar\.solicitud s-[0-9a-f]+", "flujo: tarjeta de confirmación del borrado"),
+                           (r"flujo\.borrar clic sintético → pendiente", "flujo: clic sintético en el borrado ignorado"),
+                           (r"flujo\.borrar s-[0-9a-f]+ aprobado", "flujo: borrado confirmado en la tarjeta"),
+                           (r"flujo\.borrar \S+ borrado=true", "flujo: borrado"),
+                           (r"flujo\.ejecutar \S+ → e-[0-9a-f]+", "flujo: ejecutado desde el panel (ejecucion_id)"),
+                           (r"flujo nueva ejecución e-", "flujo: progreso recibido"), (r"flujo\.fin e-", "flujo: fin recibido")):
+        comprobar(nombre, re.search(patron, txt))
     bl = open(os.path.join(CAP, ".bus.log"), errors="replace").read()
     comprobar("bus: estudio solo de las carpetas elegidas", "carpetas →" in bl, next((l for l in bl.splitlines() if "carpetas →" in l), ""))
     comprobar("bus: flujo guardado editado", "editado=True" in bl)

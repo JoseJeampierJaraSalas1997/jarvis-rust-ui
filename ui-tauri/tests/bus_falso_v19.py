@@ -151,13 +151,15 @@ CARPETAS_ESTUDIO = [
     {"ruta": "Proyectos", "n_archivos": 3120, "bytes": 88_400_000, "n_proyectos": 17,
      "proyectos": ["pagos", "jarvis-personal", "notas-cli", "tienda-api", "blog", "sdk-pagos", "scripts", "portafolio"], "seleccionada": True},
     {"ruta": "Universidad", "n_archivos": 1480, "bytes": 96_000_000, "n_proyectos": 3, "proyectos": ["tesis", "simulador-colas", "compiladores"], "seleccionada": True},
-    {"ruta": "Escritorio", "n_archivos": 214, "bytes": 15_300_000, "n_proyectos": 0, "proyectos": [], "seleccionada": True},
-    {"ruta": "Descargas", "n_archivos": 4310, "bytes": 2_930_000_000, "n_proyectos": 2, "proyectos": ["demo-react", "plantilla-latex"], "seleccionada": False},
-    {"ruta": "wt-estudio", "n_archivos": 420, "bytes": 9_800_000, "n_proyectos": 1, "proyectos": ["jarvis-personal (worktree)"], "seleccionada": False},
-    {"ruta": "Respaldos", "n_archivos": 986, "bytes": 1_240_000_000, "n_proyectos": 0, "proyectos": [], "seleccionada": False},
+    {"ruta": "Escritorio", "n_archivos": 214, "bytes": 15_300_000, "n_proyectos": 0, "proyectos": [], "seleccionada": True, "solo_raiz": True},
+    {"ruta": "Descargas", "n_archivos": 4310, "bytes": 2_930_000_000, "n_proyectos": 2, "proyectos": ["demo-react", "plantilla-latex"], "seleccionada": False, "motivo": "descargas"},
+    {"ruta": "wt-estudio", "n_archivos": 420, "bytes": 9_800_000, "n_proyectos": 1, "proyectos": ["jarvis-personal (worktree)"], "seleccionada": False, "motivo": "worktrees"},
+    {"ruta": "Respaldos", "n_archivos": 986, "bytes": 1_240_000_000, "n_proyectos": 0, "proyectos": [], "seleccionada": False, "motivo": "respaldo"},
 ]
-EXCLUIDAS_ESTUDIO = [{"motivo": "sensibles", "n": 214}, {"motivo": "ocultas", "n": 18430}, {"motivo": "dependencias", "n": 96210},
-                     {"motivo": "compilados", "n": 12020}, {"motivo": "multimedia", "n": 3311}, {"motivo": "grandes", "n": 87}]
+# motivos con los nombres del backend real (jarvis/estudio.py): sin rutas, n >= 1
+EXCLUIDAS_ESTUDIO = [{"motivo": "sensibles", "n": 214}, {"motivo": "ocultas", "n": 18430}, {"motivo": "dependencias_y_caches", "n": 96210},
+                     {"motivo": "no_estudiables", "n": 15331}, {"motivo": "vacios_o_grandes", "n": 87}, {"motivo": "codigo_de_proyecto", "n": 51234},
+                     {"motivo": "worktrees_duplicados", "n": 4}]
 
 
 def slug(t):
@@ -173,7 +175,7 @@ class V19:
         self.pregunta_pend, self.n_preg = None, 0
         self.ajustes, self.sis_pend, self.n_sis = dict(AJUSTES_INICIALES), None, 0
         self.est_pend, self.est, self.est_tarea, self.n_est, self.escala_estudio = None, None, None, 0, escala_estudio
-        self.est_pausa_usuario = False
+        self.est_pausa_usuario, self.ultimo_fin_est = False, None
         if con_artefactos:
             for k, (aid, tit, tipo, fmt, orig, cont) in enumerate(ARTEFACTOS_INICIALES):
                 self.registrar_artefacto(tit, tipo, fmt, orig, cont, aid=aid, ts=time.time() - 86400 * (3 - k))
@@ -352,11 +354,12 @@ class V19:
             self.pub("turno.agente", {"turno_id": tid, "fase": "fin"})
             self.n_est += 1
             caduca = 20.0 if "caduca" in texto.lower() else self.caduca
-            s = {"solicitud_id": f"est-{self.n_est}", "nonce": secrets.token_urlsafe(24), "n_archivos": 12840, "bytes": 734_003_200,
+            s = {"solicitud_id": f"s-{secrets.token_hex(5)}", "nonce": secrets.token_urlsafe(24), "n_archivos": 12840, "bytes": 734_003_200,
                  "n_proyectos": 23, "eta_min": 42, "caduca_ts": round(time.time() + caduca, 3)}
             if not getattr(self, "estudio_sin_carpetas", False):   # v1.10: lista de carpetas para elegir (--estudio-sin-carpetas: formato v1.9)
                 s["carpetas"] = [dict(c) for c in CARPETAS_ESTUDIO]
                 s["excluidas_resumen"] = [dict(x) for x in EXCLUIDAS_ESTUDIO]
+                s["preseleccion"] = "defecto"
             self.est_pend = s
             self.pub("estudio.solicitud", dict(s))
             self.atencion("estudio.solicitud", s["solicitud_id"], "Estudiar 12 840 archivos de tus carpetas")
@@ -406,9 +409,9 @@ class V19:
         self.est, self.est_tarea = None, None
         cancelado = motivo == "cancelado"
         fin = {"n_archivos": e.get("n_sel", 12840) if not cancelado else e["hechos"], "n_proyectos": 23 if not cancelado else 4,
-               "n_fragmentos": 48211 if not cancelado else 3120, "duracion_s": round(time.monotonic() - e["t0"], 1)}
-        if cancelado:
-            fin["motivo"] = "cancelado"
+               "n_fragmentos": 48211 if not cancelado else 3120, "duracion_s": round(time.monotonic() - e["t0"], 1),
+               "resultado": "cancelado" if cancelado else "ok"}
+        self.ultimo_fin_est = dict(fin)
         self.pub("estudio.fin", fin)
         if not cancelado:
             for nid, tipo, etq, det in NODOS_ESTUDIO:
@@ -431,10 +434,12 @@ class V19:
             if time.time() > p["caduca_ts"]:
                 return False, ("invalido", "la solicitud caducó")
             if not d["aprobado"]:
-                return True, {}
+                return True, {"iniciado": False}
             if self.est:
                 return False, ("ocupado", "ya hay un estudio en curso")
-            total, resp = p["n_archivos"], {}
+            total = p["n_archivos"]
+            resp = {"iniciado": True, "eta_min": p["eta_min"], "n_archivos": total, "n_proyectos": p["n_proyectos"],
+                    "carpetas": [c["ruta"] for c in p.get("carpetas", []) if c["seleccionada"]]}
             if "carpetas" in d:   # v1.10: solo las carpetas elegidas, validadas contra las del inventario
                 elegidas, inv = d["carpetas"], {c["ruta"]: c for c in p.get("carpetas", [])}
                 if not isinstance(elegidas, list) or not elegidas or not all(isinstance(r, str) and r in inv for r in elegidas) or len(set(elegidas)) != len(elegidas):
@@ -442,7 +447,8 @@ class V19:
                     return False, ("invalido", "carpetas vacías, repetidas o que no están en el inventario")
                 total = sum(inv[r]["n_archivos"] for r in elegidas)
                 peso = lambda c: c["n_archivos"] + 40 * c["n_proyectos"]
-                resp = {"eta_min": round(p["eta_min"] * sum(peso(inv[r]) for r in elegidas) / sum(peso(c) for c in inv.values()), 1), "carpetas": elegidas}
+                resp = {"iniciado": True, "eta_min": max(1, round(p["eta_min"] * sum(peso(inv[r]) for r in elegidas) / sum(peso(c) for c in inv.values()))),
+                        "n_archivos": total, "n_proyectos": sum(inv[r]["n_proyectos"] for r in elegidas), "carpetas": elegidas}
                 self.log(f"estudio.responder {p['solicitud_id']}: {len(elegidas)} carpetas → {total} archivos")
             self.est = {"fase": "inventario", "hechos": 0, "total": total, "n_sel": total, "pausado": False, "t0": time.monotonic()}
             self.est_pausa_usuario = False
@@ -450,22 +456,32 @@ class V19:
             self.log(f"estudio.responder {p['solicitud_id']}: aprobado → estudiando (de mentira)")
             return True, resp
         if nombre == "estudio.estado":
-            return True, dict(self.progreso_estudio(), activo=True) if self.est else {"activo": False}
-        if not self.est:
-            return False, ("invalido", "no hay ningún estudio en curso")
+            if not self.est:
+                d = {"activo": False, "pausado": False, "pausa_usuario": self.est_pausa_usuario, "fase": None, "hechos": 0, "total": 0,
+                     "conocimiento": self.ultimo_fin_est is not None}
+                if self.ultimo_fin_est:
+                    d["ultimo_fin"] = dict(self.ultimo_fin_est)
+                return True, d
+            return True, dict(self.progreso_estudio(), activo=True, pausa_usuario=self.est_pausa_usuario, conocimiento=True)
         if nombre == "estudio.pausar":
-            self.est_pausa_usuario, self.est["pausado"], self.est["pausa_turno"] = True, True, False
-            self.pub("estudio.progreso", self.progreso_estudio())
-            return True, {}
+            self.est_pausa_usuario = True
+            if self.est:
+                self.est["pausado"], self.est["pausa_turno"] = True, False
+                self.pub("estudio.progreso", self.progreso_estudio())
+            return True, {"pausado": True, "activo": self.est is not None}
         if nombre == "estudio.reanudar":
-            self.est_pausa_usuario, self.est["pausado"] = False, False
-            self.pub("estudio.progreso", self.progreso_estudio())
-            return True, {}
+            self.est_pausa_usuario = False
+            if self.est:
+                self.est["pausado"] = False
+                self.pub("estudio.progreso", self.progreso_estudio())
+            return True, {"pausado": False, "activo": self.est is not None}
         if nombre == "estudio.cancelar":
+            if not self.est:
+                return True, {"cancelado": False}
             if self.est_tarea:
                 self.est_tarea.cancel()
             asyncio.get_running_loop().call_later(0.3, self.fin_estudio, "cancelado")
-            return True, {}
+            return True, {"cancelado": True}
         return None
 
     async def atencion_programada(self, seg):
@@ -628,14 +644,17 @@ async def probar_v19(j, cmd, hasta, eventos):
     await hasta("turno.fin", lambda d: d["turno_id"] == t); await libre()
 
     # estudio: solicitud, aprobación, progreso por fases, pausa por turno y por el usuario, fin y grafo
-    assert (await cmd("estudio.estado"))["datos"] == {"activo": False}
-    assert (await cmd("estudio.pausar"))["datos"]["codigo"] == "invalido"
+    e = (await cmd("estudio.estado"))["datos"]
+    assert e["activo"] is False and e["fase"] is None and e["hechos"] == 0 and e["pausado"] is False, e
+    assert (await cmd("estudio.pausar"))["datos"] == {"pausado": True, "activo": False}   # como el backend real: sin error
+    assert (await cmd("estudio.reanudar"))["datos"] == {"pausado": False, "activo": False}
     t = (await cmd("texto.enviar", {"texto": "Jarvis, estudia todas mis carpetas"}))["datos"]["turno_id"]
     s = (await hasta("estudio.solicitud"))["datos"]
     assert s["n_archivos"] == 12840 and s["n_proyectos"] == 23 and s["eta_min"] > 0 and s["caduca_ts"] > time.time(), s
     assert (await hasta("atencion.requerida", lambda d: d["ref_id"] == s["solicitud_id"]))["datos"]["tipo"] == "estudio.solicitud"
     await hasta("turno.fin", lambda d: d["turno_id"] == t); await libre()
-    assert (await cmd("estudio.responder", {"solicitud_id": s["solicitud_id"], "nonce": s["nonce"], "aprobado": True}))["datos"] == {}
+    r = (await cmd("estudio.responder", {"solicitud_id": s["solicitud_id"], "nonce": s["nonce"], "aprobado": True}))["datos"]
+    assert r["iniciado"] is True and isinstance(r["eta_min"], int) and r["carpetas"] == ["Documentos", "Proyectos", "Universidad", "Escritorio"], r
     p = (await hasta("estudio.progreso", lambda d: d["fase"] == "extraccion" and d["hechos"] > 0))["datos"]
     assert p["total"] == 12840 and not p["pausado"] and not p["actual"].startswith("/"), p
     assert (await cmd("estudio.estado"))["datos"]["activo"] is True
@@ -643,11 +662,11 @@ async def probar_v19(j, cmd, hasta, eventos):
     await hasta("estudio.progreso", lambda d: d["pausado"] is True)
     await hasta("turno.fin", lambda d: d["turno_id"] == t); await libre()
     await hasta("estudio.progreso", lambda d: d["pausado"] is False)
-    assert (await cmd("estudio.pausar"))["datos"] == {}
+    assert (await cmd("estudio.pausar"))["datos"] == {"pausado": True, "activo": True}
     await hasta("estudio.progreso", lambda d: d["pausado"] is True)
-    assert (await cmd("estudio.reanudar"))["datos"] == {}
+    assert (await cmd("estudio.reanudar"))["datos"] == {"pausado": False, "activo": True}
     fin = (await hasta("estudio.fin"))["datos"]
-    assert fin["n_archivos"] == 12840 and fin["n_fragmentos"] > 0 and "motivo" not in fin, fin
+    assert fin["n_archivos"] == 12840 and fin["n_fragmentos"] > 0 and fin["resultado"] == "ok" and "motivo" not in fin, fin
     g = (await cmd("memoria.grafo"))["datos"]
     assert {"tema", "persona", "documento"} <= {n["tipo"] for n in g["nodos"]}, g
     ids = {n["id"] for n in g["nodos"]}
@@ -658,6 +677,8 @@ async def probar_v19(j, cmd, hasta, eventos):
     await hasta("turno.fin", lambda d: d["turno_id"] == t); await libre()
     await cmd("estudio.responder", {"solicitud_id": s["solicitud_id"], "nonce": s["nonce"], "aprobado": True})
     await hasta("estudio.progreso")
-    assert (await cmd("estudio.cancelar"))["datos"] == {}
-    assert (await hasta("estudio.fin"))["datos"]["motivo"] == "cancelado"
+    assert (await cmd("estudio.cancelar"))["datos"] == {"cancelado": True}
+    assert (await hasta("estudio.fin"))["datos"]["resultado"] == "cancelado"
+    assert (await cmd("estudio.cancelar"))["datos"] == {"cancelado": False}
+    assert (await cmd("estudio.estado"))["datos"]["ultimo_fin"]["resultado"] == "cancelado"
     print("bus_falso v1.9: autoprueba OK (artefactos, preguntas, sistema, estudio, atención)")

@@ -45,6 +45,7 @@ export function iniciarPreguntas({cmd, errorLegible, agregar, insertarTras, log,
       <p class="dc-sello" role="status" hidden></p>`;
     const q = (s) => el.querySelector(s);
     q('.dc-t').textContent = d.pregunta;
+    if (d.origen === 'flujo') { q('.dc-k').textContent = 'PREGUNTA DEL FLUJO'; el.dataset.origen = 'flujo'; }   // v1.10 B: parámetro o «¿sigo?» de un flujo
     q('.qc-ops').setAttribute('aria-labelledby', `qc${k}-t`);
     q('.qc-modo').textContent = d.opciones.length ? (d.multiple ? 'ELIGE UNA O VARIAS' : 'ELIGE UNA') : '';
     for (const o of d.opciones) {

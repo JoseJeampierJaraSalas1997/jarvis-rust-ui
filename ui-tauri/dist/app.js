@@ -316,7 +316,9 @@ function onTurno(nombre, d) {
   if (nombre === 'turno.inicio') {
     tr.activacion = d.activacion; turnoActivo = id;
     if (d.activacion === 'texto' && pendienteTexto) { tr.usuario = pendienteTexto.el; pendienteTexto = null; }
-    else if (d.activacion !== 'texto' && !tr.usuario) { tr.usuario = agregar(burbuja('usuario', 'Escuchando…')); tr.usuario.classList.add('escuchando'); }
+    // v1.10 B: un turno `flujo` (lo abre un flujo de trabajo: continuación tras una tarjeta o lanzado con flujo.ejecutar) no tiene
+    // transcripción: no se pinta «Escuchando…»
+    else if (d.activacion !== 'texto' && d.activacion !== 'flujo' && !tr.usuario) { tr.usuario = agregar(burbuja('usuario', 'Escuchando…')); tr.usuario.classList.add('escuchando'); }
   } else if (nombre === 'turno.transcripcion') {
     if (!tr.usuario && pendienteTexto && norm(pendienteTexto.texto) === norm(d.texto)) { tr.usuario = pendienteTexto.el; pendienteTexto = null; }
     if (!tr.usuario) tr.usuario = agregar(burbuja('usuario'));
@@ -524,8 +526,9 @@ const preguntas = iniciarPreguntas({cmd, errorLegible, agregar, insertarTras, lo
 const sistema = iniciarSistema({solicitudes, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest});
 estudio = iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest,
   alCambiar: () => grafo?.colocar()});
-// v1.10: flujos de trabajo («Ejecutar» sin flujo.ejecutar en el backend y «Nuevo flujo» se le piden a Jarvis por texto)
-flujos = iniciarFlujos({cmd, errorLegible, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest, alCambiar: () => grafo?.colocar(),
+// v1.10: flujos de trabajo (borrar se confirma en una tarjeta de solicitud.js; «Nuevo flujo» y, solo si el backend no tiene
+// flujo.ejecutar, «Ejecutar» se le piden a Jarvis por texto)
+flujos = iniciarFlujos({cmd, errorLegible, agregar, solicitudes, logEl: log, log: logUi, prueba: !!cfg.autotest, alCambiar: () => grafo?.colocar(),
   decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return; } $('txt').value = t; autoAltura(); enviarTexto(); }});
 
 // ---------- v1.9: atención inmediata ----------
@@ -641,6 +644,7 @@ if (T) {
     else if (n.startsWith('reunion.')) reunion.evento(n, d);
     else if (n.startsWith('artefacto.')) artefactos.evento(n, d);
     else if (n === 'atencion.requerida') atencion(d);
+    else if (n === 'atencion.resuelta') flujos.resuelta(d.ref_id);   // v1.10: borrador o borrado de flujo respondido en otro sitio
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
     else if (n.startsWith('flujo.')) flujos.evento(n, d);

@@ -19,6 +19,8 @@ export const FASES = {
   proyectos: 'Detectando proyectos', resumen: 'Resumiendo con gemma4', resumiendo: 'Resumiendo con gemma4', resumenes: 'Resumiendo con gemma4',
   entidades: 'Extrayendo temas y personas', indice: 'Indexando', indexando: 'Indexando', fichas: 'Escribiendo las fichas', fin: 'Terminando',
 };
+/** `estudio.fin` cancelado: el backend real manda `resultado: "cancelado"` (v1.9 de la app miraba `motivo`, que se sigue aceptando). */
+export const cancelado = (f) => f?.resultado === 'cancelado' || f?.motivo === 'cancelado';
 export const faseLegible = (f) => FASES[f] || (f ? String(f).charAt(0).toUpperCase() + String(f).slice(1).replace(/_/g, ' ') : 'Estudiando');
 /** Porcentaje entero (0..100); sin total → null (indeterminado). */
 export function porcentaje(hechos, total) {
@@ -71,7 +73,22 @@ export const MOTIVOS_EXCLUSION = {
   compilados: 'Compilados (target, dist, build…)', build: 'Compilados (target, dist, build…)', binarios: 'Binarios', multimedia: 'Fotos, audio y vídeo',
   grandes: 'Archivos de más de 5 MB', tamano: 'Archivos de más de 5 MB', git: 'Historial de git (.git)', tipo: 'Tipos que no se leen', otros: 'Otros',
   worktrees: 'Copias de trabajo de git (worktrees) duplicadas', duplicados: 'Duplicados',
+  // motivos del backend real (jarvis/estudio.py, excluidas_resumen)
+  dependencias_y_caches: 'Dependencias y cachés (node_modules, venv, .cache…)', otro_sistema_de_archivos: 'En otro disco o sistema de archivos',
+  enlaces: 'Enlaces simbólicos', no_estudiables: 'Binarios, fotos, audio y vídeo', vacios_o_grandes: 'Archivos vacíos o demasiado grandes',
+  codigo_de_proyecto: 'Código de los proyectos (solo cuenta para su estructura)', docs_de_proyecto_sobre_el_tope: 'Documentos de proyectos por encima del tope',
+  worktrees_duplicados: 'Copias de trabajo de git (worktrees) duplicadas',
 };
+/** Por qué Jarvis dejó una carpeta sin marcar (`carpetas[].motivo`, backend v1.10 A). */
+export const MOTIVOS_CARPETA = {descargas: 'descargas', worktrees: 'copia de trabajo (worktree)', respaldo: 'respaldo o copia', temporal: 'temporal',
+  aplicaciones: 'aplicaciones instaladas', enorme: 'muy grande'};
+/** Nota de una carpeta en la lista: «solo los archivos sueltos» (`solo_raiz`) y el motivo por el que va sin marcar. */
+export function notaCarpeta(c) {
+  const n = [];
+  if (c?.solo_raiz) n.push('solo los archivos sueltos');
+  if (c?.motivo && !c.seleccionada) n.push(`sin marcar: ${MOTIVOS_CARPETA[c.motivo] || String(c.motivo).replace(/_/g, ' ')}`);
+  return n.join(' · ');
+}
 export const motivoExclusion = (m) => MOTIVOS_EXCLUSION[String(m || '').toLowerCase()] || (m ? String(m).charAt(0).toUpperCase() + String(m).slice(1).replace(/_/g, ' ') : 'Otros');
 
 const ICO = {
@@ -153,7 +170,8 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
       const cb = h('input'); cb.type = 'checkbox'; cb.checked = sel.has(c.ruta); cb.value = c.ruta;
       const info = h('span', 'ec-ci');
       const nom = h('span', 'ec-cn', nombreCarpeta(c.ruta)); nom.title = nombreCarpeta(c.ruta);
-      info.append(nom, h('span', 'ec-cm', `${miles(c.n_archivos)} archivo${Number(c.n_archivos) === 1 ? '' : 's'} · ${tamLegible(c.bytes)}`));
+      const nota = notaCarpeta(c);
+      info.append(nom, h('span', 'ec-cm', `${miles(c.n_archivos)} archivo${Number(c.n_archivos) === 1 ? '' : 's'} · ${tamLegible(c.bytes)}${nota ? ' · ' + nota : ''}`));
       lab.append(cb, info);
       const pr = Array.isArray(c.proyectos) ? c.proyectos.slice(0, 8) : [], np = Math.max(Number(c.n_proyectos) || 0, pr.length);
       if (np) {
@@ -197,7 +215,9 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
         invalida: ['Esta solicitud ya no es válida (caducó o ya se respondió). No se leyó nada.', 'warn']}},
       alResp: (_c, r) => {
         if (Number.isFinite(Number(r?.eta_min)) && r.eta_min !== null) { etaResp = Number(r.eta_min); recalcular(); }
-        if (!prog) progreso({fase: 'inventario', hechos: 0, total: totalesSeleccion(sol.carpetas, sel).n_archivos, pausado: false});
+        // `{iniciado, eta_min, n_archivos, n_proyectos, carpetas}`: conteos recalculados por el backend para lo elegido
+        const n = Number.isInteger(r?.n_archivos) ? r.n_archivos : totalesSeleccion(sol.carpetas, sel).n_archivos;
+        if (!prog && r?.iniciado !== false) progreso({fase: 'inventario', hechos: 0, total: n, pausado: false});
       }});
     tarjetas.set(sol.solicitud_id, c);
     recalcular();
@@ -219,7 +239,7 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
     el.innerHTML = `<header class="dc-h">${svg('cerebro')}<span class="dc-k">ESTUDIO DE CARPETAS</span><span class="dr-badge"></span></header>
       <h3 class="dc-t" tabindex="-1"></h3><dl class="ec-num"><div><dt>Archivos</dt><dd></dd></div><div><dt>Proyectos</dt><dd></dd></div>
       <div><dt>Fragmentos</dt><dd></dd></div><div><dt>Duración</dt><dd></dd></div></dl><p class="ec-uso"></p>`;
-    const cancel = f.motivo === 'cancelado';
+    const cancel = cancelado(f);
     el.dataset.r = cancel ? 'can' : 'ok';
     el.querySelector('.dr-badge').textContent = cancel ? '■ CANCELADO' : '✓ TERMINADO';
     el.querySelector('.dc-t').textContent = cancel ? 'Estudio cancelado: guardé lo que ya había aprendido' : 'Terminé de estudiar tus carpetas';
@@ -240,7 +260,7 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
     alCambiar && alCambiar();
     if (!activo) return;
     const pc = prog ? porcentaje(prog.hechos, prog.total) : 100;
-    const est = fin ? (fin.motivo === 'cancelado' ? 'can' : 'ok') : prog.pausado ? 'pausa' : 'curso';
+    const est = fin ? (cancelado(fin) ? 'can' : 'ok') : prog.pausado ? 'pausa' : 'curso';
     panel.dataset.e = est; btn.dataset.e = est;
     btn.querySelector('.ebt').textContent = fin ? (est === 'ok' ? '✓' : '■') : pc == null ? '…' : `${pc} %`;
     btn.setAttribute('aria-expanded', String(!panel.hidden));

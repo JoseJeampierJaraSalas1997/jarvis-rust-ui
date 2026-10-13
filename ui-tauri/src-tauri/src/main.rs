@@ -55,19 +55,27 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "sistema.cambio.responder" => validar_responder_solicitud(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
         // v1.10: el estudio admite además las carpetas elegidas (rutas relativas a ~); flujos: solo ids y el flujo editado validado
         "estudio.responder" => validar_responder_estudio(&datos).map_err(|e| format!("invalido: {e}"))?,
-        "flujo.listar" => json!({}),
-        "flujo.leer" | "flujo.borrar" | "flujo.ejecutar" => validar_id_flujo(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        "flujo.listar" | "flujo.estado" => json!({}),
+        "flujo.leer" | "flujo.ejecutar" => validar_id_flujo(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        // borrar en dos fases: {flujo_id} pide la solicitud; {solicitud_id, nonce, aprobado} la confirma desde la tarjeta
+        "flujo.borrar" => validar_borrar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         "flujo.guardar" => validar_guardar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         "flujo.cancelar" => validar_cancelar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
-    // v1.10: lista y contenido de los flujos validados; el resto de respuestas de flujo, como objeto
+    // v1.10: todas las respuestas de flujos (y la del estudio por carpetas) validadas con la forma del backend real
+    let n = |e: String| format!("invalido: {e}");
     match nombre.as_str() {
-        "flujo.listar" => return normalizar_flujos(&r).map_err(|e| format!("invalido: {e}")),
-        "flujo.leer" => return normalizar_leer_flujo(&r, &flujo_id).map_err(|e| format!("invalido: {e}")),
-        "flujo.borrar" | "flujo.guardar" | "flujo.cancelar" | "flujo.ejecutar" => return Ok(if r.is_object() { r } else { json!({}) }),
+        "flujo.listar" => return normalizar_flujos(&r).map_err(n),
+        "flujo.leer" => return normalizar_leer_flujo(&r, &flujo_id).map_err(n),
+        "flujo.guardar" => return normalizar_guardar_flujo(&r, &flujo_id).map_err(n),
+        "flujo.borrar" => return normalizar_borrar_flujo(&r).map_err(n),
+        "flujo.ejecutar" => return normalizar_ejecutar_flujo(&r).map_err(n),
+        "flujo.cancelar" => return normalizar_cancelar_flujo(&r).map_err(n),
+        "flujo.estado" => return normalizar_estado_flujo(&r).map_err(n),
+        "estudio.responder" => return normalizar_resp_estudio(&r).map_err(n),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
@@ -89,7 +97,7 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "artefacto.leer" => return normalizar_leer_artefacto(&r).map_err(|e| format!("invalido: {e}")),
         "sistema.cambio.responder" => return normalizar_resp_sistema(&r).map_err(|e| format!("invalido: {e}")),
         "estudio.estado" => return normalizar_estado_estudio(&r).map_err(|e| format!("invalido: {e}")),
-        "pregunta.responder" | "estudio.responder" | "estudio.pausar" | "estudio.reanudar" | "estudio.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
+        "pregunta.responder" | "estudio.pausar" | "estudio.reanudar" | "estudio.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
         _ => {}
     }
     // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)

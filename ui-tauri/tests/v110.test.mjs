@@ -1,7 +1,7 @@
 // node tests/v110.test.mjs — lógica pura de la v1.10 (carpetas del estudio y flujos de trabajo), sin DOM
 import assert from 'node:assert/strict';
-import {totalesSeleccion, etaSeleccion, nombreCarpeta, motivoExclusion} from '../dist/estudio.js';
-import {plantillas, frasesDeTexto, validarFlujo, nuevoIdPaso, canonico, cuentaPasos, etiquetaAccion, ACCIONES} from '../dist/flujos.js';
+import {totalesSeleccion, etaSeleccion, nombreCarpeta, motivoExclusion, notaCarpeta, cancelado} from '../dist/estudio.js';
+import {plantillas, marcadores, frasesDeTexto, validarFlujo, borradorQuemado, nuevoIdPaso, canonico, cuentaPasos, etiquetaAccion, ACCIONES, LIM, ESPERAS} from '../dist/flujos.js';
 
 let n = 0;
 const t = (nombre, f) => { f(); n++; };
@@ -52,18 +52,44 @@ t('frases: separadas por ; o líneas, sin repetir', () => {
   assert.deepEqual(frasesDeTexto(' cierre del día ; Cierre del día;; cierra mi día\nfin  de   jornada'), ['cierre del día', 'cierra mi día', 'fin de jornada']);
   assert.deepEqual(frasesDeTexto(''), []);
 });
-t('validar flujo: errores que impiden guardar y avisos', () => {
+t('marcadores como el backend: {{ }} literales, llaves sueltas o vacías = error', () => {
+  assert.deepEqual(marcadores('Busca {tema} y { resultado.p1 }; {{literal}}'), {lista: ['tema', 'resultado.p1'], error: null});
+  for (const malo of ['{', '}', 'a { b', '{}', '{ }', 'x}y', '{a{b}']) assert.ok(marcadores(malo).error, malo);
+  assert.deepEqual(marcadores(''), {lista: [], error: null});
+});
+t('validar flujo: lo que el backend rechazaría impide guardar', () => {
   assert.deepEqual(validarFlujo(FLUJO), {errores: [], avisos: []});
   const malo = structuredClone(FLUJO);
   malo.nombre = ' '; malo.pasos[0].instruccion = ''; malo.pasos[1].accion = 'borrar_todo';
   assert.equal(validarFlujo(malo).errores.length, 3);
-  const av = structuredClone(FLUJO);
-  av.pasos[0].instruccion = 'Usa {resultado.p2} y {cliente}';
-  const r = validarFlujo(av);
-  assert.equal(r.errores.length, 0);
-  assert.equal(r.avisos.length, 2, 'resultado de un paso posterior y parámetro inexistente');
+  const pl = structuredClone(FLUJO);
+  pl.pasos[0].instruccion = 'Usa {resultado.p2} y {cliente}';
+  const r = validarFlujo(pl);
+  assert.equal(r.errores.length, 2, 'resultado de un paso posterior y parámetro inexistente: el backend responde invalido');
+  assert.equal(r.avisos.length, 1, '{fecha} ya no se usa en ningún paso');
+  assert.equal(validarFlujo({...FLUJO, pasos: [{...FLUJO.pasos[0], instruccion: 'Llave { suelta'}]}).errores.length, 1);
   assert.ok(validarFlujo({...FLUJO, pasos: []}).errores.length);
   assert.ok(validarFlujo({...FLUJO, parametros: [{nombre: 'x', pregunta: '?', tipo: 'opcion', opciones: []}]}).errores.length);
+  assert.ok(validarFlujo({...FLUJO, parametros: [{nombre: 'fecha', pregunta: '?', tipo: 'opcion', opciones: ['a', 'b', 'c', 'd', 'e']}]}).errores.length, '2..4 opciones');
+  assert.ok(validarFlujo({...FLUJO, nombre: 'x'.repeat(LIM.nombre + 1)}).errores.length);
+  assert.ok(validarFlujo({...FLUJO, frases: Array.from({length: 9}, (_, i) => `f${i}`)}).errores.length, '≤ 8 frases');
+  const muchos = Array.from({length: LIM.pasos + 1}, (_, i) => ({id: `p${i + 1}`, titulo: 't', accion: 'conversar', instruccion: 'x {fecha}'}));
+  assert.ok(validarFlujo({...FLUJO, pasos: muchos}).errores.some((e) => e.includes('Como mucho 20 pasos')));
+  assert.ok(validarFlujo({...FLUJO, pasos: [{...FLUJO.pasos[0], instruccion: 'x'.repeat(LIM.instruccion + 1)}]}).errores.length);
+});
+t('guardar: qué errores del backend queman el borrador', () => {
+  assert.ok(borradorQuemado('invalido: ese borrador no existe o el nonce no coincide'));
+  assert.ok(borradorQuemado('invalido: el borrador caducó'));
+  assert.ok(!borradorQuemado('invalido: pasos[1].accion no permitida'), 'el flujo editado inválido no quema el borrador');
+  assert.ok(!borradorQuemado('invalido: flujo.pasos {cliente} no es un parámetro declarado'));
+  assert.ok(!borradorQuemado('ocupado: algo'));
+  assert.equal(ESPERAS.confirmar.length > 0 && ESPERAS.parametro.length > 0, true);
+});
+t('estudio: nota de carpeta (solo_raiz, motivo) y fin cancelado del backend real', () => {
+  assert.equal(notaCarpeta({ruta: 'Documentos', seleccionada: true, solo_raiz: true}), 'solo los archivos sueltos');
+  assert.equal(notaCarpeta({ruta: 'Descargas', seleccionada: false, motivo: 'descargas'}), 'sin marcar: descargas');
+  assert.equal(notaCarpeta({ruta: 'Notas', seleccionada: true}), '');
+  assert.ok(cancelado({resultado: 'cancelado'}) && cancelado({motivo: 'cancelado'}) && !cancelado({resultado: 'ok'}));
 });
 t('ids de pasos nuevos y forma canónica', () => {
   assert.equal(nuevoIdPaso(FLUJO.pasos), 'p3');

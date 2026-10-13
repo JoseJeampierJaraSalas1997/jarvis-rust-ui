@@ -17,6 +17,8 @@ pub use v110::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
+/// `turno.inicio.activacion` conocidas (esquema bus-v1); `flujo` = turno que abre un flujo de trabajo (sin transcripción).
+pub const ACTIVACIONES: &[&str] = &["ptt", "oneshot", "vad", "wake", "texto", "palabra", "flujo"];
 pub const ESTADOS_F1: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "error"];
 pub const MAX_LINEA: usize = 64 * 1024;
 /// oracion_id de las frases de sistema (saludos, «Un momento…»), turno_id "sistema-N".
@@ -72,6 +74,7 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
                     if !(0.0..=1.0).contains(&f.rms) { return Err(format!("rms fuera de rango {}", f.rms)); }
                 }
             }
+            // la activación solo se exige como texto (ACTIVACIONES son las conocidas; v1.10 B añade `flujo`: turno propio de un flujo)
             "turno.inicio" => { txt_req(s, "turno_id")?; txt_req(s, "activacion")?; }
             "turno.transcripcion" => { txt_req(s, "turno_id")?; txt_req(s, "texto")?; }
             "turno.oracion" => {
@@ -846,7 +849,11 @@ impl Atencion {
 
 /// `turno.pregunta`: Jarvis necesita un dato para seguir (opciones ≤ 4, respuesta simple o múltiple, campo libre).
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Pregunta { pub turno_id: String, pub pregunta_id: String, pub pregunta: String, pub opciones: Vec<String>, pub multiple: bool, pub libre: bool }
+pub struct Pregunta { pub turno_id: String, pub pregunta_id: String, pub pregunta: String, pub opciones: Vec<String>, pub multiple: bool, pub libre: bool,
+                      /// v1.10 B: quién pregunta (`"flujo"`: un parámetro o un «¿sigo?» de un flujo de trabajo). Aditivo.
+                      #[serde(skip_serializing_if = "Option::is_none")] pub origen: Option<String> }
+/// Valores de `turno.pregunta.origen` (esquema: `enum ["flujo"]`; uno desconocido se ignora).
+pub const ORIGENES_PREGUNTA: &[&str] = &["flujo"];
 pub const MAX_OPCIONES: usize = 4;
 impl Pregunta {
     pub fn desde(d: &Value) -> Result<Pregunta, String> {
@@ -869,7 +876,8 @@ impl Pregunta {
         // sin opciones el campo libre es la única forma de responder: se fuerza
         let libre = b("libre", true)? || opciones.is_empty();
         let multiple = multiple && !opciones.is_empty();
-        Ok(Pregunta { turno_id, pregunta_id: pregunta_id.into(), pregunta, opciones, multiple, libre })
+        let origen = d_opt_txt(d, "origen", c)?.filter(|o| ORIGENES_PREGUNTA.contains(o)).map(String::from);
+        Ok(Pregunta { turno_id, pregunta_id: pregunta_id.into(), pregunta, opciones, multiple, libre, origen })
     }
 }
 /// Datos de `pregunta.responder`: solo `pregunta_id` y `respuesta` (texto 1..2000, o lista de 1..4 textos ≤ 200 sin repetir).
@@ -1001,13 +1009,21 @@ impl ProgresoEstudio {
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FinEstudio { pub n_archivos: u64, pub n_proyectos: u64, pub n_fragmentos: u64, pub duracion_s: f64,
-                        #[serde(skip_serializing_if = "Option::is_none")] pub motivo: Option<String> }
+                        #[serde(skip_serializing_if = "Option::is_none")] pub motivo: Option<String>,
+                        /// v1.10 (backend real): `ok|cancelado|error` (antes la app miraba `motivo: "cancelado"`, que el backend no manda).
+                        #[serde(skip_serializing_if = "Option::is_none")] pub resultado: Option<String> }
+pub const RESULTADOS_ESTUDIO: &[&str] = &["ok", "cancelado", "error"];
 impl FinEstudio {
     pub fn desde(d: &Value) -> Result<FinEstudio, String> {
         let c = "estudio.fin";
         let u = |k: &str| d.get(k).and_then(|v| v.as_u64()).ok_or(format!("{c} sin {k} (entero >= 0)"));
         let motivo = d_opt_txt(d, "motivo", c)?.filter(|m| id_corto(m)).map(String::from);
-        Ok(FinEstudio { n_archivos: u("n_archivos")?, n_proyectos: u("n_proyectos")?, n_fragmentos: u("n_fragmentos")?, duracion_s: d_num(d, "duracion_s", c)?, motivo })
+        let resultado = match d_opt_txt(d, "resultado", c)? {
+            None => None,
+            Some(r) if RESULTADOS_ESTUDIO.contains(&r) => Some(r.to_string()),
+            Some(r) => return Err(format!("{c} resultado inválido {r}")),
+        };
+        Ok(FinEstudio { n_archivos: u("n_archivos")?, n_proyectos: u("n_proyectos")?, n_fragmentos: u("n_fragmentos")?, duracion_s: d_num(d, "duracion_s", c)?, motivo, resultado })
     }
 }
 /// `resp` de `estudio.estado` → `{activo:false}` o `{activo:true, …progreso}` (acepta el progreso directamente o en `progreso`).
