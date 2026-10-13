@@ -43,12 +43,16 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "delegacion.responder" => validar_responder(&datos).map_err(|e| format!("invalido: {e}"))?,
         "delegacion.cancelar" => validar_cancelar_deleg(&datos).map_err(|e| format!("invalido: {e}"))?,
         "delegacion.listar" | "proyectos.listar" => json!({}),
+        // v1.7: a la eliminación solo salen solicitud_id, nonce y aprobado explícito (nunca rutas)
+        "archivos.eliminar.responder" => validar_responder_eliminar(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
     if nombre == "delegacion.listar" { return normalizar_listado(&r).map_err(|e| format!("invalido: {e}")); }
     if nombre == "proyectos.listar" { return normalizar_proyectos(&r).map_err(|e| format!("invalido: {e}")); }
+    // v1.7: eliminados / fallidos validados
+    if nombre == "archivos.eliminar.responder" { return normalizar_resultado_eliminar(&r).map_err(|e| format!("invalido: {e}")); }
     // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)
     if nombre == "memoria.grafo" {
         let g = Grafo::desde(&r).map_err(|e| format!("invalido: {e}"))?;

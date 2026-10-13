@@ -26,6 +26,14 @@ delegacion.responder (nonce/caducidad → invalido, otra en curso → ocupado; a
 ejecución falsa: delegacion.progreso inicio → TodoWrite, Write, Write, Bash, texto, Edit, Bash → fin (~2,2 s por paso) y
 delegacion.fin ok con 3 commits; añade al grafo el proyecto y la tarea (memoria.cambio) y al historial (delegacion.listar).
 delegacion.cancelar → delegacion.fin cancelada. --con-historial arranca con 4 delegaciones pasadas (y sus nodos tarea).
+v1.6 («¿qué estoy viendo?»): «pantalla»/«qué estoy viendo»/«lo que veo» → vía ver_pantalla, «Déjame ver.», turno.agente con
+captura_pantalla y leer_ventana en paralelo (running → completed), turno.vision (portal 1568×441, Firefox, github.com) y la
+respuesta; con «texto» en la petición la captura sale «denegado» y turno.vision es solo texto (atspi, 0×0).
+v1.7 (archivos y navegador de Hermes): «archivo»/«carpeta» → tarea_agente con search_files, read_file y patch; «navega»/«página» →
+browser_navigate, browser_snapshot, browser_click, browser_snapshot (running → completed). «borra»/«elimina»/«papelera» → vía
+eliminar_archivos y archivos.eliminar.solicitud (4 elementos; nonce, caduca_ts a --caduca s, «caduca» → 20 s);
+archivos.eliminar.responder (solo solicitud_id/nonce/aprobado; nonce o caducidad → invalido) → {eliminados, fallidos}
+(~/Escritorio/temp.txt falla con no_existe) y el evento archivos.eliminar.fin. No toca ningún archivo.
 No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
@@ -57,6 +65,26 @@ Notas:
 - `Counter` hace el conteo en una sola pasada.
 - Si quieres ignorar *stopwords*, filtra la lista antes de contar.
 - Para textos enormes conviene leer el archivo por líneas: `for linea in open(ruta, encoding="utf-8")`."""
+
+
+# v1.6 / v1.7: respuestas de ejemplo y lo que «se eliminaría» (nada se toca de verdad)
+RESPUESTA_VISION = ("Estás viendo el repositorio **jarvis-personal** en GitHub, en Firefox.\n\n- Arriba está abierta la pestaña *Pull requests* "
+                    "con 2 abiertas.\n- El último commit es «ui-tauri: Mi voz v2».\n- A la derecha, la sección *About* no tiene descripción.\n\n"
+                    "¿Quieres que te ayude con alguna de las pull requests?")
+RESPUESTA_VISION_TEXTO = ("No pude capturar la pantalla, así que te respondo con el texto de la ventana.\n\nEs el artículo de Wikipedia "
+                          "**«Inteligencia artificial»**: la sección visible trata de su historia, desde la conferencia de Dartmouth (1956) "
+                          "hasta el aprendizaje profundo.")
+RESPUESTA_NAVEGADOR = ("Entré a **ejemplo.org/horarios** con el navegador de Jarvis:\n\n| Día | Apertura | Cierre |\n|---|---|---|\n"
+                       "| Lunes a viernes | 9:00 | 18:00 |\n| Sábado | 10:00 | 14:00 |\n\n> Bus falso: no se navegó de verdad.")
+RESPUESTA_ARCHIVOS = ("Encontré `~/Documentos/notas/ideas.md` y añadí al final:\n\n```markdown\n## Pendientes de la app\n"
+                      "- Probar la eliminación con confirmación\n- Revisar la marca de visión\n```\n\n> Bus falso: no se tocó ningún archivo.")
+ARCHIVOS_ELIMINAR = [
+    {"ruta": "~/Descargas/ubuntu-24.04-desktop-amd64.iso", "tipo": "archivo", "tam_bytes": 6_114_656_256},
+    {"ruta": "~/Proyectos/prueba-vieja", "tipo": "carpeta", "tam_bytes": 48_312_004, "n_items": 37},
+    {"ruta": "~/Descargas/factura-agosto (copia).pdf", "tipo": "archivo", "tam_bytes": 182_734},
+    {"ruta": "~/Escritorio/temp.txt", "tipo": "archivo", "tam_bytes": 0},
+]
+ELIMINAR_FALLA = "~/Escritorio/temp.txt"   # al confirmar «ya no existe» (para ver un fallido)
 
 
 def grafo_inicial(tipo):
@@ -254,6 +282,8 @@ class Jarvis:
         # v1.4: delegaciones (pendiente de confirmar, en curso y su tarea asyncio, historial)
         self.caduca, self.t_deleg, self.n_deleg = caduca, 1.0, 0
         self.deleg_pend, self.deleg_curso, self.deleg_tarea, self.historial = None, None, None, []
+        # v1.7: eliminación pendiente de confirmar
+        self.elim_pend, self.n_elim = None, 0
         if con_historial:
             self.historial = historial_ejemplo()
             for e in self.historial:
@@ -344,8 +374,9 @@ class Jarvis:
         self.turno = f"t-{self.n}"
         return self.turno
 
-    async def responder(self, tid, oraciones, completo=None, via="conversar", agente=(), espera=None, nuevo=None):
-        """agente: [(segundos, datos de turno.agente)]; espera: frase hablada mientras trabaja; nuevo: dato a recordar."""
+    async def responder(self, tid, oraciones, completo=None, via="conversar", agente=(), espera=None, nuevo=None, vision=None):
+        """agente: [(segundos, datos de turno.agente)]; espera: frase hablada mientras trabaja; nuevo: dato a recordar;
+        vision: datos de turno.vision (v1.6), justo antes del fin del agente."""
         try:
             self.set_estado("pensando")
             self.pub("turno.intencion", {"turno_id": tid, "via": via})
@@ -364,6 +395,8 @@ class Jarvis:
                     self.nodos.append({"id": f"u-n{k}", "tipo": "dato", "etiqueta": nuevo[:40], "detalle": nuevo})
                     self.aristas.append({"de": "yo", "a": f"u-n{k}", "tipo": "sabe"})
                     self.pub("memoria.cambio", {})
+                if vision:
+                    self.pub("turno.vision", dict(vision, turno_id=tid))
                 self.pub("turno.agente", {"turno_id": tid, "fase": "fin"})
             else:
                 await asyncio.sleep(0.6)
@@ -540,6 +573,53 @@ class Jarvis:
         except asyncio.CancelledError:
             pass
 
+    # ---------- v1.7: eliminar con confirmación ----------
+    def solicitud_eliminar(self, texto):
+        self.n_elim += 1
+        caduca = 20.0 if "caduca" in texto.lower() else self.caduca
+        self.elim_pend = {"solicitud_id": f"elim-{self.n_elim}", "nonce": secrets.token_urlsafe(24), "caduca_ts": round(time.time() + caduca, 3),
+                          "motivo": "Me pediste liberar espacio: son descargas viejas, una copia duplicada y un proyecto de prueba que ya no usas.",
+                          "archivos": [dict(a) for a in ARCHIVOS_ELIMINAR]}
+        self.log(f"archivos.eliminar.solicitud {self.elim_pend['solicitud_id']} ({len(ARCHIVOS_ELIMINAR)} elementos)")
+        return dict(self.elim_pend)
+
+    async def pedir_eliminar(self, tid, texto):
+        """Vía eliminar_archivos: solicitud en pantalla y Jarvis lo dice (no se mueve nada hasta archivos.eliminar.responder)."""
+        try:
+            self.set_estado("pensando")
+            self.pub("turno.intencion", {"turno_id": tid, "via": "eliminar_archivos"})
+            await asyncio.sleep(0.6)
+            self.pub("archivos.eliminar.solicitud", self.solicitud_eliminar(texto))
+            frase = "Te dejé en pantalla lo que quiero eliminar para que lo confirmes."
+            self.set_estado("hablando")
+            self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": frase})
+            await self.envelope(tid, 0, 2.0)
+            self.pub("turno.respuesta", {"turno_id": tid, "texto_completo": frase, "hablado": frase})
+            self.pub("turno.fin", {"turno_id": tid, "resultado": "ok"})
+            self.set_estado("inactivo")
+        except asyncio.CancelledError:
+            pass
+
+    def cmd_eliminar(self, d):
+        if not isinstance(d.get("aprobado"), bool) or not d.get("solicitud_id") or not d.get("nonce"):
+            return False, ("invalido", "faltan solicitud_id, nonce o aprobado (bool)")
+        p = self.elim_pend
+        if not p or p["solicitud_id"] != d["solicitud_id"]:
+            return False, ("invalido", "solicitud desconocida o ya respondida")
+        if not secrets.compare_digest(str(d["nonce"]), p["nonce"]):
+            return False, ("invalido", "nonce incorrecto")
+        self.elim_pend = None
+        if time.time() > p["caduca_ts"]:
+            return False, ("invalido", "la solicitud caducó")
+        if not d["aprobado"]:
+            self.log(f"archivos.eliminar.responder {p['solicitud_id']}: cancelada")
+            return True, {}
+        eliminados = [a["ruta"] for a in p["archivos"] if a["ruta"] != ELIMINAR_FALLA]
+        fallidos = [{"ruta": a["ruta"], "motivo": "no_existe"} for a in p["archivos"] if a["ruta"] == ELIMINAR_FALLA]
+        self.log(f"archivos.eliminar.responder {p['solicitud_id']}: {len(eliminados)} a la Papelera (de mentira), {len(fallidos)} fallidos")
+        asyncio.ensure_future(self.luego(0.2, ("archivos.eliminar.fin", {"solicitud_id": p["solicitud_id"], "eliminados": eliminados, "fallidos": fallidos})))
+        return True, {"eliminados": eliminados, "fallidos": fallidos}
+
     async def envelope(self, tid, idx, dur):
         lat = 40_000_000
         t0 = time.monotonic_ns() + lat
@@ -559,6 +639,37 @@ class Jarvis:
         if "desarroll" in low or "desarróll" in low or "claude" in low or "prográmame" in low or "programame" in low:
             self.log(f"router {tid}: delegar_desarrollo")
             return self.solicitar(tid, texto)
+        if any(k in low for k in ("borra", "elimina", "papelera")):
+            self.log(f"router {tid}: eliminar_archivos")
+            return self.pedir_eliminar(tid, texto)
+        if any(k in low for k in ("pantalla", "estoy viendo", "lo que veo", "tengo abierto")):
+            solo = "texto" in low
+            self.log(f"router {tid}: ver_pantalla{' (solo texto)' if solo else ''}")
+            vis = ({"fuente": "atspi", "ancho": 0, "alto": 0, "app": "Firefox", "url_host": "es.wikipedia.org"} if solo
+                   else {"fuente": "portal", "ancho": 1568, "alto": 441, "app": "Firefox", "url_host": "github.com"})
+            return self.responder(tid, (["No pude capturar la pantalla, así que te respondo con el texto de la ventana.",
+                                         "Es el artículo de Wikipedia sobre inteligencia artificial."] if solo else
+                                        ["Estás viendo el repositorio jarvis-personal en GitHub.", "Tiene dos pull requests abiertas."]),
+                                  via="ver_pantalla", espera="Déjame ver.", vision=vis,
+                                  agente=[(0.3, {"herramienta": "captura_pantalla", "detalle": "running"}),
+                                          (0.05, {"herramienta": "leer_ventana", "detalle": "running"}),
+                                          (1.2, {"herramienta": "leer_ventana", "detalle": "completed"}),
+                                          (1.0, {"herramienta": "captura_pantalla", "detalle": "denegado" if solo else "completed"})],
+                                  completo=RESPUESTA_VISION_TEXTO if solo else RESPUESTA_VISION)
+        if any(k in low for k in ("navega", "página", "pagina")):
+            self.log(f"router {tid}: tarea_agente (navegador)")
+            pasos = []
+            for h in ("browser_navigate", "browser_snapshot", "browser_click", "browser_snapshot"):
+                pasos += [(0.3, {"herramienta": h, "detalle": "running"}), (0.9, {"herramienta": h, "detalle": "completed"})]
+            return self.responder(tid, ["Entré a la página y revisé los horarios.", "Te dejo el detalle en pantalla."], via="tarea_agente",
+                                  espera="Un momento, lo reviso.", agente=pasos, completo=RESPUESTA_NAVEGADOR)
+        if any(k in low for k in ("archivo", "carpeta")) or low.startswith("lee "):
+            self.log(f"router {tid}: tarea_agente (archivos)")
+            pasos = []
+            for h in ("search_files", "read_file", "patch"):
+                pasos += [(0.3, {"herramienta": h, "detalle": "running"}), (1.0, {"herramienta": h, "detalle": "completed"})]
+            return self.responder(tid, ["Encontré tus notas y añadí la sección que pediste.", "Te dejo el cambio en pantalla."], via="tarea_agente",
+                                  espera="Un momento, lo reviso.", agente=pasos, completo=RESPUESTA_ARCHIVOS)
         if low.startswith("recuerda que"):
             dato = texto[12:].strip().rstrip(".") or "algo"
             self.log(f"router {tid}: recordar")
@@ -592,6 +703,8 @@ class Jarvis:
         r = self.cmd_deleg(nombre, d)
         if r is not None:
             return r
+        if nombre == "archivos.eliminar.responder":
+            return self.cmd_eliminar(d)
         if nombre == "perfil.estado":
             return True, self.estado_perfil()
         if nombre == "perfil.activar":
@@ -792,7 +905,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -929,6 +1042,72 @@ async def probar(ruta):
     assert sol5["destino"]["tipo"] == "existente" and sol5["destino"]["repo"] == "~/jarvis-personal/hermes", sol5["destino"]
     await hasta("turno.fin", lambda d: d["turno_id"] == t5)
     assert len(historial_ejemplo()) == 4
+
+    # v1.6 — ver la pantalla: captura + ventana en paralelo, turno.vision antes del fin, respuesta; solo texto si se deniega
+    for txt, fuente, cap in (("¿qué estoy viendo en la pantalla?", "portal", "completed"), ("lee el texto de la pantalla", "atspi", "denegado")):
+        t = (await cmd("texto.enviar", {"texto": txt}))["datos"]["turno_id"]
+        await hasta("turno.intencion", lambda d: d["turno_id"] == t and d["via"] == "ver_pantalla")
+        await hasta("turno.oracion", lambda d: d["turno_id"] == t and d["texto"] == "Déjame ver.")
+        hs = []
+        while True:
+            m = (await hasta("turno.agente", lambda d: d["turno_id"] == t))["datos"]
+            if m["fase"] == "fin":
+                break
+            if m["fase"] == "herramienta":
+                hs.append((m["herramienta"], m["detalle"]))
+        assert hs == [("captura_pantalla", "running"), ("leer_ventana", "running"), ("leer_ventana", "completed"), ("captura_pantalla", cap)], hs
+        v = (await hasta("turno.vision", lambda d: d["turno_id"] == t))["datos"]
+        assert v["fuente"] == fuente and "/" not in v["url_host"] and (v["ancho"] > 0) == (fuente == "portal"), v
+        rr = (await hasta("turno.respuesta", lambda d: d["turno_id"] == t))["datos"]
+        assert rr["hablado"].startswith("Déjame ver.") and rr["texto_completo"], rr
+        await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+        await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    # v1.7 — archivos y navegador de Hermes en turno.agente
+    for txt, esperadas in (("busca el archivo de mis notas y añade una sección", ["search_files", "read_file", "patch"]),
+                           ("navega a la página de horarios", ["browser_navigate", "browser_snapshot", "browser_click", "browser_snapshot"])):
+        t = (await cmd("texto.enviar", {"texto": txt}))["datos"]["turno_id"]
+        await hasta("turno.intencion", lambda d: d["turno_id"] == t and d["via"] == "tarea_agente")
+        hs = []
+        while True:
+            m = (await hasta("turno.agente", lambda d: d["turno_id"] == t))["datos"]
+            if m["fase"] == "fin":
+                break
+            if m["fase"] == "herramienta" and m["detalle"] == "running":
+                hs.append(m["herramienta"])
+        assert hs == esperadas, hs
+        await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+        await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    # v1.7 — eliminar con confirmación: solicitud, nonce, solo un uso, resultado + fin, cancelar, caducidad
+    t = (await cmd("texto.enviar", {"texto": "Elimina las descargas viejas"}))["datos"]["turno_id"]
+    await hasta("turno.intencion", lambda d: d["turno_id"] == t and d["via"] == "eliminar_archivos")
+    sol = (await hasta("archivos.eliminar.solicitud"))["datos"]
+    assert len(sol["archivos"]) == 4 and sol["caduca_ts"] > time.time() + 500 and sol["motivo"] and len(sol["nonce"]) == 32, sol
+    assert {a["tipo"] for a in sol["archivos"]} == {"archivo", "carpeta"} and sol["archivos"][1]["n_items"] == 37
+    await hasta("turno.oracion", lambda d: d["turno_id"] == t and "para que lo confirmes" in d["texto"])
+    await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+    base = {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"], "aprobado": True}
+    assert (await cmd("archivos.eliminar.responder", dict(base, nonce="otro")))["datos"]["codigo"] == "invalido"
+    assert (await cmd("archivos.eliminar.responder", {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"]}))["datos"]["codigo"] == "invalido"
+    res = (await cmd("archivos.eliminar.responder", base))["datos"]
+    assert len(res["eliminados"]) == 3 and res["fallidos"] == [{"ruta": ELIMINAR_FALLA, "motivo": "no_existe"}], res
+    assert (await cmd("archivos.eliminar.responder", base))["datos"]["codigo"] == "invalido", "una solicitud se responde una sola vez"
+    fe = (await hasta("archivos.eliminar.fin"))["datos"]
+    assert fe == dict(res, solicitud_id=sol["solicitud_id"]), fe
+    await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    t = (await cmd("texto.enviar", {"texto": "borra eso"}))["datos"]["turno_id"]
+    sol = (await hasta("archivos.eliminar.solicitud"))["datos"]
+    await hasta("turno.fin", lambda d: d["turno_id"] == t)
+    assert (await cmd("archivos.eliminar.responder", {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"], "aprobado": False}))["datos"] == {}
+    assert j.elim_pend is None
+    t = (await cmd("texto.enviar", {"texto": "manda a la papelera lo que caduca"}))["datos"]["turno_id"]
+    sol = (await hasta("archivos.eliminar.solicitud"))["datos"]
+    assert sol["caduca_ts"] < time.time() + 30, sol
+    await hasta("turno.fin", lambda d: d["turno_id"] == t)
+    j.elim_pend["caduca_ts"] = time.time() - 1
+    e = (await cmd("archivos.eliminar.responder", {"solicitud_id": sol["solicitud_id"], "nonce": sol["nonce"], "aprobado": True}))["datos"]
+    assert e["codigo"] == "invalido" and "caduc" in e["mensaje"], e
+    await asyncio.sleep(0.3)
+    assert not any(m["nombre"] == "archivos.eliminar.fin" for m in eventos), "sin confirmar no hay fin"
 
     # v1.1 — voz del usuario
     eventos.clear()

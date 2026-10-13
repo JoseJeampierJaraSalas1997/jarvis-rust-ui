@@ -72,6 +72,29 @@ cabecera muestra «Desarrollo 03:12». Con `delegacion.fin`: la tira pasa a ✓ 
 `delegacion.listar` para recuperar una delegación en curso. En el grafo, `tarea` ▲ naranja (sector junto a los proyectos) con su
 leyenda; la vía `delegar_desarrollo` se etiqueta «Desarrollo».
 
+**¿Qué estoy viendo?** (contrato app-v1 §v1.6): la vía `ver_pantalla` se etiqueta «Pantalla». Durante el turno, la línea del
+agente muestra «Capturando tu pantalla…» / «Leyendo la ventana activa…» con un chip por herramienta (`captura_pantalla`,
+`leer_ventana` en paralelo: en curso, ✓ hecho o ✕ con el motivo legible, p. ej. «pantalla: permiso denegado»). Con
+`turno.vision` aparece al pie de la burbuja una marca discreta con lo que vio Jarvis, nunca la imagen ni el texto:
+«Vio tu pantalla · Firefox · github.com · 1568×441» o «Leyó la ventana · Firefox · es.wikipedia.org · solo texto» (title: la
+imagen no se guarda).
+
+**Archivos y navegador de Hermes** (§v1.7): la línea del agente traduce las herramientas (`dist/agente.js`): `read_file` «Leyendo
+archivo…», `write_file` «Escribiendo archivo…», `patch` «Editando archivo…», `search_files` «Buscando archivos…», `browser_navigate`
+«Navegando…», `browser_snapshot` «Leyendo la página…», `browser_click` «Haciendo clic en la página…», etc. (otros `browser_*` →
+«Usando el navegador…»; acepta prefijos como `file.read_file`). Chips por familia (archivo ámbar, navegador verde, visión violeta)
+con su estado; los `detalle` `running|completed` no se muestran como texto.
+
+**Eliminar con confirmación** (§v1.7, `dist/archivos.js`): al llegar `archivos.eliminar.solicitud` aparece una tarjeta roja/ámbar
+(vía «Eliminar»): «Jarvis quiere mover N elementos a la Papelera», el motivo, el aviso «Se moverán a la Papelera (puedes
+recuperarlos)», la lista (nombre, carpeta que lo contiene, tipo, tamaño legible en unidades SI y nº de elementos de las carpetas;
+más de 8 → «Ver los N restantes») con el total, y la cuenta atrás. **«Mover a la Papelera» nunca se activa solo**: igual que
+Confirmar en la delegación, solo responde a un clic real (o Enter/Espacio con el foco puesto), se arma 1,2 s después de aparecer y
+no recibe el foco. Manda `archivos.eliminar.responder {solicitud_id, nonce, aprobado:true}`; «Cancelar» → `aprobado:false` («no
+se movió nada»). Caducada o `invalido` → tarjeta deshabilitada. Con la `resp` o con `archivos.eliminar.fin` (lo primero que
+llegue, sin duplicar) aparece la tarjeta de resultado: «En la Papelera» y «No se pudo mover» con el motivo legible (`no_existe` →
+«ya no existe», `sensible` → «ruta protegida…», `fuera_de_casa`…).
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -83,10 +106,20 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_SIM` | `1` conversación simulada · `ciclo` turnos en bucle (medir, `medir.sh`) · `modulos` simulador de módulos |
 | `JARVIS_UI_DEBUG=1` | HUD de fps/latencia y logs `FPS`/`LATENCIA`/`UI turno …` en stderr (textos solo con `JARVIS_DEBUG_TEXT=1`) |
 | `JARVIS_UI_QS` | Abre otra página/consulta (p. ej. `/prototipo-ab.html` = prototipo visual con teclas 1–0) |
-| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`. `!deleg:confirmar` es el ÚNICO camino sin clic y solo existe con esta variable |
+| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`; v1.7: `!arch:<acción>` (`solicitud` espera la tarjeta armada, `ver`, `sintetico` = clic sintético que debe ignorarse, `confirmar`, `cancelar`, `caducada`, `fin`, `resultado`). `!deleg:confirmar` y `!arch:confirmar` son los ÚNICOS caminos sin clic y solo existen con esta variable |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.6/v1.7: `hola` también suscribe `archivos.*`; `VIAS` añade `ver_pantalla` y `eliminar_archivos`. `validar` revisa
+  `turno.vision` (`Vision`: fuente `portal|atspi`, `ancho`/`alto` enteros 0..100000 —`portal` exige tamaño—, `app` texto,
+  `url_host` SOLO host: con ruta, consulta o espacios se rechaza) → `Turno::Vision`; `archivos.eliminar.solicitud`
+  (`SolicitudEliminar`: id/nonce no vacíos, motivo ≤ 2000, 1..500 archivos con ruta absoluta o `~/` sin `..` ni repetidas, tipo
+  `archivo|carpeta`, `tam_bytes` y `n_items` enteros ≥ 0, `caduca_ts` > 0) y `archivos.eliminar.fin` (`ResultadoEliminar`) →
+  `Aviso::Archivos`. `enviar_cmd` deja salir de `archivos.eliminar.responder` solo `solicitud_id`/`nonce`/`aprobado` explícito
+  (`validar_responder_eliminar`, nunca rutas) y valida la `resp` (`normalizar_resultado_eliminar`; `{}` al cancelar).
+  Simulador: «pantalla / qué estoy viendo / lo que veo» → visión (con «texto» → captura denegada, solo texto); «archivo / carpeta /
+  lee …» → `search_files`, `read_file`, `patch`; «navega / página» → `browser_*`; «borra / elimina / papelera» → solicitud de 4
+  elementos (`~/Escritorio/temp.txt` falla con `no_existe`) y `archivos.eliminar.fin`.
 - v1.4: `hola` también suscribe `delegacion.*`. `validar` revisa `delegacion.solicitud` (`SolicitudDeleg`: ids/nonce no vacíos,
   título ≤ 300, instrucción 1..20 000, destino `nuevo|existente` con ruta y rama git válida, permisos como listas de texto,
   `caduca_ts` > 0), `delegacion.progreso` (fase `inicio|herramienta|texto|fin`) y `delegacion.fin` (`FinDeleg`: resultado
@@ -133,3 +166,8 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 - v1.4 en `cargo test`: eventos `delegacion.*` válidos/inválidos, `validar_responder`, listados y simulador de punta a punta
   (solicitud, nonce, edición + destino existente, ocupado, progreso, fin con commits, grafo, cancelación, caducidad, rechazo).
   En `bus_falso.py`: el mismo flujo (`--probar`), `--con-historial` (4 delegaciones pasadas y sus nodos `tarea`) y `--caduca S`.
+- v1.6/v1.7 en `cargo test`: `turno.vision` válido/inválido (host con ruta → rechazado), `archivos.eliminar.*` válidos/inválidos,
+  lo que sale en `archivos.eliminar.responder`, y el simulador (visión, archivos, navegador, eliminar: nonce, un solo uso, cancelar,
+  caducidad). En `bus_falso.py --probar`: los mismos flujos (también `--caduca` y «caduca» → 20 s para la eliminación).
+- `node tests/agente.test.mjs`: textos de herramientas (archivos, navegador, visión), estados y la marca de visión.
+- `node tests/archivos.test.mjs`: tamaño legible, nº de elementos, resumen, motivos de fallo y rutas.

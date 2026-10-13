@@ -4,11 +4,15 @@
 // v1.2 «Cerebro»: grafo REAL de memoria (grafo.js: memoria.grafo / memoria.cambio), respuesta completa en markdown
 // seguro (md.js: turno.respuesta), vía del router (turno.intencion) y progreso del agente (turno.agente).
 // v1.4: delegar desarrollo a Claude Code (deleg.js: delegacion.* — tarjeta de confirmación, tira en curso, historial).
+// v1.6: «¿qué estoy viendo?» (vía Pantalla, captura_pantalla/leer_ventana en la línea del agente, marca de turno.vision).
+// v1.7: archivos y navegador de Hermes en la línea del agente (agente.js) y eliminar solo con confirmación (archivos.js).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
 import {renderMarkdown, copiarTexto} from './md.js';
 import {iniciarDeleg} from './deleg.js';
+import {iniciarArchivos} from './archivos.js';
+import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
@@ -53,6 +57,7 @@ function bandasTTS(t, id) {
 // ---------- escena ----------
 let grafo = null;   // grafo.js (se crea cuando existe cmd)
 let deleg = null;   // deleg.js (v1.4)
+let archivos = null; // archivos.js (v1.7)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
@@ -134,6 +139,10 @@ const VIAS = {
   buscar_web: {etq: 'Búsqueda web', ico: '<circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.6 8h10.8M8 2.4c-2.2 3-2.2 8.2 0 11.2M8 2.4c2.2 3 2.2 8.2 0 11.2" fill="none" stroke="currentColor" stroke-width="1.1"/>'},
   tarea_agente: {etq: 'Tarea', ico: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'},
   delegar_desarrollo: {etq: 'Desarrollo', ico: '<path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'},
+  // v1.6: «¿qué estoy viendo?» (captura a pedido)
+  ver_pantalla: {etq: 'Pantalla', ico: '<rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.8h5M8 11v2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  // v1.7: eliminar con confirmación (a la Papelera)
+  eliminar_archivos: {etq: 'Eliminar', ico: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
 const VIAS_ALIAS = {chat: 'conversar', tool: 'tarea_agente', gramatica: ['Comando', 'tarea_agente'], aclarar: ['Aclaración', 'conversar']};
@@ -155,9 +164,14 @@ function marcarVia(tr) {
   chip.lastChild.textContent = v.etq;
   chip.title = 'Vía elegida por Jarvis: ' + v.etq;
 }
-const HERRAMIENTAS = {web: 'Buscando en la web…', search: 'Buscando en la web…', memory: 'Guardando en la memoria…', skills: 'Consultando sus skills…',
-  session_search: 'Revisando conversaciones anteriores…', todo: 'Organizando la tarea…', vision: 'Analizando la imagen…'};
-const INICIO_VIA = {buscar_web: 'Buscando en la web…', recordar: 'Guardando en la memoria…', tarea_agente: 'Trabajando en la tarea…'};
+// Línea de progreso: texto de la herramienta en curso (agente.js) + chips de las herramientas de este turno con su estado
+// (en curso / ✓ / ✕). Visión (v1.6) lanza captura_pantalla y leer_ventana en paralelo: se ven las dos a la vez.
+const ICO_FAM = {
+  vision: '<rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 13.8h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  archivo: '<path d="M4 1.8h5.2L12.5 5v9.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  navegador: '<circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.3c-2.2 3-2.2 8.4 0 11.4M8 2.3c2.2 3 2.2 8.4 0 11.4" fill="none" stroke="currentColor" stroke-width="1.1"/>',
+  otra: '<circle cx="8" cy="8" r="2.2" fill="currentColor"/>',
+};
 function progresoAgente(tr, d) {
   if (tr.rechazado) return;
   if (d.fase === 'fin') { quitarAgente(tr); return; }
@@ -165,16 +179,54 @@ function progresoAgente(tr, d) {
   let ln = el.querySelector('.agente');
   if (!ln) {
     ln = document.createElement('div'); ln.className = 'agente'; ln.setAttribute('role', 'status');
-    ln.innerHTML = '<span class="giro" aria-hidden="true"></span><span class="ag-t"></span><code class="ag-h" hidden></code><small class="ag-d" hidden></small>';
+    ln.innerHTML = '<span class="giro" aria-hidden="true"></span><span class="ag-t"></span><span class="ag-hs"></span><small class="ag-d" hidden></small>';
     el.insertBefore(ln, el.querySelector('.txt').nextSibling);
+    tr.herrs = new Map();
   }
-  const h = d.herramienta ? String(d.herramienta) : '';
-  const txt = d.fase === 'herramienta' && h ? (HERRAMIENTAS[h] || `Usando «${h.replace(/_/g, ' ')}»…`)
+  const h = d.herramienta ? nombreBase(d.herramienta) : '';
+  const est = estadoDetalle(d.detalle);
+  if (d.fase === 'herramienta' && h) {
+    const prev = tr.herrs.get(h);
+    tr.herrs.delete(h);   // la más reciente, al final
+    tr.herrs.set(h, {est: est === 'nada' ? (prev?.est === 'ok' ? 'curso' : prev?.est || 'curso') : est, det: est === 'nada' ? d.detalle : null});
+    if (tr.herrs.size > 6) tr.herrs.delete(tr.herrs.keys().next().value);
+  }
+  // texto: la última herramienta en curso; si todas terminaron, la última que llegó
+  const lista = [...tr.herrs.entries()];
+  const actual = [...lista].reverse().find(([, v]) => v.est === 'curso') || lista.at(-1);
+  const txt = actual ? textoHerramienta(actual[0])
     : (INICIO_VIA[infoVia(tr.via).clave] || ln.querySelector('.ag-t').textContent || 'Trabajando…');
   ln.querySelector('.ag-t').textContent = txt;
-  const hc = ln.querySelector('.ag-h'); hc.hidden = !h; hc.textContent = h;
-  const dd = ln.querySelector('.ag-d'); dd.hidden = !d.detalle; dd.textContent = d.detalle || '';
+  ln.dataset.f = actual ? familia(actual[0]) : (tr.via === 'ver_pantalla' ? 'vision' : 'otra');
+  const hs = ln.querySelector('.ag-hs'); hs.replaceChildren();
+  for (const [n, v] of lista) {
+    const c = document.createElement('code');
+    c.className = 'ag-h f-' + familia(n) + ' e-' + v.est;
+    c.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICO_FAM[familia(n)]}</svg><span></span><i aria-hidden="true"></i>`;
+    c.querySelector('span').textContent = etiquetaHerramienta(n);
+    c.lastChild.textContent = v.est === 'ok' ? '✓' : v.est === 'mal' ? '✕' : '';
+    c.title = `${n} — ${v.est === 'ok' ? 'hecho' : v.est === 'mal' ? 'falló' : 'en curso'}`;
+    hs.appendChild(c);
+  }
+  // detalle: el motivo de un fallo («pantalla: permiso denegado») o el detalle libre más reciente; los estados
+  // running/completed ya se ven en los chips
+  if (d.fase === 'herramienta' && h && est === 'mal') { tr.agDet = `${etiquetaHerramienta(h)}: ${detalleLegible(d.detalle)}`; tr.agMal = true; }
+  else if (est === 'nada' && d.detalle) { tr.agDet = detalleLegible(d.detalle); tr.agMal = false; }
+  const dd = ln.querySelector('.ag-d'); dd.hidden = !tr.agDet; dd.textContent = tr.agDet || '';
+  dd.classList.toggle('mal', !!tr.agMal);
   alFondo();
+}
+// v1.6: lo que vio Jarvis (turno.vision), discreto al pie de la burbuja: app, host de la URL y tamaño, o «solo texto»
+function marcarVision(tr) {
+  if (!tr.vision || tr.rechazado) return;
+  const m = marcaVision(tr.vision); if (!m) return;
+  const el = jarvisDe(tr);
+  let v = el.querySelector('.vista');
+  if (!v) { v = document.createElement('div'); v.className = 'vista'; el.appendChild(v); }
+  v.classList.toggle('solo', m.soloTexto);
+  v.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${m.soloTexto ? '<path d="M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' : '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="currentColor"/>'}</svg><span></span>`;
+  v.lastChild.textContent = m.texto;
+  v.title = m.titulo;
 }
 function quitarAgente(tr) { tr.jarvis?.querySelector('.agente')?.remove(); }
 const LARGA = 700;
@@ -252,6 +304,8 @@ function onTurno(nombre, d) {
     tr.via = d.via; marcarVia(tr);
   } else if (nombre === 'turno.agente') {
     progresoAgente(tr, d);
+  } else if (nombre === 'turno.vision') {
+    tr.vision = d; marcarVision(tr);
   } else if (nombre === 'turno.respuesta') {
     mostrarCompleta(tr, d.texto_completo);
   } else if (nombre === 'turno.fin') {
@@ -308,7 +362,7 @@ function setConexion(c) {
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
-  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); }
+  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -353,6 +407,12 @@ async function autotest() {
     if (ms < 0) return setTimeout(autotest, 250);
     pasos.shift(); return setTimeout(autotest, ms);
   }
+  // v1.7: «!arch:<acción>» (solicitud, ver, sintetico, confirmar, cancelar, caducada, fin, resultado)
+  if (p.startsWith('!arch:')) {
+    const ms = archivos.prueba(p.slice(6));
+    if (ms < 0) return setTimeout(autotest, 250);
+    pasos.shift(); return setTimeout(autotest, ms);
+  }
   if (p === '!desarrollo') { pasos.shift(); deleg.abrir(); return setTimeout(autotest, 600); }
   if (p === '!cerrardesarrollo') { pasos.shift(); deleg.cerrar(); return setTimeout(autotest, 200); }
   if (p === '!detener') { pasos.shift(); await detener(); return setTimeout(autotest, 150); }
@@ -387,6 +447,8 @@ grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
 deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
   alCambiarTira: () => requestAnimationFrame(() => escena.encuadre())});
+archivos = iniciarArchivos({cmd, errorLegible, agregar, logEl: log, prueba: !!cfg.autotest,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
 
 async function enviarTexto() {
   const texto = norm($('txt').value) && $('txt').value.trim();
@@ -457,6 +519,7 @@ if (T) {
     else if (n.startsWith('enrolamiento.')) voz.evento(n, d);
     else if (n.startsWith('memoria.')) grafo.evento(n, d);
     else if (n.startsWith('delegacion.')) deleg.evento(n, d);
+    else if (n.startsWith('archivos.')) archivos.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);

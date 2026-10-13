@@ -136,8 +136,12 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             "memoria.cambio" => {
                 if !(s.datos.is_object() || s.datos.is_null()) { return Err("memoria.cambio con datos no objeto".into()); }
             }
+            // v1.6 — «¿qué estoy viendo?»: lo que vio Jarvis (sin la imagen ni el texto)
+            "turno.vision" => { Vision::desde(&s.datos)?; }
             // v1.4 — delegar desarrollo a Claude Code
             n if n.starts_with("delegacion.") => { Delegacion::validar(n, &s.datos)?; }
+            // v1.7 — eliminar archivos con confirmación
+            n if n.starts_with("archivos.") => { Archivos::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -145,8 +149,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
 }
 
 /// Vías del router (`turno.intencion`, contrato app-v1 §v1.2). No se rechazan otras (ver `validar`).
-/// v1.4 añade `delegar_desarrollo`.
-pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo"];
+/// v1.4 añade `delegar_desarrollo`; v1.6 `ver_pantalla`; v1.7 `eliminar_archivos`.
+pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo", "ver_pantalla", "eliminar_archivos"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
@@ -425,6 +429,135 @@ pub fn normalizar_proyectos(d: &Value) -> Result<Value, String> {
     Ok(json!({"proyectos": out, "descartados": descartados}))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// v1.6 — «¿Qué estoy viendo?» (contrato app-v1 §v1.6): `turno.vision` dice qué vio Jarvis, nunca la imagen ni el texto.
+// ---------------------------------------------------------------------------------------------------------------
+/// Fuentes de `turno.vision`: captura del portal (imagen, con o sin AT-SPI) o solo el texto de la ventana (AT-SPI).
+pub const FUENTES_VISION: &[&str] = &["portal", "atspi"];
+/// Herramientas de visión que llegan en `turno.agente`.
+pub const HERRAMIENTAS_VISION: &[&str] = &["captura_pantalla", "leer_ventana"];
+/// Solo un host (con puerto opcional): sin esquema, ruta, consulta, fragmento, credenciales ni espacios.
+pub fn host_valido(h: &str) -> bool {
+    !h.is_empty() && h.len() <= 253 && h.chars().all(|c| c.is_alphanumeric() || "-.:[]_".contains(c)) && !h.starts_with(['.', '-', ':'])
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Vision { pub turno_id: String, pub fuente: String, pub ancho: u64, pub alto: u64,
+                    #[serde(skip_serializing_if = "Option::is_none")] pub app: Option<String>,
+                    #[serde(skip_serializing_if = "Option::is_none")] pub url_host: Option<String> }
+impl Vision {
+    /// `turno.vision {turno_id, fuente: portal|atspi, ancho, alto, app?, url_host?}`. `atspi` = solo texto (ancho/alto 0);
+    /// `portal` exige un tamaño > 0. `url_host` debe ser SOLO el host (si trae ruta o consulta se rechaza el evento).
+    pub fn desde(d: &Value) -> Result<Vision, String> {
+        let c = "turno.vision";
+        let turno_id = d_txt_lleno(d, "turno_id", c, 200)?.to_string();
+        let fuente = d_txt(d, "fuente", c)?;
+        if !FUENTES_VISION.contains(&fuente) { return Err(format!("{c} fuente inválida {fuente}")); }
+        let dim = |k: &str| d.get(k).and_then(|v| v.as_u64()).filter(|x| *x <= 100_000).ok_or(format!("{c} sin {k} (entero 0..100000)"));
+        let (ancho, alto) = (dim("ancho")?, dim("alto")?);
+        if fuente == "portal" && (ancho == 0 || alto == 0) { return Err(format!("{c} portal sin tamaño")); }
+        let app = d_opt_txt(d, "app", c)?.map(str::trim).filter(|x| !x.is_empty()).map(|x| x.chars().take(120).collect::<String>());
+        let url_host = d_opt_txt(d, "url_host", c)?.map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+        if let Some(h) = &url_host { if !host_valido(h) { return Err(format!("{c} url_host no es solo un host")); } }
+        Ok(Vision { turno_id, fuente: fuente.into(), ancho, alto, app, url_host })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// v1.7 — Eliminar archivos SOLO con confirmación (contrato app-v1 §v1.7): se mueven a la Papelera tras un clic real.
+// ---------------------------------------------------------------------------------------------------------------
+/// Tipos de elemento de `archivos.eliminar.solicitud`.
+pub const TIPOS_ARCHIVO: &[&str] = &["archivo", "carpeta"];
+/// Máximo de elementos por solicitud que la UI acepta.
+pub const MAX_ARCHIVOS_ELIMINAR: usize = 500;
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ArchivoEliminar { pub ruta: String, pub tipo: String, pub tam_bytes: u64,
+                             #[serde(skip_serializing_if = "Option::is_none")] pub n_items: Option<u64> }
+/// `archivos.eliminar.solicitud`: Jarvis quiere mover a la Papelera estas rutas y espera la confirmación del usuario.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolicitudEliminar { pub solicitud_id: String, pub nonce: String, pub motivo: String, pub archivos: Vec<ArchivoEliminar>, pub caduca_ts: f64 }
+/// Ruta mostrable: absoluta o `~/…`, sin `..` como componente ni caracteres de control.
+pub fn ruta_mostrable(r: &str) -> bool {
+    (r.starts_with('/') || r.starts_with("~/") || r == "~") && r.len() <= 4096 && !r.split('/').any(|x| x == "..") && !r.chars().any(char::is_control)
+}
+impl SolicitudEliminar {
+    pub fn desde(d: &Value) -> Result<SolicitudEliminar, String> {
+        let c = "archivos.eliminar.solicitud";
+        let solicitud_id = d_txt_lleno(d, "solicitud_id", c, 200)?.to_string();
+        let nonce = d_txt_lleno(d, "nonce", c, 512)?.to_string();
+        let motivo = d_txt(d, "motivo", c)?;
+        if motivo.chars().count() > 2000 { return Err(format!("{c} motivo de más de 2000 caracteres")); }
+        let a = d.get("archivos").and_then(|v| v.as_array()).ok_or(format!("{c} sin archivos (lista)"))?;
+        if a.is_empty() || a.len() > MAX_ARCHIVOS_ELIMINAR { return Err(format!("{c} con {} archivos (1..{MAX_ARCHIVOS_ELIMINAR})", a.len())); }
+        let mut vistos = std::collections::HashSet::new();
+        let archivos = a.iter().enumerate().map(|(i, x)| {
+            let ruta = d_txt_lleno(x, "ruta", c, 4096)?;
+            if !ruta_mostrable(ruta) { return Err(format!("{c} archivo {i} con ruta inválida")); }
+            if !vistos.insert(ruta.to_string()) { return Err(format!("{c} archivo {i} repetido")); }
+            let tipo = d_txt(x, "tipo", c)?;
+            if !TIPOS_ARCHIVO.contains(&tipo) { return Err(format!("{c} archivo {i} tipo inválido {tipo}")); }
+            let tam_bytes = x.get("tam_bytes").and_then(|v| v.as_u64()).ok_or(format!("{c} archivo {i} sin tam_bytes (entero >= 0)"))?;
+            let n_items = match x.get("n_items") { None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().ok_or(format!("{c} archivo {i} n_items no es entero >= 0"))?) };
+            Ok(ArchivoEliminar { ruta: ruta.into(), tipo: tipo.into(), tam_bytes, n_items })
+        }).collect::<Result<Vec<_>, String>>()?;
+        let caduca_ts = d.get("caduca_ts").and_then(|v| v.as_f64()).filter(|x| *x > 0.0 && x.is_finite()).ok_or(format!("{c} sin caduca_ts (ts > 0)"))?;
+        Ok(SolicitudEliminar { solicitud_id, nonce, motivo: motivo.trim().into(), archivos, caduca_ts })
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FalloEliminar { pub ruta: String, pub motivo: String }
+/// Resultado de una eliminación (evento `archivos.eliminar.fin` y `resp` de `archivos.eliminar.responder`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResultadoEliminar { pub eliminados: Vec<String>, pub fallidos: Vec<FalloEliminar> }
+impl ResultadoEliminar {
+    pub fn desde(d: &Value, c: &str) -> Result<ResultadoEliminar, String> {
+        let el = d.get("eliminados").and_then(|v| v.as_array()).ok_or(format!("{c} sin eliminados (lista)"))?;
+        let fa = match d.get("fallidos") { None | Some(Value::Null) => vec![], Some(v) => v.as_array().cloned().ok_or(format!("{c} fallidos no es una lista"))? };
+        if el.len() + fa.len() > MAX_ARCHIVOS_ELIMINAR { return Err(format!("{c} con más de {MAX_ARCHIVOS_ELIMINAR} rutas")); }
+        let eliminados = el.iter().map(|x| x.as_str().filter(|r| !r.trim().is_empty() && r.len() <= 4096).map(String::from)
+            .ok_or(format!("{c} eliminados con una ruta que no es texto"))).collect::<Result<Vec<_>, String>>()?;
+        let fallidos = fa.iter().enumerate().map(|(i, x)| Ok(FalloEliminar { ruta: d_txt_lleno(x, "ruta", c, 4096)?.into(),
+            motivo: d_opt_txt(x, "motivo", c)?.map(|m| m.chars().take(200).collect()).unwrap_or_default() })
+            .map_err(|e: String| format!("{e} (fallido {i})"))).collect::<Result<Vec<_>, String>>()?;
+        Ok(ResultadoEliminar { eliminados, fallidos })
+    }
+}
+/// Eventos `archivos.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Archivos {
+    Solicitud(SolicitudEliminar),
+    Fin { solicitud_id: String, resultado: ResultadoEliminar },
+}
+impl Archivos {
+    /// Valida e interpreta un `archivos.*` del contrato; `Ok(None)` si es otro (versiones futuras).
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<Archivos>, String> {
+        Ok(Some(match nombre {
+            "archivos.eliminar.solicitud" => Archivos::Solicitud(SolicitudEliminar::desde(d)?),
+            "archivos.eliminar.fin" => Archivos::Fin { solicitud_id: d_txt_lleno(d, "solicitud_id", "archivos.eliminar.fin", 200)?.into(),
+                                                       resultado: ResultadoEliminar::desde(d, "archivos.eliminar.fin")? },
+            _ => return Ok(None),
+        }))
+    }
+    pub fn desde(s: &Sobre) -> Option<Archivos> {
+        if s.tipo != "evento" { return None; }
+        Archivos::validar(&s.nombre, &s.datos).ok().flatten()
+    }
+}
+/// Datos de `archivos.eliminar.responder` que manda la webview: SOLO `solicitud_id`, `nonce` y `aprobado` explícito
+/// (nunca rutas: el backend mueve exactamente lo que pidió en la solicitud).
+pub fn validar_responder_eliminar(d: &Value) -> Result<Value, String> {
+    let c = "archivos.eliminar.responder";
+    let id = d_txt_lleno(d, "solicitud_id", c, 200)?;
+    let nonce = d_txt_lleno(d, "nonce", c, 512)?;
+    let aprobado = d.get("aprobado").and_then(|v| v.as_bool()).ok_or(format!("{c} sin aprobado (bool)"))?;
+    Ok(json!({"solicitud_id": id, "nonce": nonce, "aprobado": aprobado}))
+}
+/// `resp` de `archivos.eliminar.responder`: con aprobación `{eliminados, fallidos}` validados; al cancelar puede venir `{}`.
+pub fn normalizar_resultado_eliminar(d: &Value) -> Result<Value, String> {
+    if d.as_object().is_some_and(|o| o.is_empty()) || d.is_null() { return Ok(json!({})); }
+    serde_json::to_value(ResultadoEliminar::desde(d, "archivos.eliminar.responder")?).map_err(|e| e.to_string())
+}
+
 /// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1; v1.1 añade `rechazado`).
 pub const RESULTADOS_TURNO: &[&str] = &["ok", "vacio", "cancelado", "error", "rechazado"];
 /// Motivos de repetición de `enrolamiento.frase` (contrato app-v1 §v1.1).
@@ -481,6 +614,8 @@ pub enum Turno {
     Agente { turno_id: String, fase: String, herramienta: Option<String>, detalle: Option<String> },
     /// v1.2: respuesta completa para la pantalla (markdown) y lo que se dijo en voz.
     Respuesta { turno_id: String, texto_completo: String, hablado: Option<String> },
+    /// v1.6: lo que vio Jarvis para responder (fuente, tamaño, app y host; nunca la imagen ni el texto).
+    Vision(Vision),
 }
 impl Turno {
     /// Interpreta un evento ya validado; `None` si no es un `turno.*` de conversación.
@@ -500,6 +635,7 @@ impl Turno {
             "turno.intencion" => Turno::Intencion { turno_id: id, via: t("via")? },
             "turno.agente" => Turno::Agente { turno_id: id, fase: t("fase")?, herramienta: t("herramienta"), detalle: t("detalle") },
             "turno.respuesta" => Turno::Respuesta { turno_id: id, texto_completo: t("texto_completo")?, hablado: t("hablado") },
+            "turno.vision" => Turno::Vision(Vision::desde(d).ok()?),
             _ => return None,
         })
     }
@@ -622,7 +758,7 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -713,6 +849,8 @@ pub enum Aviso {
     MemoriaCambio,
     /// v1.4: solicitud, progreso o fin de una delegación a Claude Code.
     Delegacion(Delegacion),
+    /// v1.7: solicitud o fin de una eliminación (a la Papelera) con confirmación.
+    Archivos(Archivos),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -754,7 +892,8 @@ impl SesionF1 {
                     "memoria.cambio" => out.push(Aviso::MemoriaCambio),
                     _ => if let Some(t) = Turno::desde(s) { out.push(Aviso::Turno(t)) }
                          else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) }
-                         else if let Some(e) = Delegacion::desde(s) { out.push(Aviso::Delegacion(e)) },
+                         else if let Some(e) = Delegacion::desde(s) { out.push(Aviso::Delegacion(e)) }
+                         else if let Some(e) = Archivos::desde(s) { out.push(Aviso::Archivos(e)) },
                 }
             }
             _ => {}
@@ -826,7 +965,12 @@ pub struct Sim { seq: u64, t0: u64, n: u64, estado: String, grabando: bool, turn
                  /// v1.2: grafo de memoria de ejemplo (nodos, aristas); crece con «recuerda que…»
                  grafo: (Vec<Value>, Vec<Value>),
                  /// v1.4: delegaciones a Claude Code simuladas
-                 deleg: DelegSim }
+                 deleg: DelegSim,
+                 /// v1.7: solicitud de eliminación pendiente de confirmar y contador
+                 elim: Option<ElimPendSim>, n_elim: u64 }
+
+/// Solicitud de eliminación pendiente de confirmar (simulador, v1.7).
+struct ElimPendSim { id: String, nonce: String, caduca_ts: f64, archivos: Vec<Value> }
 
 /// Solicitud de delegación pendiente de confirmar (simulador).
 struct SolPendSim { id: String, nonce: String, caduca_ts: f64, titulo: String, slug: String, destino: Value }
@@ -884,6 +1028,21 @@ pub fn proyectos_ejemplo() -> Vec<Value> {
         .iter().map(|(n, r, t)| json!({"nombre": n, "ruta": r, "tipo": t})).collect()
 }
 
+/// Elementos de ejemplo de una solicitud de eliminación (v1.7, simulador y bus falso): un archivo grande, una carpeta con
+/// 37 elementos, un archivo pequeño y uno que «ya no existe» al confirmar (para ver un fallido).
+pub fn archivos_eliminar_ejemplo() -> Vec<Value> {
+    vec![json!({"ruta":"~/Descargas/ubuntu-24.04-desktop-amd64.iso","tipo":"archivo","tam_bytes":6_114_656_256u64}),
+         json!({"ruta":"~/Proyectos/prueba-vieja","tipo":"carpeta","tam_bytes":48_312_004u64,"n_items":37}),
+         json!({"ruta":"~/Descargas/factura-agosto (copia).pdf","tipo":"archivo","tam_bytes":182_734u64}),
+         json!({"ruta":"~/Escritorio/temp.txt","tipo":"archivo","tam_bytes":0})]
+}
+/// Ruta del ejemplo que falla al confirmar (`no_existe`).
+pub const ELIMINAR_FALLA: &str = "~/Escritorio/temp.txt";
+/// Respuesta de ejemplo de «¿qué estoy viendo?» (v1.6).
+pub const RESPUESTA_VISION: &str = "Estás viendo el repositorio **jarvis-personal** en GitHub, en Firefox.\n\n- Arriba está abierta la pestaña *Pull requests* con 2 abiertas.\n- El último commit es «ui-tauri: Mi voz v2».\n- A la derecha, la sección *About* no tiene descripción.\n\n¿Quieres que te ayude con alguna de las pull requests?";
+/// Respuesta de ejemplo cuando no hubo captura y se respondió con el texto de la ventana (v1.6).
+pub const RESPUESTA_VISION_TEXTO: &str = "No pude capturar la pantalla, así que te respondo con el texto de la ventana.\n\nEs el artículo de Wikipedia **«Inteligencia artificial»**: la sección visible trata de su historia, desde la conferencia de Dartmouth (1956) hasta el aprendizaje profundo.";
+
 /// Grafo de memoria de ejemplo del simulador (v1.2): «yo» + datos, skills, una sesión y un proyecto.
 pub fn grafo_ejemplo() -> (Vec<Value>, Vec<Value>) {
     let n = |id: &str, tipo: &str, et: &str, det: &str| json!({"id":id,"tipo":tipo,"etiqueta":et,"detalle":det});
@@ -933,7 +1092,7 @@ impl Sim {
     pub fn new() -> Self {
         let mut s = Self { seq: 0, t0: mono_ns(), n: 0, estado: "inactivo".into(), grabando: false, turno: None, n_ptt: 0,
                            cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default(), grafo: grafo_ejemplo(),
-                           deleg: DelegSim::default() };
+                           deleg: DelegSim::default(), elim: None, n_elim: 0 };
         let t = s.t0 + 1500 * MS;
         s.demo(t);
         s
@@ -980,6 +1139,7 @@ impl Sim {
     /// bloque de código, resto → conversar (eco).
     fn router(&mut self, ahora: u64, id: &str, texto: &str) {
         let low = texto.to_lowercase();
+        let es_deleg = low.contains("desarroll") || low.contains("desarróll") || low.contains("claude") || low.contains("prográmame") || low.contains("programame");
         let t = ahora + 150 * MS;
         let intencion = |via: &str| json!({"turno_id":id,"via":via});
         let agente = |fase: &str, h: Option<&str>, d: Option<&str>| {
@@ -1001,6 +1161,77 @@ impl Sim {
             self.prog(t + 1200 * MS, "memoria.cambio", json!({}));
             self.prog(t + 1200 * MS, "turno.agente", agente("fin", None, None));
             self.hablar(t + 1300 * MS, id, &["Listo, lo recordaré."], None);
+        } else if !es_deleg && (low.contains("borra") || low.contains("elimina") || low.contains("papelera")) {
+            // v1.7: eliminar → solicitud en pantalla (nada se mueve hasta «Mover a la Papelera»)
+            self.prog(t, "turno.intencion", intencion("eliminar_archivos"));
+            let sol = self.solicitud_eliminar(if low.contains("caduca") { 20.0 } else { 600.0 });
+            self.respuesta(t, id, &["Te dejé en pantalla lo que quiero eliminar para que lo confirmes."], None);
+            self.prog(t + 1000 * MS, "archivos.eliminar.solicitud", sol);
+        } else if !es_deleg && (low.contains("pantalla") || low.contains("estoy viendo") || low.contains("lo que veo") || low.contains("tengo abierto")) {
+            // v1.6: ver la pantalla a pedido (captura + texto de la ventana en paralelo); «texto» → sin captura (solo texto)
+            let solo_texto = low.contains("texto");
+            self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+            self.prog(t, "turno.intencion", intencion("ver_pantalla"));
+            self.prog(t + 150 * MS, "turno.agente", agente("inicio", None, None));
+            self.prog(t + 300 * MS, "turno.agente", agente("herramienta", Some("captura_pantalla"), Some("running")));
+            self.prog(t + 350 * MS, "turno.agente", agente("herramienta", Some("leer_ventana"), Some("running")));
+            self.prog(t + 450 * MS, "turno.oracion", json!({"turno_id":id,"idx":0,"texto":"Déjame ver."}));
+            self.prog(t + 1600 * MS, "turno.agente", agente("herramienta", Some("leer_ventana"), Some("completed")));
+            self.prog(t + 2600 * MS, "turno.agente", agente("herramienta", Some("captura_pantalla"), Some(if solo_texto { "denegado" } else { "completed" })));
+            let vision = if solo_texto { json!({"turno_id":id,"fuente":"atspi","ancho":0,"alto":0,"app":"Firefox","url_host":"es.wikipedia.org"}) }
+                         else { json!({"turno_id":id,"fuente":"portal","ancho":1568,"alto":441,"app":"Firefox","url_host":"github.com"}) };
+            self.prog(t + 2700 * MS, "turno.vision", vision);
+            self.prog(t + 2800 * MS, "turno.agente", agente("fin", None, Some("ok")));
+            if solo_texto {
+                self.hablar(t + 2900 * MS, id, &["Déjame ver.", "No pude capturar la pantalla, así que te respondo con el texto de la ventana.",
+                    "Es el artículo de Wikipedia sobre inteligencia artificial."], Some(RESPUESTA_VISION_TEXTO));
+            } else {
+                self.hablar(t + 2900 * MS, id, &["Déjame ver.", "Estás viendo el repositorio jarvis-personal en GitHub.",
+                    "Tiene dos pull requests abiertas."], Some(RESPUESTA_VISION));
+            }
+        } else if !es_deleg && (low.contains("navega") || low.contains("página") || low.contains("pagina")) {
+            // v1.7: navegador de Hermes (Chromium propio, no el del usuario)
+            self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+            self.prog(t, "turno.intencion", intencion("tarea_agente"));
+            self.prog(t + 150 * MS, "turno.agente", agente("inicio", None, None));
+            let mut k = t + 400 * MS;
+            for h in ["browser_navigate", "browser_snapshot", "browser_click", "browser_snapshot"] {
+                self.prog(k, "turno.agente", agente("herramienta", Some(h), Some("running")));
+                self.prog(k + 900 * MS, "turno.agente", agente("herramienta", Some(h), Some("completed")));
+                k += 1100 * MS;
+            }
+            self.prog(k, "turno.agente", agente("fin", None, Some("ok")));
+            self.hablar(k + 100 * MS, id, &["Entré a la página y revisé los horarios.", "Te dejo el detalle en pantalla."],
+                Some("Entré a **ejemplo.org/horarios** con el navegador de Jarvis:
+
+| Día | Apertura | Cierre |
+|---|---|---|
+| Lunes a viernes | 9:00 | 18:00 |
+| Sábado | 10:00 | 14:00 |
+
+_Modo simulado: no se navegó de verdad._"));
+        } else if !es_deleg && (low.contains("archivo") || low.contains("carpeta") || low.starts_with("lee ")) {
+            // v1.7: archivos de Hermes (buscar, leer, editar)
+            self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+            self.prog(t, "turno.intencion", intencion("tarea_agente"));
+            self.prog(t + 150 * MS, "turno.agente", agente("inicio", None, None));
+            let mut k = t + 400 * MS;
+            for h in ["search_files", "read_file", "patch"] {
+                self.prog(k, "turno.agente", agente("herramienta", Some(h), Some("running")));
+                self.prog(k + 1000 * MS, "turno.agente", agente("herramienta", Some(h), Some("completed")));
+                k += 1200 * MS;
+            }
+            self.prog(k, "turno.agente", agente("fin", None, Some("ok")));
+            self.hablar(k + 100 * MS, id, &["Encontré tus notas y añadí la sección que pediste.", "Te dejo el cambio en pantalla."],
+                Some("Encontré `~/Documentos/notas/ideas.md` y añadí al final:
+
+```markdown
+## Pendientes de la app
+- Probar la eliminación con confirmación
+- Revisar la marca de visión
+```
+
+_Modo simulado: no se tocó ningún archivo._"));
         } else if low.contains("busca") || low.contains("web") {
             self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
             self.prog(t, "turno.intencion", intencion("buscar_web"));
@@ -1047,6 +1278,17 @@ impl Sim {
             "destino":destino,"permisos":{"permitidos":PERMITIDOS_DELEG,"prohibidos":PROHIBIDOS_DELEG},"caduca_ts":caduca_ts});
         self.deleg.pendiente = Some(SolPendSim { id, nonce, caduca_ts, titulo, slug, destino });
         datos
+    }
+    /// v1.7: prepara una solicitud de eliminación (queda pendiente con su nonce) y devuelve sus datos.
+    fn solicitud_eliminar(&mut self, caduca_s: f64) -> Value {
+        self.n_elim += 1;
+        let id = format!("elim-{}", self.n_elim);
+        let nonce = format!("{:016x}", mono_ns() ^ (self.n_elim << 36) ^ 0x51ed_2700_c0de_f00d);
+        let caduca_ts = ahora_ts() + caduca_s;
+        let archivos = archivos_eliminar_ejemplo();
+        self.elim = Some(ElimPendSim { id: id.clone(), nonce: nonce.clone(), caduca_ts, archivos: archivos.clone() });
+        json!({"solicitud_id":id,"nonce":nonce,"motivo":"Me pediste liberar espacio: son descargas viejas, una copia duplicada y un proyecto de prueba que ya no usas.",
+               "archivos":archivos,"caduca_ts":caduca_ts})
     }
     /// v1.4: arranca la delegación confirmada (progreso con varias herramientas ~20 s y fin con 3 commits).
     fn iniciar_deleg(&mut self, p: SolPendSim, destino: Value) -> String {
@@ -1158,6 +1400,24 @@ impl Sim {
                 }
                 let id = self.iniciar_deleg(p, destino);
                 Ok(json!({"delegacion_id": id}))
+            }
+            // v1.7 — eliminar con confirmación (a la Papelera)
+            "archivos.eliminar.responder" => {
+                let d = validar_responder_eliminar(datos).map_err(|e| format!("invalido: {e}"))?;
+                let p = self.elim.as_ref().filter(|p| d["solicitud_id"] == p.id.as_str()).ok_or("invalido: solicitud desconocida o ya respondida")?;
+                if d["nonce"] != p.nonce.as_str() { return Err("invalido: nonce incorrecto".into()); }
+                let p = self.elim.take().unwrap();
+                if ahora_ts() > p.caduca_ts { return Err("invalido: la solicitud caducó".into()); }
+                if d["aprobado"] != true { return Ok(json!({})); }
+                let (mut eliminados, mut fallidos) = (vec![], vec![]);
+                for a in &p.archivos {
+                    let r = a["ruta"].as_str().unwrap_or("");
+                    if r == ELIMINAR_FALLA { fallidos.push(json!({"ruta": r, "motivo": "no_existe"})); } else { eliminados.push(json!(r)); }
+                }
+                let res = json!({"eliminados": eliminados, "fallidos": fallidos});
+                let mut fin = res.clone(); fin["solicitud_id"] = json!(p.id);
+                self.deleg.cola.push_back((ahora + 200 * MS, "archivos.eliminar.fin", fin));
+                Ok(res)
             }
             "delegacion.cancelar" => {
                 let d = validar_cancelar_deleg(datos).map_err(|e| format!("invalido: {e}"))?;
@@ -1848,6 +2108,136 @@ mod tests {
         for r in ["", "a b", "a..b", "/a", "a/", "a.lock", "a~1", "a:b", "-x"] { assert!(!rama_valida(r), "{r:?}"); }
         let p = normalizar_proyectos(&json!({"proyectos": proyectos_ejemplo()})).unwrap();
         assert_eq!(p["proyectos"].as_array().unwrap().len(), proyectos_ejemplo().len());
+    }
+    // ---------- v1.6 visión y v1.7 eliminar con confirmación ----------
+    fn vision_ok() -> Value { json!({"turno_id":"t-1","fuente":"portal","ancho":1568,"alto":441,"app":"Firefox","url_host":"github.com"}) }
+    fn sol_elim_ok() -> Value {
+        json!({"solicitud_id":"elim-1","nonce":"n0nce","motivo":"Liberar espacio","caduca_ts":ahora_ts() + 600.0,
+               "archivos":[{"ruta":"~/Descargas/a.iso","tipo":"archivo","tam_bytes":6114656256u64},
+                           {"ruta":"/home/jp/Proyectos/viejo","tipo":"carpeta","tam_bytes":4800,"n_items":37}]})
+    }
+    #[test]
+    fn vision_valida() {
+        let s = parse_linea(&ev("turno.vision", vision_ok())).unwrap();
+        let Some(Turno::Vision(v)) = Turno::desde(&s) else { panic!() };
+        assert_eq!((v.fuente.as_str(), v.ancho, v.alto, v.app.as_deref(), v.url_host.as_deref()), ("portal", 1568, 441, Some("Firefox"), Some("github.com")));
+        // solo texto (AT-SPI): tamaño 0 y sin app/host
+        let s = parse_linea(&ev("turno.vision", json!({"turno_id":"t-1","fuente":"atspi","ancho":0,"alto":0}))).unwrap();
+        assert!(matches!(Turno::desde(&s), Some(Turno::Vision(Vision { ref fuente, ancho: 0, alto: 0, app: None, url_host: None, .. })) if fuente == "atspi"));
+        // host con puerto / IPv6
+        for h in ["localhost:8080", "[::1]:3000", "es.wikipedia.org"] { let mut d = vision_ok(); d["url_host"] = json!(h); parse_linea(&ev("turno.vision", d)).unwrap(); }
+        let con = |k: &str, v: Value| { let mut d = vision_ok(); d[k] = v; ev("turno.vision", d) };
+        for l in [con("fuente", json!("camara")), con("ancho", json!(-1)), con("alto", json!("441")), con("ancho", json!(0)),
+                  con("url_host", json!("https://github.com/x")), con("url_host", json!("github.com/ruta?q=1")), con("url_host", json!("a b")),
+                  con("app", json!(3)), con("turno_id", json!("")), ev("turno.vision", json!({"fuente":"portal","ancho":1,"alto":1}))] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        // vías nuevas
+        for via in ["ver_pantalla", "eliminar_archivos"] { assert!(VIAS.contains(&via)); }
+        assert_eq!(HERRAMIENTAS_VISION, ["captura_pantalla", "leer_ventana"]);
+    }
+    #[test]
+    fn eliminar_eventos() {
+        let s = parse_linea(&ev("archivos.eliminar.solicitud", sol_elim_ok())).unwrap();
+        let Some(Aviso::Archivos(Archivos::Solicitud(sol))) = SesionF1::default().procesar(&s).pop() else { panic!() };
+        assert_eq!((sol.archivos.len(), sol.archivos[1].n_items, sol.archivos[0].tam_bytes), (2, Some(37), 6114656256));
+        let fin = json!({"solicitud_id":"elim-1","eliminados":["~/Descargas/a.iso"],"fallidos":[{"ruta":"/home/jp/Proyectos/viejo","motivo":"no_existe"}]});
+        let s = parse_linea(&ev("archivos.eliminar.fin", fin)).unwrap();
+        let Some(Archivos::Fin { solicitud_id, resultado }) = Archivos::desde(&s) else { panic!() };
+        assert_eq!((solicitud_id.as_str(), resultado.eliminados.len(), resultado.fallidos[0].motivo.as_str()), ("elim-1", 1, "no_existe"));
+        // hola se suscribe a archivos.*
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        assert!(v["datos"]["suscribir"].as_array().unwrap().iter().any(|x| x == "archivos.*"));
+        // inválidos
+        let con = |k: &str, v: Value| { let mut d = sol_elim_ok(); d[k] = v; ev("archivos.eliminar.solicitud", d) };
+        let arch = |v: Value| { let mut d = sol_elim_ok(); d["archivos"][0] = v; ev("archivos.eliminar.solicitud", d) };
+        for l in [con("nonce", json!("")), con("archivos", json!([])), con("archivos", json!("~/a")), con("caduca_ts", json!(0)), con("motivo", json!(null)),
+                  arch(json!({"ruta":"Descargas/a","tipo":"archivo","tam_bytes":1})),          // ruta relativa
+                  arch(json!({"ruta":"~/a/../../etc","tipo":"archivo","tam_bytes":1})),      // ..
+                  arch(json!({"ruta":"~/a","tipo":"enlace","tam_bytes":1})),                 // tipo
+                  arch(json!({"ruta":"~/a","tipo":"archivo","tam_bytes":-3})),               // tamaño
+                  arch(json!({"ruta":"~/a","tipo":"carpeta","tam_bytes":1,"n_items":"9"})),  // n_items
+                  arch(json!({"ruta":"/home/jp/Proyectos/viejo","tipo":"archivo","tam_bytes":1})), // repetida
+                  ev("archivos.eliminar.fin", json!({"solicitud_id":"e","eliminados":"x"})),
+                  ev("archivos.eliminar.fin", json!({"solicitud_id":"e","eliminados":[],"fallidos":[{"motivo":"x"}]})),
+                  ev("archivos.eliminar.fin", json!({"eliminados":[]}))] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        assert!(parse_linea(&ev("archivos.otro", json!({"x":1}))).is_ok(), "otros archivos.* no se validan (versiones futuras)");
+        // lo que sale: solo id, nonce y aprobado (nunca rutas)
+        assert_eq!(validar_responder_eliminar(&json!({"solicitud_id":"e","nonce":"n","aprobado":true,"archivos":["/etc"],"rutas":["/"]})).unwrap(),
+                   json!({"solicitud_id":"e","nonce":"n","aprobado":true}));
+        for d in [json!({"solicitud_id":"e","nonce":"n"}), json!({"solicitud_id":"e","nonce":"n","aprobado":"si"}), json!({"solicitud_id":"e","aprobado":true})] {
+            assert!(validar_responder_eliminar(&d).is_err(), "{d}");
+        }
+        assert_eq!(normalizar_resultado_eliminar(&json!({})).unwrap(), json!({}));
+        assert_eq!(normalizar_resultado_eliminar(&json!({"eliminados":["~/a"]})).unwrap(), json!({"eliminados":["~/a"],"fallidos":[]}));
+        assert!(normalizar_resultado_eliminar(&json!({"eliminados":[3]})).is_err());
+    }
+    #[test]
+    fn sim_vision_archivos_navegador() {
+        let mut s = Sim::new();
+        s.cola.clear(); s.estado = "inactivo".into();
+        // visión: captura + ventana en paralelo, marca y respuesta
+        s.cmd("texto.enviar", &json!({"texto":"¿Qué estoy viendo en la pantalla?"})).unwrap();
+        let m = vaciar(&mut s);
+        assert!(m.iter().any(|x| x["nombre"] == "turno.intencion" && x["datos"]["via"] == "ver_pantalla"));
+        let herr: Vec<(&str, &str)> = m.iter().filter(|x| x["nombre"] == "turno.agente" && x["datos"]["fase"] == "herramienta")
+            .map(|x| (x["datos"]["herramienta"].as_str().unwrap(), x["datos"]["detalle"].as_str().unwrap())).collect();
+        assert_eq!(herr, [("captura_pantalla", "running"), ("leer_ventana", "running"), ("leer_ventana", "completed"), ("captura_pantalla", "completed")]);
+        let v = m.iter().find(|x| x["nombre"] == "turno.vision").expect("turno.vision");
+        assert_eq!((v["datos"]["fuente"].as_str(), v["datos"]["url_host"].as_str()), (Some("portal"), Some("github.com")));
+        assert!(m.iter().any(|x| x["nombre"] == "turno.respuesta" && x["datos"]["texto_completo"].as_str().unwrap().contains("jarvis-personal")));
+        s.estado = "inactivo".into();
+        s.cmd("texto.enviar", &json!({"texto":"lee el texto de la pantalla"})).unwrap();
+        let m = vaciar(&mut s);
+        let v = m.iter().find(|x| x["nombre"] == "turno.vision").unwrap();
+        assert_eq!((v["datos"]["fuente"].as_str(), v["datos"]["ancho"].as_u64()), (Some("atspi"), Some(0)));
+        assert!(m.iter().any(|x| x["datos"]["herramienta"] == "captura_pantalla" && x["datos"]["detalle"] == "denegado"));
+        // archivos y navegador de Hermes
+        for (texto, esperadas) in [("busca el archivo de mis notas y añade una sección", vec!["search_files", "read_file", "patch"]),
+                                   ("navega a la página de horarios", vec!["browser_navigate", "browser_snapshot", "browser_click", "browser_snapshot"])] {
+            s.estado = "inactivo".into();
+            s.cmd("texto.enviar", &json!({"texto":texto})).unwrap();
+            let m = vaciar(&mut s);
+            let h: Vec<&str> = m.iter().filter(|x| x["nombre"] == "turno.agente" && x["datos"]["detalle"] == "running").map(|x| x["datos"]["herramienta"].as_str().unwrap()).collect();
+            assert_eq!(h, esperadas, "{texto}");
+        }
+    }
+    #[test]
+    fn sim_eliminar() {
+        let mut s = Sim::new();
+        s.cola.clear(); s.estado = "inactivo".into();
+        let todo = |s: &mut Sim| { for e in s.deleg.cola.iter_mut() { e.0 = 0; } vaciar(s) };
+        s.cmd("texto.enviar", &json!({"texto":"Elimina las descargas viejas"})).unwrap();
+        let m = vaciar(&mut s);
+        assert!(m.iter().any(|x| x["nombre"] == "turno.intencion" && x["datos"]["via"] == "eliminar_archivos"));
+        assert!(m.iter().any(|x| x["nombre"] == "turno.oracion" && x["datos"]["texto"].as_str().unwrap().contains("para que lo confirmes")));
+        let sol = SolicitudEliminar::desde(&m.iter().find(|x| x["nombre"] == "archivos.eliminar.solicitud").expect("solicitud")["datos"]).unwrap();
+        assert_eq!(sol.archivos.len(), 4);
+        assert!(!m.iter().any(|x| x["nombre"] == "archivos.eliminar.fin"), "sin confirmar no se mueve nada");
+        let base = json!({"solicitud_id": sol.solicitud_id, "nonce": sol.nonce, "aprobado": true});
+        let mut mal = base.clone(); mal["nonce"] = json!("otro");
+        assert!(s.cmd("archivos.eliminar.responder", &mal).unwrap_err().starts_with("invalido"));
+        assert!(s.cmd("archivos.eliminar.responder", &json!({"solicitud_id": sol.solicitud_id, "nonce": sol.nonce})).unwrap_err().starts_with("invalido"));
+        let r = s.cmd("archivos.eliminar.responder", &base).unwrap();
+        let r = normalizar_resultado_eliminar(&r).unwrap();
+        assert_eq!((r["eliminados"].as_array().unwrap().len(), r["fallidos"][0]["motivo"].as_str()), (3, Some("no_existe")));
+        assert!(s.cmd("archivos.eliminar.responder", &base).unwrap_err().starts_with("invalido"), "una solicitud se responde una sola vez");
+        let m = todo(&mut s);
+        let fin = m.iter().find(|x| x["nombre"] == "archivos.eliminar.fin").expect("fin");
+        assert_eq!(fin["datos"]["solicitud_id"], json!(sol.solicitud_id));
+        // cancelar → {} y nada se mueve; caducada → invalido
+        s.estado = "inactivo".into();
+        s.cmd("texto.enviar", &json!({"texto":"borra eso"})).unwrap();
+        let sol = SolicitudEliminar::desde(&vaciar(&mut s).iter().find(|x| x["nombre"] == "archivos.eliminar.solicitud").unwrap()["datos"]).unwrap();
+        assert_eq!(s.cmd("archivos.eliminar.responder", &json!({"solicitud_id": sol.solicitud_id, "nonce": sol.nonce, "aprobado": false})).unwrap(), json!({}));
+        assert!(!todo(&mut s).iter().any(|x| x["nombre"] == "archivos.eliminar.fin"));
+        s.estado = "inactivo".into();
+        s.cmd("texto.enviar", &json!({"texto":"manda a la papelera lo viejo"})).unwrap();
+        let sol = SolicitudEliminar::desde(&vaciar(&mut s).iter().find(|x| x["nombre"] == "archivos.eliminar.solicitud").unwrap()["datos"]).unwrap();
+        s.elim.as_mut().unwrap().caduca_ts = ahora_ts() - 1.0;
+        assert!(s.cmd("archivos.eliminar.responder", &json!({"solicitud_id": sol.solicitud_id, "nonce": sol.nonce, "aprobado": true})).unwrap_err().contains("caduc"));
     }
     #[test]
     fn sim_delegacion() {
