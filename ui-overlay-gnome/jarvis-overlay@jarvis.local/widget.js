@@ -2,6 +2,8 @@
 // El widget es persistente (la isla sigue para los avisos efímeros): orbe + estado, fecha y hora, último intercambio, aprobaciones
 // pendientes, progreso de estudio / flujo / reunión y botones (🎤 escucha.ptt, Reunión, Abrir app). Plegable a una burbuja.
 // Las aprobaciones pendientes y la reunión NO se duplican: se leen del ModeloIsla (la misma lógica que resuelve la píldora ámbar).
+// v1.12: fila compacta de la tarea en segundo plano en curso («Investiga precios de GPU · web · 02:13») y aviso breve al terminar
+// («✓ Tarea lista: …» / «✕ La tarea falló: …»); clic en cualquiera de los dos → abre la app en el panel de tareas.
 // Privacidad: los textos del usuario solo se guardan para pintarlos; nada de aquí escribe en el log.
 import {ModeloIsla, interpretar, mmss} from './isla.js';
 
@@ -13,6 +15,7 @@ export const ESTADOS_ACTIVOS = ['escuchando', 'pensando', 'hablando'];
 
 export const MAX_TU = 120, MAX_JARVIS = 84;   // recorte del último intercambio (1 línea / 2 líneas a ~300 px)
 export const FLUJO_FIN_MS = 4000, ESTUDIO_FIN_MS = 5000, AVISO_MS = 2600;
+export const TAREA_FIN_MS = 8000, MAX_TITULO_TAREA = 30;   // v1.12
 const MAX_FLUJOS = 5, MAX_PENDIENTES_CMD = 20;
 
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -83,8 +86,43 @@ export function interpretarWidget(obj) {
         return {tipo: 'estudio-fin', resultado: FIN_ESTUDIO[d.resultado] ? d.resultado : 'ok'};
     case 'turno.respuesta':
         return {tipo: 'respuesta', turnoId: d.turno_id ?? null, texto: sinMarkdown(d.texto_completo)};
+    // v1.12 — tareas en segundo plano
+    case 'tarea.inicio': {
+        if (typeof d.tarea_id !== 'string' || !d.tarea_id) return null;
+        const ts = Number(d.inicio_ts);
+        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), titulo: limpiar(d.titulo).slice(0, 300), inicioTs: Number.isFinite(ts) && ts > 0 ? ts : null, nueva: true};
+    }
+    case 'tarea.progreso':
+        if (typeof d.tarea_id !== 'string' || !d.tarea_id || typeof d.fase !== 'string') return null;
+        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), fase: d.fase.slice(0, 80), herramienta: typeof d.herramienta === 'string' ? d.herramienta.slice(0, 120) : ''};
+    case 'tarea.fin':
+        if (typeof d.tarea_id !== 'string' || !d.tarea_id) return null;
+        return {tipo: 'tarea-fin', id: d.tarea_id.slice(0, 100), resultado: RES_TAREA[d.resultado] ? d.resultado : 'error'};
     }
     return null;
+}
+
+// v1.12 — tareas en segundo plano: fase corta para una fila de ~300 px
+const HERR_CORTA = [[/^browser|navegador/, 'navegador'], [/web|search|extract/, 'web'], [/file|patch|archivo/, 'archivos'],
+    [/memory|memoria/, 'memoria'], [/skill/, 'skills'], [/vision|captura|pantalla/, 'pantalla'], [/session/, 'historial']];
+const FASE_CORTA = {en_cola: 'en cola', iniciando: 'empezando', preparando: 'preparando', pensando: 'pensando', planificando: 'planificando',
+    herramienta: 'herramientas', trabajando: 'trabajando', redactando: 'redactando', respondiendo: 'redactando', reintentando: 'reintentando',
+    esperando: 'esperando', keepalive: 'trabajando'};
+/** Fase corta de una tarea: la herramienta («web», «archivos»…) o la fase («redactando», «reintentando»…). */
+export function faseCorta(t) {
+    if (!t) return '';
+    if (t.estado === 'en_cola') return 'en cola';
+    const f = String(t.fase || '').toLowerCase();
+    if (f === 'reintentando' || f === 'redactando') return FASE_CORTA[f];
+    const h = String(t.herramienta || '').toLowerCase();
+    if (h) { for (const [re, txt] of HERR_CORTA) if (re.test(h)) return txt; return recortar(h.split(/[.:/]/).pop().replace(/_/g, ' '), 14); }
+    return FASE_CORTA[f] ?? (f ? recortar(f.replace(/_/g, ' '), 14) : 'trabajando');
+}
+const RES_TAREA = {ok: '✓ Tarea lista', error: '✕ La tarea falló', tiempo_agotado: '✕ La tarea se cortó', cancelada: '✕ Tarea cancelada'};
+/** Aviso al terminar: «✓ Tarea lista: Investiga precios…». */
+export function textoFinTarea(resultado, titulo) {
+    const pre = RES_TAREA[resultado] ?? RES_TAREA.error;
+    return titulo ? `${pre}: ${recortar(titulo, MAX_TITULO_TAREA)}` : pre;
 }
 
 /** «Flujo: <nombre> · paso N/M» (+ estado del paso) de una ejecución seguida por el widget. */
@@ -111,7 +149,7 @@ const AVISOS = {
     'reunion.iniciar': {ocupado: 'Ya hay una reunión en curso'},
     'reunion.terminar': {invalido: 'No hay ninguna reunión activa'},
 };
-const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion'};
+const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas'};
 
 export class ModeloWidget {
     /** @param {ModeloIsla} [isla] el modelo de la isla (compartido en la extensión). Sin él crea uno propio y le aplica los eventos. */
@@ -123,6 +161,8 @@ export class ModeloWidget {
         this.flujos = new Map();   // ejecucion_id → {flujo, pasos:[paso_id…], estados:{}, actual, fin, hasta, t}
         this.estudio = null;       // {fase, pct, pausado, fin?, hasta?}
         this.grabando = false;
+        this.tareas = new Map();   // v1.12: tarea_id → {titulo, fase, herramienta, estado, t0 (ms)}
+        this.tareaFin = null;      // v1.12: {texto, ok, hasta}
         this.aviso = null;         // {texto, hasta}
         this._cmd = new Map();     // id → nombre del comando enviado
         this._n = 0;
@@ -135,6 +175,26 @@ export class ModeloWidget {
     get textoFlujo() { return textoFlujo(this.flujo); }
     get textoEstudio() { return textoEstudio(this.estudio); }
     get activo() { return ESTADOS_ACTIVOS.includes(this.estado); }
+    /** v1.12: la tarea a mostrar: la que trabaja (la más antigua), o la primera en cola. */
+    get tarea() {
+        let u = null;
+        for (const t of this.tareas.values()) if (!u || (u.estado === 'en_cola' && t.estado !== 'en_cola') || (u.estado === t.estado && t.t0 < u.t0)) u = t;
+        return u;
+    }
+    /** «Investiga precios de GPU… · web · 02:13» (+ «(+1)» si hay más). */
+    textoTarea(ahoraMs) {
+        const p = this.partesTarea(ahoraMs);
+        return p ? p.texto + (p.crono ? ` · ${p.crono}` : '') + p.extra : '';
+    }
+    /** Las partes por separado (la vista pinta el cronómetro aparte para que el recorte nunca lo tape). */
+    partesTarea(ahoraMs) {
+        const t = this.tarea;
+        if (!t) return null;
+        return {texto: `${recortar(t.titulo || 'Tarea', MAX_TITULO_TAREA)} · ${faseCorta(t)}`,
+            crono: t.estado === 'en_cola' ? '' : mmss((ahoraMs - t.t0) / 1000), extra: this.tareas.size > 1 ? ` (+${this.tareas.size - 1})` : ''};
+    }
+    /** v1.12: pide las tareas en curso al conectar (una tarea lanzada antes de que el widget existiera). */
+    comandoTareas() { return this.comando('tarea.listar'); }
     textoReunion(ahoraS) { return this.reunion ? `Reunión ${mmss(this.isla.segundosReunion(ahoraS))}` : ''; }
 
     /** Comando para el bus con `id` único (widget-ptt-N, widget-reunion-N). */
@@ -207,7 +267,8 @@ export class ModeloWidget {
             const nombre = this._cmd.get(x.ref);
             if (!nombre) return false;
             this._cmd.delete(x.ref);
-            if (!x.ok) return this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
+            if (!x.ok) return nombre === 'tarea.listar' ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
+            if (nombre === 'tarea.listar') return this._listado(x.datos, ahoraMs);
             if (nombre === 'escucha.ptt') { const g = x.datos.grabando === true; const c = g !== this.grabando; this.grabando = g; return c; }
             return false;
         }
@@ -244,8 +305,50 @@ export class ModeloWidget {
         case 'estudio-fin':
             this.estudio = {fase: '', pct: null, pausado: false, fin: x.resultado, hasta: ahoraMs + ESTUDIO_FIN_MS};
             return true;
+        // v1.12 — tareas en segundo plano
+        case 'tarea': {
+            let t = this.tareas.get(x.id);
+            if (!t) {
+                if (!x.nueva && this._terminadas?.has(x.id)) return false;   // un progreso tardío no revive una tarea terminada
+                t = {titulo: '', fase: '', herramienta: '', estado: 'en_curso', t0: ahoraMs};
+                this.tareas.set(x.id, t);
+                if (this.tareas.size > 10) this.tareas.delete(this.tareas.keys().next().value);
+            }
+            if (x.titulo) t.titulo = x.titulo;
+            if (x.inicioTs) t.t0 = x.inicioTs * 1000;
+            if (x.fase !== undefined) {
+                const cola = x.fase.toLowerCase() === 'en_cola';
+                if (t.estado === 'en_cola' && !cola) t.t0 = ahoraMs;   // el cronómetro cuenta desde que sale de la cola
+                t.estado = cola ? 'en_cola' : 'en_curso'; t.fase = x.fase; t.herramienta = x.herramienta;
+            }
+            return true;
+        }
+        case 'tarea-fin': {
+            const t = this.tareas.get(x.id);
+            (this._terminadas ??= new Set()).add(x.id);
+            if (this._terminadas.size > 50) this._terminadas.delete(this._terminadas.values().next().value);
+            this.tareas.delete(x.id);
+            this.tareaFin = {texto: textoFinTarea(x.resultado, t?.titulo), ok: x.resultado === 'ok', hasta: ahoraMs + TAREA_FIN_MS};
+            return true;
+        }
         }
         return false;
+    }
+
+    /** resp de `tarea.listar`: sustituye las tareas en curso por las del backend. */
+    _listado(d, ahoraMs) {
+        const lista = Array.isArray(d?.en_curso) ? d.en_curso : [];
+        const nuevas = new Map();
+        for (const x of lista.slice(0, 10)) {
+            if (!x || typeof x.tarea_id !== 'string' || !x.tarea_id) continue;
+            const prev = this.tareas.get(x.tarea_id), ts = Number(x.inicio_ts), tr = Number(x.transcurrido_s);
+            nuevas.set(x.tarea_id.slice(0, 100), {titulo: limpiar(x.titulo).slice(0, 300) || prev?.titulo || '', fase: typeof x.fase === 'string' ? x.fase : prev?.fase ?? '',
+                herramienta: typeof x.herramienta === 'string' ? x.herramienta : '', estado: x.estado === 'en_cola' ? 'en_cola' : 'en_curso',
+                t0: Number.isFinite(ts) && ts > 0 ? ts * 1000 : Number.isFinite(tr) && tr >= 0 ? ahoraMs - tr * 1000 : prev?.t0 ?? ahoraMs});
+        }
+        const c = nuevas.size !== this.tareas.size || [...nuevas.keys()].some(k => !this.tareas.has(k));
+        this.tareas = nuevas;
+        return c || nuevas.size > 0;
     }
 
     /** Próximo instante (ms) en que algo efímero (fin de flujo/estudio, aviso) debe desaparecer, o null. */
@@ -253,7 +356,7 @@ export class ModeloWidget {
         let m = null;
         const ver = t => { if (t !== null && t !== undefined && (m === null || t < m)) m = t; };
         for (const f of this.flujos.values()) ver(f.hasta);
-        ver(this.estudio?.hasta); ver(this.aviso?.hasta);
+        ver(this.estudio?.hasta); ver(this.aviso?.hasta); ver(this.tareaFin?.hasta);
         return m;
     }
     /** Quita lo vencido; true si cambió algo visible. */
@@ -262,6 +365,7 @@ export class ModeloWidget {
         for (const [id, f] of this.flujos) if (f.hasta !== null && f.hasta <= ahoraMs) { this.flujos.delete(id); c = true; }
         if (this.estudio?.hasta && this.estudio.hasta <= ahoraMs) { this.estudio = null; c = true; }
         if (this.aviso && this.aviso.hasta <= ahoraMs) { this.aviso = null; c = true; }
+        if (this.tareaFin && this.tareaFin.hasta <= ahoraMs) { this.tareaFin = null; c = true; }
         return c;
     }
 
@@ -269,6 +373,7 @@ export class ModeloWidget {
     desconectado() {
         this.estado = 'desconectado'; this.grabando = false;
         this.flujos.clear(); this.estudio = null; this._cmd.clear();
+        this.tareas.clear(); this.tareaFin = null;   // v1.12: al reconectar se vuelven a pedir con tarea.listar
         if (this._propia) { this.isla.atencion.clear(); this.isla.caducas.clear(); this.isla.reunion = null; }
     }
 }

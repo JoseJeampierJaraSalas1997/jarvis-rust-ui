@@ -15,6 +15,12 @@ virtuales (el bus falso responde a escucha.ptt, reunion.iniciar y reunion.termin
 progreso de estudio y de flujo, plegar a burbuja y desplegar, arrastrar (posición en gsettings), pantalla completa, opacidad y modo
 «solo en el escritorio». --solo-v110 hace solo el reposo y el widget (capturas v110-widget-*). En cada paso pide una captura a la sesión anidada
 (org.gnome.Shell.Screenshot, sesión D-Bus aislada) y lee el Diagnostico de la extensión (sin textos del usuario).
+v1.12: tareas en segundo plano — durante la tarea la isla no muestra nada y el widget enseña la fila «título · fase · mm:ss» (cronómetro
+de 1 Hz solo mientras dura); tarea lenta con reintento → fin ok → destello «Tarea lista» en la isla + «✓» en el widget; cancelada, con
+error y con tiempo agotado → «✕» sin destello; en reunión, sin destello; durante un turno, el destello espera al final; un
+atencion.requerida tarea.fin no abre la píldora ámbar; clic en la fila o en el aviso → app-comando + pedido de abrir el panel de tareas
+($XDG_RUNTIME_DIR/jarvis-ui/abrir-panel del runtime TEMPORAL); al reconectar, tarea.listar recupera la tarea en curso.
+--solo-v112 hace solo el reposo y esto (capturas v112-*).
 
 Uso (dentro de la sesión aislada, ver probar-isla.sh):
   python3 bus_isla.py --sock RUTA --capturas DIR [--prefijo isla-] [--ventana CMD...]
@@ -30,6 +36,7 @@ P.add_argument("--clic-marca", default="", help="archivo que crea app-comando al
 P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la reunión simulada (s)")
 P.add_argument("--solo-v19", action="store_true", help="solo el reposo y la atención inmediata (v1.9)")
 P.add_argument("--solo-v110", action="store_true", help="solo el reposo y el widget de escritorio (v1.10 C)")
+P.add_argument("--solo-v112", action="store_true", help="solo el reposo y las tareas en segundo plano (v1.12)")
 P.add_argument("--schemas", default="", help="directorio de esquemas de la copia de la extensión (gsettings --schemadir)")
 A = P.parse_args()
 
@@ -41,6 +48,7 @@ subs_hola = []
 reunion_activa = {}
 comandos = []                       # v1.10: comandos recibidos (nombre, id)
 falso = {"grabando": False, "ptt_ocupado": False}
+tareas_listado = []                 # v1.12: lo que responde tarea.listar (en_curso)
 conectado = asyncio.Event()
 resultados = []
 
@@ -119,6 +127,8 @@ async def atender(r, w):
                 m = json.loads(linea)
             except Exception:
                 continue
+            if m.get("tipo") == "cmd" and m.get("nombre") != "hola":
+                log(f"cmd {m.get('nombre')} id={m.get('id')}")
             if m.get("nombre") == "hola" and m.get("tipo") == "cmd":
                 d = m.get("datos") or {}
                 ok = d.get("cliente") and d.get("version")
@@ -131,6 +141,11 @@ async def atender(r, w):
                 conectado.set()
             elif m.get("tipo") == "cmd" and m.get("nombre") in ("escucha.ptt", "reunion.iniciar", "reunion.terminar"):
                 responder_cmd(w, m)
+            elif m.get("tipo") == "cmd" and m.get("nombre") == "tarea.listar":
+                # v1.12: el widget pide las tareas en curso al conectar
+                comandos.append(("tarea.listar", m.get("id")))
+                w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "tarea.listar", "ref": m.get("id"),
+                                     "datos": {"en_curso": tareas_listado, "recientes": []}}, ensure_ascii=False) + "\n").encode())
             elif m.get("tipo") == "cmd" and m.get("nombre") == "reunion.estado":
                 # v1.8: la isla pide el estado de la reunión al conectar
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "reunion.estado", "ref": m.get("id"),
@@ -660,6 +675,129 @@ async def widget_v110():
     await medir_cpu("reposo final con el widget", 8)
 
 
+async def tareas_v112():
+    """v1.12: tareas en segundo plano en la isla (solo el destello del final) y en el widget (fila en curso + aviso)."""
+    V = "v112-isla-"
+    comprobar("hola se suscribe a tarea.*", "tarea.*" in subs_hola, str(subs_hola))
+    comprobar("el widget pide tarea.listar al conectar", any(c[0] == "tarea.listar" and str(c[1]).startswith("widget-tareas-") for c in comandos), str(comandos))
+    pedido = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "jarvis-ui", "abrir-panel")
+    assert "jisla-" in pedido, pedido   # runtime TEMPORAL de probar-isla.sh, nunca el real
+    gset("widget-plegado", "false")
+    await esperar(lambda d: not d.get("visible"), 8)
+
+    # 1) tarea lenta: la isla no se mueve, el widget muestra la fila con cronómetro (1 Hz solo mientras dura)
+    t0 = time.time()
+    pub("tarea.inicio", {"tarea_id": "k-a1b2c3d4", "titulo": "Investiga los precios de tarjetas gráficas de segunda mano", "tipo": "agente", "inicio_ts": round(t0 - 75, 3)})
+    pub("tarea.progreso", {"tarea_id": "k-a1b2c3d4", "fase": "herramienta", "herramienta": "web_search", "detalle": "buscando: rtx 3060"})
+    w = await esperar_w(lambda w: (w.get("tarea") or {}).get("fila"), 3)
+    d = diag()
+    comprobar("tarea en curso: la isla no muestra nada", not d.get("visible") and d.get("fase") == "oculta", json.dumps({k: d.get(k) for k in ("visible", "fase")}))
+    comprobar("tarea en curso: fila en el widget + cronómetro 1 Hz", (w.get("tarea") or {}).get("n") == 1 and "_tWCrono" in w.get("temporizadores", [])
+              and not w.get("timeline"), json.dumps(w))
+    await asyncio.sleep(1.3)
+    captura("01-widget-tarea-en-curso", V)
+    await medir_cpu("tarea en curso (fila con cronómetro)", 6)
+    pub("tarea.progreso", {"tarea_id": "k-a1b2c3d4", "fase": "reintentando", "detalle": "se cortó la conexión; reintento 1 de 1"})
+    await asyncio.sleep(0.8)
+    captura("02-widget-reintentando", V)
+    # clic en la fila → app-comando + pedido del panel de tareas
+    if A.clic_marca:
+        for f in (A.clic_marca, pedido):
+            if os.path.exists(f):
+                os.unlink(f)
+        clic_boton("tarea")
+        await asyncio.sleep(1.2)
+        ok_pedido = False
+        try:
+            j = json.load(open(pedido)); ok_pedido = j.get("panel") == "tareas" and abs(j.get("ts", 0) - time.time()) < 10
+        except Exception:
+            pass
+        comprobar("clic en la fila de tarea → abre la app y pide el panel de tareas", os.path.exists(A.clic_marca) and ok_pedido
+                  and diag().get("pedidoPanel") == "tareas")
+    # 2) fin ok → destello «Tarea lista» + «✓» en el widget; el cronómetro se va
+    pub("tarea.fin", {"tarea_id": "k-a1b2c3d4", "resultado": "ok", "resumen": "Encontré 3 tarjetas por debajo de 300 €.", "texto_completo": "## Tarjetas\n- RTX 3060", "duracion_s": 131})
+    pub("atencion.requerida", {"tipo": "tarea.fin", "ref_id": "k-a1b2c3d4", "titulo": "Tarea lista: Investiga los precios"})
+    d = await esperar(lambda d: d.get("visible") and d.get("tarea"), 3)
+    w = d.get("widget") or {}
+    comprobar("fin ok: destello «Tarea lista» en la isla (sin timeline)", d.get("visible") and d.get("fase") == "tarea" and not d.get("timeline"), json.dumps(d))
+    comprobar("fin ok: atencion.requerida tarea.fin no abre la píldora ámbar", d.get("atencion") == 0 and not d.get("ambar"), json.dumps(d))
+    comprobar("fin ok: «✓» en el widget, sin fila ni cronómetro", (w.get("tarea") or {}).get("fin") == "ok" and not (w.get("tarea") or {}).get("fila")
+              and "_tWCrono" not in w.get("temporizadores", []), json.dumps(w))
+    await asyncio.sleep(0.4)
+    captura("03-tarea-lista-isla-y-widget", V)
+    d = await esperar(lambda d: not d.get("visible"), 5)
+    comprobar("el destello se va solo (~2,6 s)", not d.get("visible") and d.get("temporizadores") == [], json.dumps(d))
+    if A.clic_marca:
+        for f in (A.clic_marca, pedido):
+            if os.path.exists(f):
+                os.unlink(f)
+        clic_boton("tareaFin")
+        await asyncio.sleep(1.2)
+        comprobar("clic en el aviso «✓» → abre la app en el panel de tareas", os.path.exists(A.clic_marca) and os.path.exists(pedido))
+    w = await esperar_w(lambda w: not (w.get("tarea") or {}).get("fin"), 10)
+    comprobar("el aviso del widget se va solo (~8 s)", not (w.get("tarea") or {}).get("fin") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+
+    # 3) error, tiempo agotado y cancelada: «✕» en el widget, sin destello
+    for k, res, nombre in (("k-e1", "error", "04-widget-tarea-error"), ("k-t1", "tiempo_agotado", "05-widget-tarea-tiempo-agotado"), ("k-c1", "cancelada", None)):
+        pub("tarea.inicio", {"tarea_id": k, "titulo": "Comparar planes de fibra", "tipo": "agente"})
+        pub("tarea.progreso", {"tarea_id": k, "fase": "herramienta", "herramienta": "browser_navigate"})
+        await asyncio.sleep(0.6)
+        pub("tarea.fin", {"tarea_id": k, "resultado": res, "resumen": "x"})
+        w = await esperar_w(lambda w: (w.get("tarea") or {}).get("fin") == "mal", 3)
+        d = diag()
+        comprobar(f"fin {res}: «✕» en el widget y sin destello en la isla", (w.get("tarea") or {}).get("fin") == "mal" and not d.get("visible"), json.dumps(w.get("tarea")))
+        if nombre:
+            captura(nombre, V)
+    # 4) en reunión: silencio (sin destello)
+    pub("reunion.estado", {"reunion_id": "r-t1", "activa": True, "titulo": "", "inicio_ts": round(time.time() - 30, 3), "fuentes": {"mic": True, "sistema": True}})
+    await esperar(lambda d: d.get("fase") == "reunion", 3)
+    pub("tarea.inicio", {"tarea_id": "k-r1", "titulo": "Resumir los correos", "tipo": "agente"})
+    pub("tarea.fin", {"tarea_id": "k-r1", "resultado": "ok", "resumen": "x"})
+    await asyncio.sleep(0.8)
+    d = diag()
+    comprobar("en reunión: sin destello (la píldora de la reunión sigue)", d.get("fase") == "reunion" and not d.get("tarea")
+              and ((d.get("widget") or {}).get("tarea") or {}).get("fin") == "ok", json.dumps({k: d.get(k) for k in ("fase", "tarea")}))
+    captura("06-en-reunion-sin-destello", V)
+    pub("reunion.estado", {"activa": False, "reunion_id": "r-t1"})
+    await esperar(lambda d: not d.get("visible"), 4)
+    # 5) durante un turno el destello espera al final
+    pub("despertar.detectado", {"turno_id": "t-k1", "frase": "jarvis", "confianza": 0.9})
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    await esperar(lambda d: d.get("fase") == "escuchando", 3)
+    pub("tarea.inicio", {"tarea_id": "k-p1", "titulo": "Ordenar descargas", "tipo": "agente"})
+    pub("tarea.fin", {"tarea_id": "k-p1", "resultado": "ok", "resumen": "x"})
+    await asyncio.sleep(0.5)
+    comprobar("durante un turno: no lo interrumpe", diag().get("fase") == "escuchando")
+    pub("turno.fin", {"turno_id": "t-k1", "resultado": "vacio", "motivo": "sin_voz"})
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    d = await esperar(lambda d: d.get("tarea"), 6)
+    comprobar("al acabar el turno: destello «Tarea lista» aplazado", d.get("tarea") and d.get("visible"), json.dumps({k: d.get(k) for k in ("fase", "visible")}))
+    captura("07-destello-tras-el-turno", V)
+    await esperar(lambda d: not d.get("visible"), 5)
+    # 6) al reconectar, tarea.listar recupera la tarea que sigue en marcha
+    tareas_listado[:] = [{"tarea_id": "k-z9", "titulo": "Revisar el informe trimestral", "tipo": "agente", "estado": "en_curso", "fase": "redactando",
+                          "inicio_ts": round(time.time() - 200, 3)}]
+    conectado.clear()
+    for c in list(clientes):
+        c["w"].close()
+    try:
+        await asyncio.wait_for(conectado.wait(), 15)
+    except asyncio.TimeoutError:
+        pass
+    w = await esperar_w(lambda w: (w.get("tarea") or {}).get("fila"), 5)
+    comprobar("reconexión: tarea.listar recupera la tarea en curso", (w.get("tarea") or {}).get("n") == 1 and "_tWCrono" in w.get("temporizadores", []), json.dumps(w))
+    await asyncio.sleep(1.2)
+    captura("08-widget-tarea-recuperada", V)
+    gset("widget-plegado", "true")
+    w = await esperar_w(lambda w: w.get("plegado"), 3)
+    comprobar("plegado: sin cronómetro de la tarea", "_tWCrono" not in w.get("temporizadores", []), json.dumps(w))
+    gset("widget-plegado", "false")
+    tareas_listado.clear()
+    pub("tarea.fin", {"tarea_id": "k-z9", "resultado": "cancelada", "resumen": ""})
+    w = await esperar_w(lambda w: not (w.get("tarea") or {}).get("fin") and not (w.get("tarea") or {}).get("fila"), 11)
+    comprobar("reposo final sin tareas: solo el reloj", w.get("temporizadores") == ["_tWReloj"] and not w.get("timeline"), json.dumps(w))
+
+
 def montaje_widget():
     """Recorte de la esquina inferior derecha de cada captura v110-widget-*.png en una sola imagen (si hay Pillow)."""
     try:
@@ -710,11 +848,13 @@ async def guion():
 
     await medir_cpu("reposo, isla oculta", 10)
 
-    if A.solo_v19 or A.solo_v110:
+    if A.solo_v19 or A.solo_v110 or A.solo_v112:
         if A.solo_v19:
             await atencion_v19()
         if A.solo_v110:
             await widget_v110()
+        if A.solo_v112:
+            await tareas_v112()
         ok = sum(1 for _, b in resultados if b)
         log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
         for n, b in resultados:
@@ -843,6 +983,9 @@ async def guion():
     # 11) v1.10 C: widget de escritorio
     await widget_v110()
 
+    # 11 b) v1.12: tareas en segundo plano
+    await tareas_v112()
+
     # 12) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
     srv.close()
     for c in list(clientes):
@@ -896,6 +1039,6 @@ def montaje():
 
 
 asyncio.run(guion())
-if not A.solo_v110:
+if not (A.solo_v110 or A.solo_v112):
     montaje()
 montaje_widget()

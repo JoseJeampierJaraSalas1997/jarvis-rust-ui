@@ -236,3 +236,53 @@ test('atención: interpretar valida y recorta; claseAtencion y textoAtencion', (
     assert.equal(textoAtencion([{clase: 'estudio', titulo: ''}]), 'Necesito tu aprobación');
     assert.equal(ev('delegacion.solicitud', {solicitud_id: 's', caduca_ts: 'x'}), null);
 });
+
+// ---------------- v1.12: tareas en segundo plano ----------------
+test('v1.12: la isla no muestra nada durante la tarea y destella «Tarea lista» al terminar bien (una vez)', () => {
+    const m = new ModeloIsla();
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'tarea.inicio', datos: {tarea_id: 'k-1', titulo: 'Investigar'}}), null);
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'tarea.progreso', datos: {tarea_id: 'k-1', fase: 'herramienta'}}), null);
+    assert.equal(m.fase, 'oculta');
+    const fin = interpretar({v: 1, tipo: 'evento', nombre: 'tarea.fin', datos: {tarea_id: 'k-1', resultado: 'ok', resumen: 'x'}});
+    assert.deepEqual(fin, {tipo: 'tarea-fin', id: 'k-1', resultado: 'ok'});
+    assert.ok(m.aplicar(fin));
+    assert.equal(m.fase, 'tarea');
+    // el atencion.requerida de esa misma tarea no abre la píldora ámbar ni repite el destello
+    const at = interpretar({v: 1, tipo: 'evento', nombre: 'atencion.requerida', datos: {tipo: 'tarea.fin', ref_id: 'k-1', titulo: 'Tarea lista: Investigar'}});
+    assert.equal(at.tipo, 'tarea-fin');
+    m.descansar();
+    assert.equal(m.aplicar(at), false);
+    assert.equal(m.fase, 'oculta');
+    assert.equal(m.atencion.size, 0);
+});
+
+test('v1.12: error / cancelada / tiempo agotado no destellan', () => {
+    const m = new ModeloIsla();
+    for (const r of ['error', 'cancelada', 'tiempo_agotado'])
+        assert.equal(m.aplicar(interpretar({v: 1, tipo: 'evento', nombre: 'tarea.fin', datos: {tarea_id: 'k-' + r, resultado: r, resumen: ''}})), false);
+    assert.equal(m.fase, 'oculta');
+});
+
+test('v1.12: en reunión, silencio (sin destello); durante un turno, el destello espera al final', () => {
+    const m = new ModeloIsla();
+    m.aplicar(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.estado', datos: {reunion_id: 'r-1', activa: true, inicio_ts: 1000}}));
+    assert.equal(m.aplicar({tipo: 'tarea-fin', id: 'k-2', resultado: 'ok'}), false);
+    assert.equal(m.fase, 'reunion');
+    const t = new ModeloIsla();
+    t.aplicar({tipo: 'estado', estado: 'escuchando', motivo: 'grabando'});
+    assert.equal(t.aplicar({tipo: 'tarea-fin', id: 'k-3', resultado: 'ok'}), false);
+    assert.equal(t.fase, 'escuchando');
+    t.aplicar({tipo: 'estado', estado: 'inactivo'});
+    assert.equal(t.fase, 'fin');
+    t.descansar();
+    assert.equal(t.fase, 'tarea');
+    t.descansar();
+    assert.equal(t.fase, 'oculta');
+    // una aprobación pendiente sigue mandando tras el destello
+    const a = new ModeloIsla();
+    a.aplicar({tipo: 'atencion', ref: 's-1', clase: 'archivos', titulo: 'Borrar', ahoraS: 0});
+    assert.ok(a.aplicar({tipo: 'tarea-fin', id: 'k-4', resultado: 'ok'}));
+    assert.equal(a.fase, 'tarea');
+    a.descansar();
+    assert.equal(a.fase, 'atencion');
+});

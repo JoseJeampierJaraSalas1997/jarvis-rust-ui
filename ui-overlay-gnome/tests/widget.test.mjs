@@ -197,3 +197,63 @@ test('posición: por defecto abajo a la derecha del área de trabajo y ajuste al
     // plegar conserva la esquina inferior derecha
     assert.deepEqual(anclarEsquina(956, 496, 300, 200, 60, 60), {x: 1196, y: 636});
 });
+
+// ---------------- v1.12: tareas en segundo plano ----------------
+import {faseCorta, textoFinTarea, TAREA_FIN_MS} from '../jarvis-overlay@jarvis.local/widget.js';
+
+test('v1.12: fila de la tarea en curso con título recortado, fase corta y cronómetro', () => {
+    const w = new ModeloWidget();
+    assert.ok(w.mensaje(evento('tarea.inicio', {tarea_id: 'k-1', titulo: 'Investiga los precios de tarjetas gráficas de segunda mano', tipo: 'agente'}), undefined, T0));
+    assert.equal(w.textoTarea(T0 + 5000), 'Investiga los precios de… · trabajando · 00:05');
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-1', fase: 'herramienta', herramienta: 'web_search', detalle: 'x'}), undefined, T0 + 6000);
+    assert.equal(w.textoTarea(T0 + 133000), 'Investiga los precios de… · web · 02:13');
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-1', fase: 'reintentando'}), undefined, T0 + 7000);
+    assert.ok(w.textoTarea(T0 + 8000).includes('· reintentando ·'));
+    // una segunda en cola: «(+1)» y sin cronómetro propio
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-2', titulo: 'Compara portátiles'}), undefined, T0 + 9000);
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-2', fase: 'en_cola'}), undefined, T0 + 9000);
+    assert.ok(w.textoTarea(T0 + 10000).endsWith('(+1)'));
+    assert.equal(w.tarea.titulo.startsWith('Investiga'), true);
+});
+
+test('v1.12: aviso al terminar (✓ / ✕) que caduca; un progreso tardío no la revive', () => {
+    const w = new ModeloWidget();
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-1', titulo: 'Investiga precios'}), undefined, T0);
+    assert.ok(w.mensaje(evento('tarea.fin', {tarea_id: 'k-1', resultado: 'ok', resumen: 'x'}), undefined, T0 + 1000));
+    assert.equal(w.tarea, null);
+    assert.deepEqual([w.tareaFin.texto, w.tareaFin.ok], ['✓ Tarea lista: Investiga precios', true]);
+    assert.equal(w.proximoVencimiento, T0 + 1000 + TAREA_FIN_MS);
+    assert.equal(w.mensaje(evento('tarea.progreso', {tarea_id: 'k-1', fase: 'redactando'}), undefined, T0 + 1500), false);
+    assert.equal(w.tarea, null);
+    assert.ok(w.caducar(T0 + 1000 + TAREA_FIN_MS));
+    assert.equal(w.tareaFin, null);
+    for (const [r, t] of [['error', '✕ La tarea falló'], ['tiempo_agotado', '✕ La tarea se cortó'], ['cancelada', '✕ Tarea cancelada'], ['raro', '✕ La tarea falló']])
+        assert.equal(textoFinTarea(r, ''), t);
+    w.mensaje(evento('tarea.fin', {tarea_id: 'k-9', resultado: 'tiempo_agotado', resumen: ''}), undefined, T0);
+    assert.equal(w.tareaFin.ok, false);
+});
+
+test('v1.12: tarea.listar al conectar recupera la tarea en curso (y un error del comando no avisa)', () => {
+    const w = new ModeloWidget();
+    const c = w.comandoTareas();
+    assert.equal(c.nombre, 'tarea.listar'); assert.ok(c.id.startsWith('widget-tareas-'));
+    assert.ok(w.mensaje({v: 1, tipo: 'resp', nombre: 'tarea.listar', ref: c.id, datos: {en_curso: [
+        {tarea_id: 'k-5', titulo: 'Revisar informe', estado: 'en_curso', fase: 'herramienta', herramienta: 'browser_navigate', inicio_ts: T0 / 1000 - 70},
+        {titulo: 'sin id'}], recientes: []}}, undefined, T0));
+    assert.equal(w.textoTarea(T0), 'Revisar informe · navegador · 01:10');
+    const c2 = w.comandoTareas();
+    assert.equal(w.mensaje({v: 1, tipo: 'error', nombre: 'tarea.listar', ref: c2.id, datos: {codigo: 'desconocido', mensaje: 'x'}}, undefined, T0), false);
+    assert.equal(w.aviso, null);
+    w.desconectado();
+    assert.equal(w.tareas.size, 0);
+});
+
+test('v1.12: fase corta', () => {
+    assert.equal(faseCorta({estado: 'en_cola'}), 'en cola');
+    assert.equal(faseCorta({fase: 'herramienta', herramienta: 'file.read_file'}), 'archivos');
+    assert.equal(faseCorta({fase: 'herramienta', herramienta: 'memory'}), 'memoria');
+    assert.equal(faseCorta({fase: 'herramienta', herramienta: 'calculadora_rara'}), 'calculadora…');
+    assert.equal(faseCorta({fase: 'redactando', herramienta: 'web'}), 'redactando');
+    assert.equal(faseCorta({fase: 'preparando'}), 'preparando');
+    assert.equal(faseCorta({fase: ''}), 'trabajando');
+});

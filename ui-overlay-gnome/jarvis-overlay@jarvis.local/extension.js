@@ -7,6 +7,8 @@
 // caducidad de la solicitud) hasta que se resuelve; clic → enfoca la ventana de Jarvis (o abre la app si no está abierta).
 // v1.10 C: widget de escritorio persistente (vista-widget.js + widget.js): orbe, estado, fecha y hora, último intercambio,
 // aprobaciones, progreso de estudio/flujo/reunión y botones (escucha.ptt, reunión, abrir app); plegable y arrastrable.
+// v1.12: tareas en segundo plano — la isla no muestra nada durante la tarea; al terminar bien, destello «Tarea lista» (no en
+// reunión). El widget muestra la tarea en curso y un aviso al terminar; clic → la app en el panel de tareas (pedido_panel).
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -152,6 +154,9 @@ export default class JarvisOverlay extends Extension {
             return {vista: 'compacta', estado: 'No reconocí tu voz', ambar: true};
         case 'aviso':
             return {vista: 'compacta', estado: 'Jarvis en espera'};
+        // v1.12 — una tarea en segundo plano terminó bien
+        case 'tarea':
+            return {vista: 'compacta', estado: 'Tarea lista'};
         // v1.8 — reunión
         case 'reunion':
             return {vista: 'mini', estado: this._textoReunion()};
@@ -312,7 +317,7 @@ export default class JarvisOverlay extends Extension {
     // Timeline sincronizado con el reloj de cuadros del compositor; solo existe con la isla visible
     _sincronizarAnimacion() {
         // v1.8: la píldora de la reunión y el «acta guardada» no animan el orbe (consumo bajo durante horas)
-        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta', 'atencion'].includes(this._modelo?.fase);
+        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta', 'atencion', 'tarea'].includes(this._modelo?.fase);
         if (activa && !this._tl) {
             this._tPrev = GLib.get_monotonic_time();
             this._tl = new Clutter.Timeline({actor: this._orbe, duration: 1000, repeat_count: -1});
@@ -351,7 +356,10 @@ export default class JarvisOverlay extends Extension {
         if (ev.tipo === 'hola' || (ev.inicial && ev.tipo !== 'reunion')) {   // foto inicial: no abre la isla
             this._backoff = 250;
             // v1.8: pide el estado de la reunión para recuperar una en curso (un backend antiguo responde con error: se ignora)
-            if (ev.tipo === 'hola' || ev.tipo === 'estado') this._enviar({v: 1, tipo: 'cmd', nombre: 'reunion.estado', id: 'isla-reunion-1', datos: {}});
+            if (ev.tipo === 'hola' || ev.tipo === 'estado') {
+                this._enviar({v: 1, tipo: 'cmd', nombre: 'reunion.estado', id: 'isla-reunion-1', datos: {}});
+                this._widget?.pedirTareas();   // v1.12: tareas que ya estaban en marcha
+            }
             return;
         }
         const antes = this._modelo.fase;
@@ -377,10 +385,12 @@ export default class JarvisOverlay extends Extension {
         else if (f === 'aviso') ms = DURACION.aviso;
         else if (f === 'consejo') ms = DURACION.consejo;
         else if (f === 'acta') ms = DURACION.acta;
+        else if (f === 'tarea') ms = DURACION.tarea;   // v1.12
         if (!ms) return;
         this._tSalida = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._tSalida = 0;
             this._modelo.descansar();
+            if (this._modelo.fase === 'tarea') this._programarSalida();   // v1.12: destello aplazado tras el turno
             this._actualizarVisibilidad();
             return GLib.SOURCE_REMOVE;
         });
@@ -421,7 +431,9 @@ export default class JarvisOverlay extends Extension {
         this._actualizarVisibilidad();
     }
 
-    _abrirApp() {
+    _abrirApp(panel = null) {
+        // v1.12: pedir a la app que abra un panel (p. ej. «tareas») al arrancar o al ganar el foco: $XDG_RUNTIME_DIR/jarvis-ui/abrir-panel
+        if (panel) this._pedirPanel(panel);
         // v1.9: si la app ya está abierta (p. ej. minimizada o detrás), se enfoca; el lanzador no abre una segunda instancia
         const w = this._ventanaJarvis();
         if (w) { Main.activateWindow(w); return; }
@@ -432,6 +444,16 @@ export default class JarvisOverlay extends Extension {
                 : [GLib.build_filenamev([GLib.get_home_dir(), 'jarvis-personal', 'wt-app', 'scripts', 'jarvis-app'])];
         } catch (e) { console.warn('[jarvis-overlay] app-comando inválido'); return; }
         Util.spawn(argv);
+    }
+
+    // v1.12: pedido de panel para la app (lo lee y borra `pedido_panel` en main.rs; caduca a los 30 s). No es el socket del bus.
+    _pedirPanel(panel) {
+        try {
+            const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'jarvis-ui']);
+            GLib.mkdir_with_parents(dir, 0o700);
+            GLib.file_set_contents(GLib.build_filenamev([dir, 'abrir-panel']), JSON.stringify({panel, ts: GLib.get_real_time() / 1e6}));
+            this._ultimoPedido = panel;
+        } catch (e) { console.warn('[jarvis-overlay] no se pudo pedir el panel a la app'); }
     }
 
     // ================= Atajo =================
@@ -500,11 +522,13 @@ export default class JarvisOverlay extends Extension {
             try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
             this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
             const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
-                version: '4', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
+                version: '5', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
                     // v1.9: atención inmediata y los eventos que la resuelven
                     'atencion.*', 'delegacion.*', 'archivos.*', 'sistema.*', 'estudio.*',
                     // v1.10: progreso de los flujos de trabajo para el widget
-                    'flujo.*']}}) + '\n';
+                    'flujo.*',
+                    // v1.12: tareas en segundo plano (fila del widget y destello «Tarea lista» de la isla)
+                    'tarea.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
@@ -512,11 +536,19 @@ export default class JarvisOverlay extends Extension {
         });
     }
 
+    // v1.12: cola de escritura — un GOutputStream no admite dos escrituras asíncronas a la vez (la segunda falla con «operación
+    // pendiente»), y al conectar se mandan seguidos reunion.estado y tarea.listar
     _enviar(obj) {
         if (!this._conn || !this._cancel) return;
-        const b = new GLib.Bytes(new TextEncoder().encode(JSON.stringify(obj) + '\n'));
-        this._conn.get_output_stream().write_bytes_async(b, GLib.PRIORITY_DEFAULT, this._cancel,
-            (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
+        (this._colaEnvio ??= []).push(JSON.stringify(obj) + '\n');
+        if (!this._escribiendo) this._escribirSiguiente(this._conn, this._cancel);
+    }
+    _escribirSiguiente(conn, cancel) {
+        const linea = this._colaEnvio?.shift();
+        if (linea === undefined || conn !== this._conn || cancel.is_cancelled()) { this._escribiendo = false; return; }
+        this._escribiendo = true;
+        conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(linea)), GLib.PRIORITY_DEFAULT, cancel,
+            (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } this._escribirSiguiente(conn, cancel); });
     }
 
     _leer(cancel) {
@@ -554,7 +586,7 @@ export default class JarvisOverlay extends Extension {
     _cerrarBus() {
         this._cancel?.cancel(); this._cancel = null; this._conectando = false;
         try { this._conn?.close(null); } catch (e) {}
-        this._conn = null; this._in = null;
+        this._conn = null; this._in = null; this._colaEnvio = []; this._escribiendo = false;
     }
 
     _reconectar(ms) {
@@ -589,6 +621,7 @@ export default class JarvisOverlay extends Extension {
                     vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco', '_tReloj', '_tCaduca'].filter(k => self[k]),
                     atencion: self._modelo?.atencion.size ?? 0, ambar: !!self._isla?.has_style_class_name?.('ambar'),
                     reunion: !!self._modelo?.reunion, reloj: !!self._tReloj, consejo: self._modelo?.fase === 'consejo',
+                    tarea: self._modelo?.fase === 'tarea', pedidoPanel: self._ultimoPedido ?? null,   // v1.12
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
                     w: self._isla?.width, h: self._isla?.height,
                     widget: self._widget?.diagnostico() ?? null});   // v1.10 C

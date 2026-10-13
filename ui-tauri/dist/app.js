@@ -10,6 +10,7 @@
 // v1.9: artefactos (artefactos.js: visor aislado y panel), atención inmediata (atencion.requerida → la ventana se trae al frente
 // y la tarjeta se resalta), preguntas (pregunta.js), ajustes del sistema (sistema.js) y estudio de carpetas (estudio.js).
 // v1.10: elegir las carpetas del estudio (estudio.js) y flujos de trabajo (flujos.js: panel, borrador editable y ejecución).
+// v1.12: tareas del agente en segundo plano (tareas.js: chip «Tareas N», panel con cancelar y recientes, progreso en la burbuja).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
@@ -23,6 +24,7 @@ import {iniciarPreguntas} from './pregunta.js';
 import {iniciarSistema} from './sistema.js';
 import {iniciarEstudio} from './estudio.js';
 import {iniciarFlujos} from './flujos.js';
+import {iniciarTareas} from './tareas.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -139,7 +141,7 @@ function rechazarVoz(tr) {
 }
 const norm = (s) => (s || '').trim().replace(/\s+/g, ' ');
 function turno(id) {
-  if (!turnos.has(id)) turnos.set(id, {usuario: null, jarvis: null, oraciones: [], activacion: null});
+  if (!turnos.has(id)) turnos.set(id, {usuario: null, jarvis: null, oraciones: [], activacion: null, t0: performance.now()});
   return turnos.get(id);
 }
 function jarvisDe(tr) { if (!tr.jarvis) { tr.jarvis = agregar(burbuja('jarvis')); pensandoEn(tr.jarvis); } return tr.jarvis; }
@@ -291,6 +293,7 @@ let lectorDe = null, focoAntes = null;
 function abrirLector(tr) {
   if (!tr.completo) return;
   lectorDe = tr; focoAntes = document.activeElement;
+  $('lector-t').textContent = tr.titulo ? `TAREA · ${tr.titulo.length > 70 ? tr.titulo.slice(0, 69) + '…' : tr.titulo}` : 'RESPUESTA COMPLETA';   // v1.12
   $('lector-c').replaceChildren(renderMarkdown(tr.completo));
   $('lector-velo').hidden = false; $('lector').hidden = false;
   $('lector-c').scrollTop = 0;
@@ -352,7 +355,7 @@ function cerrarTurno(id, resultado, motivo) {
   const tr = turno(id);
   quitarAgente(tr);
   const conTexto = !!tr.completo || tr.oraciones.some((x) => x);
-  if (tr.jarvis && !conTexto) { tr.jarvis.remove(); tr.jarvis = null; }
+  if (tr.jarvis && !conTexto && !tr.conTarea) { tr.jarvis.remove(); tr.jarvis = null; }   // v1.12: con tarea la burbuja se queda
   if (resultado === 'rechazado') {
     rechazarVoz(tr);
   } else if (resultado === 'vacio') {
@@ -386,7 +389,7 @@ function setEstado(nuevo, motivo) {
   pintarEstado(); actualizarControles();
   // si el backend no manda turno.fin (versión antigua), no dejar el turno colgado
   clearTimeout(tInactivo);
-  if (estado === 'inactivo' && turnoActivo) { const id = turnoActivo; tInactivo = setTimeout(() => { if (turnoActivo === id && estado === 'inactivo') { turnoActivo = null; const tr = turnos.get(id); if (tr) quitarAgente(tr); if (tr?.jarvis && !tr.completo && !tr.oraciones.some((x) => x)) { tr.jarvis.remove(); tr.jarvis = null; } actualizarControles(); } }, 4000); }
+  if (estado === 'inactivo' && turnoActivo) { const id = turnoActivo; tInactivo = setTimeout(() => { if (turnoActivo === id && estado === 'inactivo') { turnoActivo = null; const tr = turnos.get(id); if (tr) quitarAgente(tr); if (tr?.jarvis && !tr.completo && !tr.oraciones.some((x) => x) && !tr.conTarea) { tr.jarvis.remove(); tr.jarvis = null; } actualizarControles(); } }, 4000); }
 }
 function setConexion(c) {
   conectado = c;
@@ -398,7 +401,7 @@ function setConexion(c) {
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
-    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); }
+    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -464,7 +467,10 @@ async function autotest() {
   // v1.10: «!flu:<acción>[:arg]» (panel, cerrarpanel, lista, ver:i, borrar:i, borrar-si, ejecutar:i, borrador, verborrador, editar[:t],
   // confirmarpaso:i, sintetico, guardar, descartar, guardado, progreso, paso:n, esperando, detener, detener-si, fin); «!est:» suma
   // carpetas, marcar:i, todas, ninguna, abrirexcl, ver, bloqueada
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos]]) {
+  // v1.12: «!tar:<acción>[:arg]» (panel, cerrarpanel, curso[:n], cola, herramienta[:h], fase:f, fin[:resultado], nfin:n, cancelar[:i],
+  // cancelar-no, cancelar-si, ver[:i], verburbuja, burbuja); «!pedido» abre el panel que haya pedido la extensión (pedido_panel)
+  if (p === '!pedido') { pasos.shift(); await pedidoPanel(); return setTimeout(autotest, 600); }
+  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -540,6 +546,34 @@ estudio = iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl: log, l
 flujos = iniciarFlujos({cmd, errorLegible, agregar, solicitudes, logEl: log, log: logUi, prueba: !!cfg.autotest, alCambiar: () => grafo?.colocar(),
   decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return; } $('txt').value = t; autoAltura(); enviarTexto(); }});
 
+// ---------- v1.12: tareas en segundo plano ----------
+// Burbuja de Jarvis donde se pinta una tarea: la de su turno (`turno_id`, aditivo); sin él, el último turno de la vía
+// tarea_agente/recordar de los últimos 60 s que aún no tenga tarea, o el turno en curso. `soloSiExiste`: no crear burbujas
+// (al recuperar tareas con tarea.listar). null → tareas.js pinta una burbuja propia.
+function burbujaPara(turnoId, _tareaId, soloSiExiste = false) {
+  let id = turnoId || null, tr = id ? turnos.get(id) : null;
+  if (!id) {
+    const ahora = performance.now();
+    const cands = [...turnos.entries()].reverse().filter(([, x]) => !x.oculto && !x.rechazado && ahora - (x.t0 || 0) < 60000 && !(x.jarvis && tareas.tieneTarea(x.jarvis)));
+    const par = cands.find(([, x]) => ['tarea_agente', 'recordar'].includes(infoVia(x.via).clave)) || cands.find(([k]) => k === turnoActivo);
+    if (par) [id, tr] = par;
+  }
+  if (!tr || tr.rechazado || tr.oculto || (soloSiExiste && !tr.jarvis)) return null;
+  tr.conTarea = true;
+  const el = jarvisDe(tr); el.dataset.turno = id;
+  return el;
+}
+const tareas = iniciarTareas({cmd, errorLegible, agregar, burbujaPara, log: logUi, prueba: !!cfg.autotest,
+  verTexto: (texto, titulo) => abrirLector({completo: texto, titulo})});
+// La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
+async function pedidoPanel() {
+  if (!T) return;
+  try { const p = await T.core.invoke('pedido_panel'); if (p === 'tareas') { logUi && logUi('pedido_panel → panel de tareas'); tareas.abrir(); } }
+  catch (e) { logUi && logUi(`pedido_panel error ${e}`); }
+}
+addEventListener('focus', pedidoPanel);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pedidoPanel(); });
+
 // ---------- v1.9: atención inmediata ----------
 // `atencion.requerida {tipo, ref_id, titulo}` → la ventana se trae al frente (des-minimizar, mostrar, foco y, si el compositor
 // niega el foco, aviso de atención del sistema), y la tarjeta de esa solicitud se desplaza a la vista y se resalta. Si la
@@ -547,8 +581,8 @@ flujos = iniciarFlujos({cmd, errorLegible, agregar, solicitudes, logEl: log, log
 let atencionAtendida = false;
 const claseAtencion = (t) => { const s = String(t || ''); return s === 'turno.pregunta' || s === 'pregunta' ? 'pregunta' : s.split('.')[0]; };
 function tarjetaDe(clase, ref) {
-  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos}[clase];
-  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
+  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos, tarea: tareas}[clase];
+  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos, tareas].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
 }
 function resaltar(el) {
   // los paneles modales no deben tapar lo que se pide
@@ -556,6 +590,7 @@ function resaltar(el) {
   if (!$('lector').hidden) cerrarLector();
   if (deleg.abierto()) deleg.cerrar();
   if (flujos.abierto()) flujos.cerrar();
+  if (tareas.abierto()) tareas.cerrar();
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
   log.style.scrollBehavior = RM ? 'auto' : 'smooth';
@@ -617,6 +652,7 @@ addEventListener('keydown', (e) => {
   if (reunion.popAbierto()) return; // el popover de la reunión gestiona su teclado (Esc cierra)
   if (artefactos.abierto()) return; // v1.9: el visor y el panel de artefactos gestionan su teclado (Esc cierra, Tab no sale)
   if (flujos.abierto()) return;     // v1.10: el panel de flujos gestiona su teclado
+  if (tareas.abierto()) return;     // v1.12: el panel de tareas gestiona su teclado
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -657,8 +693,10 @@ if (T) {
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
     else if (n.startsWith('flujo.')) flujos.evento(n, d);
+    else if (n.startsWith('tarea.')) tareas.evento(n, d);   // v1.12
   });
   setConexion(await T.core.invoke('estado_conexion'));
+  pedidoPanel();
 } else setConexion(false);
 pintarEstado(); actualizarControles();
 $('txt').focus();

@@ -1,0 +1,78 @@
+/* v1.12 — tareas del agente en segundo plano (azul lavanda: trabajo que sigue solo, distinto del cian de la conversación). */
+:root{--tk:#8FB4FF;--tk-ok:#00E5B0;--tk-err:#FF8A95;--tk-t:#FFC24A}
+
+/* ---------- cabecera: chip «Tareas N» ---------- */
+#tar{position:relative;color:var(--tx2);border-color:var(--line);cursor:pointer;font-size:12px;font-weight:600;background:var(--panel)}
+#tar:hover{border-color:var(--tk);color:var(--tx)}
+#tar svg{color:var(--tk)}
+#tar[aria-expanded="true"]{border-color:var(--tk);color:var(--tx);background:rgba(143,180,255,.14)}
+#tar[data-e=curso]{border-color:rgba(143,180,255,.7);color:var(--tx)}
+#tar[data-e=curso] svg{animation:latido 1.6s ease-in-out infinite}
+#tar .tar-n{min-width:18px;height:18px;padding:0 5px;display:inline-grid;place-items:center;border-radius:9px;background:var(--tk);color:#06122A;
+ font:700 11px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:0}
+#tar .tar-p{display:none;position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--tk-ok);box-shadow:0 0 8px var(--tk-ok)}
+#tar[data-e=nuevo] .tar-p{display:block}
+@media (max-width:1360px){#tar .tar-l{display:none}}
+
+/* ---------- burbuja: «En segundo plano…» ---------- */
+.tbg{white-space:normal;margin-top:9px;padding:8px 10px 9px;border:1px solid rgba(143,180,255,.4);border-radius:8px;background:rgba(143,180,255,.07);
+ display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.45}
+.tbg-h{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;min-width:0}
+.tbg .giro{width:12px;height:12px;flex:none;border:2px solid var(--tk);border-right-color:transparent;border-radius:50%;animation:giro 1s linear infinite}
+.tbg-k{flex:none;font:600 10.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--tk)}
+.tbg-t{order:3;flex:1 0 100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tx);font-weight:600}
+.tbg-crono{flex:none;margin-left:auto;font:500 12px var(--mono);font-variant-numeric:tabular-nums;color:var(--tx2)}
+.tbg-p{color:var(--tx2);font-size:13px;overflow-wrap:anywhere}
+.tbg-res{margin:0;color:var(--tx);overflow-wrap:anywhere}
+.tbg-acc{display:flex;gap:6px}
+.tbg[data-e=cola] .giro{animation:none;border-style:dotted;border-right-color:var(--tk)}
+.tbg[data-e=ok]{border-color:rgba(0,229,176,.45);background:rgba(0,229,176,.06)}
+.tbg[data-e=ok] .tbg-k{color:var(--tk-ok)}
+.tbg[data-e=err]{border-color:rgba(255,77,94,.5);background:rgba(255,77,94,.06)}
+.tbg[data-e=err] .tbg-k{color:var(--tk-err)}
+.tbg[data-e=tiempo]{border-color:rgba(255,194,74,.5);background:rgba(255,194,74,.06)}
+.tbg[data-e=tiempo] .tbg-k{color:var(--tk-t)}
+.tbg[data-e=can]{border-color:var(--line);background:rgba(255,255,255,.03)}
+.tbg[data-e=can] .tbg-k{color:var(--tx2)}
+.tbg:not([data-e=curso]):not([data-e=cola]) .giro{display:none}
+.tbg:not([data-e=curso]):not([data-e=cola]) .tbg-k::before{margin-right:6px}
+.tbg[data-e=ok] .tbg-k::before{content:"✓"}.tbg[data-e=err] .tbg-k::before{content:"✕"}
+.tbg[data-e=tiempo] .tbg-k::before{content:"⏱"}.tbg[data-e=can] .tbg-k::before{content:"■"}
+
+/* ---------- panel «Tareas» ---------- */
+#ptar{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:50%;transform:translate(-50%,-50%);width:min(700px,calc(100vw - var(--pw) - 72px));
+ max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 10px 50px rgba(0,0,0,.55)}
+#ptar .phead{padding:8px 10px 8px 18px;gap:8px;color:var(--tk)}
+#ptar-t{flex:1}
+#ptar-n{font:500 11px var(--mono);color:var(--tx2);letter-spacing:.02em;margin-left:6px}
+#ptar-c{overflow-y:auto;padding:6px 12px 14px;scrollbar-width:thin}
+.tp-sec{margin:12px 2px 6px;font:600 10px var(--mono);letter-spacing:.2em;color:var(--tk)}
+.tp-lista{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.tp-i{border:1px solid var(--line);border-radius:9px;background:rgba(0,0,0,.25)}
+.tp-i[data-e=curso]{border-color:rgba(143,180,255,.5)}
+.tp-it{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px 12px;align-items:center;padding:10px 12px}
+.tp-i .giro{width:14px;height:14px;border:2px solid var(--tk);border-right-color:transparent;border-radius:50%;animation:giro 1s linear infinite}
+.tp-i[data-e=cola] .giro{animation:none;border-style:dotted;border-right-color:var(--tk)}
+.tp-tx{min-width:0;display:flex;flex-direction:column;gap:2px}
+.tp-tx b{font-size:14.5px;font-weight:700;color:#fff;overflow-wrap:anywhere}
+.tp-fase{font-size:13px;color:var(--tk)}
+.tp-det{font:500 11.5px var(--mono);color:var(--tx2);overflow-wrap:anywhere}
+.tp-crono{font:600 13px var(--mono);font-variant-numeric:tabular-nums;color:var(--tx)}
+.tp-i[data-e=cola] .tp-crono{font-size:11px;color:var(--tx2);text-transform:uppercase;letter-spacing:.1em}
+.tp-i .mini.peligro{border-color:rgba(255,77,94,.6);color:#FF8A95;background:rgba(255,77,94,.06)}
+.tp-i .mini.peligro:hover{background:rgba(255,77,94,.18);border-color:var(--a4)}
+.tp-conf{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 12px 10px;padding:8px 10px;border:1px solid rgba(255,77,94,.45);border-radius:7px;background:rgba(255,77,94,.07);font-size:13px}
+.tp-conf[hidden]{display:none}
+.tp-conf-t{flex:1;min-width:220px;color:var(--tx)}
+.tp-msg{margin:0 12px;font-size:12.5px;color:var(--err)}.tp-msg:empty{display:none}.tp-msg:not(:empty){margin-bottom:10px}
+/* recientes */
+.tp-badge{align-self:start;margin-top:2px;padding:1px 7px;border:1px solid currentColor;border-radius:4px;font:700 9.5px var(--mono);letter-spacing:.08em;white-space:nowrap}
+.tp-i[data-e=ok] .tp-badge{color:var(--tk-ok)}.tp-i[data-e=err] .tp-badge{color:var(--tk-err)}
+.tp-i[data-e=tiempo] .tp-badge{color:var(--tk-t)}.tp-i[data-e=can] .tp-badge{color:var(--tx2)}
+.tp-i:not([data-e=curso]):not([data-e=cola]) .tp-it{grid-template-columns:auto 1fr auto;align-items:start}
+.tp-res{margin:2px 0 0;font-size:13px;line-height:1.45;color:var(--tx);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tp-meta{font:500 11px var(--mono);color:var(--tx2)}
+.tp-ver[hidden]{display:none}
+.tp-vacio svg{width:34px;height:34px;color:var(--tk);opacity:.8}
+
+@media (prefers-reduced-motion: reduce){#tar[data-e=curso] svg,.tbg .giro,.tp-i .giro{animation:none}}

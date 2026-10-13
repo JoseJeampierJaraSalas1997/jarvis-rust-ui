@@ -3,12 +3,14 @@
 #  - sesión D-Bus propia (dbus-run-session): no choca con org.gnome.Shell ni con local.jarvis.Overlay reales
 #  - XDG_* y GSettings (keyfile) propios en un directorio temporal; copia de la extensión (no toca ~/.local)
 #  - bus falso en un socket propio (nunca $XDG_RUNTIME_DIR/jarvis/bus-v1.sock)
-# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS] [--solo-v19|--solo-v110]      (ISLA_TMP=dir para el estado temporal)
+# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS] [--solo-v19|--solo-v110|--solo-v112]      (ISLA_TMP=dir para el estado temporal)
 set -uo pipefail
 T=$(cd "$(dirname "$0")" && pwd); EXT=$T/../jarvis-overlay@jarvis.local
 CAP=${1:-$T/capturas}; mkdir -p "$CAP"; EXTRA=${2:-}
 # v1.10: solo el widget → capturas con prefijo v110-widget-
 [ "$EXTRA" = "--solo-v110" ] && EXTRA="--solo-v110 --prefijo v110-widget-"
+# v1.12: solo las tareas en segundo plano → capturas con prefijo v112-
+[ "$EXTRA" = "--solo-v112" ] && EXTRA="--solo-v112 --prefijo v112-isla-"
 W=${ISLA_TMP:-$(mktemp -d -t jarvis-isla-XXXXXX)}; mkdir -p "$W"
 rm -rf "$W/data" "$W/config" "$W/cache" "$W/state"
 mkdir -p "$W/data/gnome-shell/extensions" "$W/config/glib-2.0/settings" "$W/cache" "$W/state"

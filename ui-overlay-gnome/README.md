@@ -71,6 +71,22 @@ derecha del monitor principal (sobre el área de trabajo):
   `Diagnostico.widget` no lleva textos. Al bloquear la pantalla GNOME desactiva la extensión (no declara `session-modes`), así que el widget
   tampoco aparece en la pantalla de bloqueo.
 
+## Tareas en segundo plano (v1.12)
+
+- **Isla**: mientras una tarea del agente trabaja en segundo plano **no muestra nada**. Al `tarea.fin` con resultado `ok`, un **destello
+  breve «Tarea lista»** (fase `tarea`, píldora compacta ~2,6 s, orbe estático, sin timeline), una sola vez por `tarea_id`. En reunión **no
+  destella** (silencio, como la voz del backend). Si hay un turno en curso, el destello espera a que acabe. Error, cancelada y tiempo
+  agotado no destellan. Un `atencion.requerida {tipo:"tarea.fin"}` **no** abre la píldora ámbar (no hay nada que aprobar): cuenta como el
+  mismo destello.
+- **Widget**: fila compacta de la tarea en curso «Investiga los precios de… · web · 02:13» (título recortado, fase corta —la herramienta:
+  web, navegador, archivos, memoria…, o reintentando / redactando / en cola— y cronómetro; «(+1)» si hay más). El cronómetro comparte el
+  temporizador de 1 Hz de la reunión y solo existe con una tarea en curso y la tarjeta desplegada y visible. Al terminar, aviso breve
+  (~8 s) «✓ Tarea lista: …» (verde) o «✕ La tarea falló / se cortó / Tarea cancelada: …» (rojo). Al conectar el widget pide
+  `tarea.listar` (un backend sin el comando responde error y se ignora, sin aviso).
+- **Clic** en la fila o en el aviso → `_abrirApp('tareas')`: escribe `$XDG_RUNTIME_DIR/jarvis-ui/abrir-panel` = `{"panel":"tareas","ts"}` y
+  enfoca o lanza la app, que abre su panel de tareas al arrancar o al ganar el foco (`pedido_panel` de la app; caduca a los 30 s).
+- Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v112` (capturas `v112-isla-*`).
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.

@@ -175,6 +175,21 @@ acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_termina
   (tarjeta de preguntas de la v1.9). `atencion.requerida` de tipo `flujo.borrador` resalta la tarjeta del borrador. Vías etiquetadas: Flujo
   nuevo, Flujo, Flujos, Editar flujo.
 
+**v1.12 — tareas del agente en segundo plano** (§v1.12; `dist/tareas.js`, `dist/v112.css`, color lavanda):
+- **Chip «Tareas N»** en la cabecera (N = en curso, incluidas las que esperan en la cola; punto verde si hay resultados sin ver) → panel
+  con `tarea.listar`: **en curso** (título, herramienta actual en palabras —«Buscando en la web…»— o la fase —«Se cortó la conexión:
+  reintentando», «En cola…»—, detalle y cronómetro) con **Cancelar** y confirmación en línea («Lo que el agente ya haya hecho no se
+  deshace» · Seguir / Sí, cancelar) → `tarea.cancelar {tarea_id}`; **recientes** con insignia (✓ LISTA, ✕ ERROR, ⏱ SIN RESPUESTA,
+  ■ CANCELADA), el resumen, «hace 5 min · duró 2 min 11 s» y **Ver respuesta** (abre `texto_completo` en el lector con md.js).
+- **Conversación**: la burbuja de Jarvis del turno que lanzó la tarea muestra **«En segundo plano…»** con el título, el progreso en vivo
+  (`tarea.progreso`) y el cronómetro; al `tarea.fin` se completa con el resultado y el resumen. Error y tiempo agotado se explican en
+  lenguaje claro (un resumen técnico —traza, `ReadTimeout`, `finish_reason`— no se pinta: va al `title`). Qué burbuja: la del
+  `turno_id` si el backend lo manda en `tarea.inicio` (aditivo, propuesto); si no, el último turno de vía `tarea_agente`/`recordar` de los
+  últimos 60 s sin tarea; si no, el turno en curso; y si no hay ninguno, una burbuja propia. `atencion.requerida {tipo:"tarea.fin"}`
+  trae la ventana al frente y resalta esa burbuja. El cronómetro es un único `setInterval` de 1 s que solo existe con tareas en curso.
+- **Abrir desde la extensión**: la extensión deja `$XDG_RUNTIME_DIR/jarvis-ui/abrir-panel` = `{"panel":"tareas","ts"}` y enfoca o lanza la
+  app; la app lo lee (y borra) al arrancar y cada vez que gana el foco (comando `pedido_panel`, solo si tiene ≤ 30 s).
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -190,10 +205,15 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 `!preg:<acción>[:arg]` (`pregunta`, `opcion:i`, `enviar`, `libre:<t>`, `escribir:<t>`, `respondida`, `sintetico`), `!sis:<acción>` (`solicitud`,
 `sintetico`, `confirmar`, `cancelar`, `fin`, `ver`), `!est:<acción>` (`solicitud`, `confirmar`, `cancelar`, `progreso`, `mitad`, `pausado`, `pausar`,
 `reanudar`, `detener`, `detener-si`, `fin`) y `!aten` (espera a que se haya atendido un `atencion.requerida`). `!sis:confirmar`, `!est:confirmar` y
-`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable |
+`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable; v1.12: `!tar:<acción>[:arg]` (`panel`, `cerrarpanel`, `curso[:n]`, `cola`, `herramienta[:h]`, `fase:f`, `fin[:resultado]`, `nfin:n`, `cancelar[:i]`, `cancelar-no`, `cancelar-si`, `ver[:i]`, `verburbuja`, `burbuja`) y `!pedido` (consulta `pedido_panel`) |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.12 (`src-tauri/src/v112.rs`): `hola` también suscribe `tarea.*`. `TareaEv` valida `tarea.inicio` (id sin espacios ≤ 100, título ≤ 300
+  —sin título, «Tarea»—, `tipo` slug, `turno_id`/`inicio_ts` aditivos), `tarea.progreso` (`fase` ≤ 80, `herramienta` ≤ 120, `detalle` ≤ 2000)
+  y `tarea.fin` (`resultado` ok|error|cancelada|tiempo_agotado, `resumen` obligatorio ≤ 4000, `texto_completo` ≤ 1 MB, `duracion_s`). A
+  `tarea.listar` sale `{}` y a `tarea.cancelar` solo `{tarea_id}`; `normalizar_listar_tareas` descarta elementos mal formados o repetidos
+  (≤ 50 por lista) y `normalizar_cancelar_tarea` da `{cancelada}`. `pedido_panel` (main.rs) lee el pedido de la extensión.
 - v1.10 (`src-tauri/src/v110.rs`): `hola` también suscribe `flujo.*`; `VIAS` añade `flujo_crear|ejecutar|listar|editar`; `TIPOS_ATENCION`
   añade `flujo`. `estudio.solicitud` admite `carpetas` (`CarpetaEstudio`: ruta RELATIVA a `~` —`.` = sueltos—, sin `/` inicial, `~`, `..` ni
   segmentos vacíos; enteros; ≤ 8 proyectos; las entradas malas o repetidas se descartan, ≤ 200; si no es una lista el evento se rechaza) y
@@ -269,6 +289,10 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   «código» → respuesta con bloque de código; todos los turnos emiten `turno.intencion` y `turno.respuesta`.
 
 ## Pruebas
+- v1.12: `cargo test` (`v112::tests`: hola, eventos válidos/inválidos, salida de cancelar, listar, pedido de panel); `node tests/v112.test.mjs`
+  (fases, progreso, explicaciones en lenguaje claro, duraciones, «hace…»); `python3 tests/bus_falso.py --probar` incluye `probar_v112`
+  (turno libre, cola, cancelar en cola y en curso, ok + atención, error, tiempo agotado); bus falso: `--con-tareas`, `--tarea-en-curso`,
+  `--tarea-sin-turno`, `--escala-tarea F`. Capturas: `GUION=capturas_v112.py tests/capturas-anidadas.sh DIR v112`.
 - `cargo test` (en `src-tauri`): fixtures de wt-backend, eventos `turno.*`, eventos de voz v1.1 y de cerebro v1.2 (válidos e
   inválidos), validación/normalización de `memoria.grafo`, casado de respuestas por `ref`, timeout/desconexión, simulador
   (conversación, enrolamiento, verificación y router v1.2).

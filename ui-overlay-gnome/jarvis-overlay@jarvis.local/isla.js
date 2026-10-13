@@ -6,8 +6,12 @@
 // «Necesito tu aprobación: <título>» (fase `atencion`, sin timeline) hasta que la solicitud se resuelve: `atencion.resuelta`, el
 // fin de esa solicitud (`archivos.eliminar.fin`, `sistema.cambio.fin`, `delegacion.progreso/fin`, `estudio.progreso/fin`), el turno
 // siguiente si era una pregunta, o su caducidad (`caduca_ts` de la solicitud; 10 min por defecto, 5 min las preguntas).
+// v1.12: tareas en segundo plano. La isla no muestra nada mientras una tarea trabaja; al `tarea.fin` con resultado ok, un destello
+// breve «Tarea lista» (fase `tarea`, ~2,6 s, sin timeline). En reunión no destella (silencio); si hay un turno en curso, el destello
+// espera a que acabe. `atencion.requerida {tipo:"tarea.fin"}` NO abre la píldora ámbar (no hay nada que aprobar): cuenta como ese
+// mismo destello (una vez por tarea_id).
 
-export const FASES = ['oculta', 'escuchando', 'pensando', 'hablando', 'fin', 'rechazado', 'aviso', 'reunion', 'consejo', 'acta', 'atencion'];
+export const FASES = ['oculta', 'escuchando', 'pensando', 'hablando', 'fin', 'rechazado', 'aviso', 'reunion', 'consejo', 'acta', 'atencion', 'tarea'];
 
 // v1.9 — atención inmediata
 export const CADUCA_ATENCION_S = 600;   // si no se conoce la caducidad de la solicitud
@@ -29,7 +33,7 @@ export function textoAtencion(lista) {
 const corta = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
 
 // Cuánto dura cada fase «de salida» antes de contraerse (ms). En reunión se vuelve a la píldora, no se oculta.
-export const DURACION = {fin: 4000, finVacio: 1400, rechazado: 1800, aviso: 2500, consejo: 6000, finReunion: 9000, acta: 3500};
+export const DURACION = {fin: 4000, finVacio: 1400, rechazado: 1800, aviso: 2500, consejo: 6000, finReunion: 9000, acta: 3500, tarea: 2600};
 
 // Tipos de consejo (contrato §v1.8) → etiqueta corta en mayúsculas para la isla
 export const TIPOS_CONSEJO = {pregunta: 'PREGUNTA', riesgo: 'RIESGO', aclarar: 'ACLARAR', dato: 'DATO QUE FALTA', compromiso: 'COMPROMISO SIN DUEÑO'};
@@ -110,6 +114,8 @@ export function interpretar(obj) {
     case 'atencion.requerida': {
         const ref = typeof d.ref_id === 'string' ? d.ref_id.trim().slice(0, 200) : '';
         if (!ref) return null;
+        // v1.12: una tarea terminada que conviene mirar no es una aprobación pendiente: destello «Tarea lista», sin píldora ámbar
+        if (claseAtencion(d.tipo) === 'tarea') return {tipo: 'tarea-fin', id: ref, resultado: 'ok'};
         return {tipo: 'atencion', ref, clase: claseAtencion(d.tipo), titulo: corta(limpiar(d.titulo), MAX_TITULO_ATENCION)};
     }
     case 'atencion.resuelta':
@@ -128,6 +134,9 @@ export function interpretar(obj) {
         return {tipo: 'atencion-fin', ref: null, clase: 'delegacion'};
     case 'estudio.progreso': case 'estudio.fin':
         return {tipo: 'atencion-fin', ref: null, clase: 'estudio'};
+    // v1.12 — tareas en segundo plano: solo importa el fin (durante la tarea la isla no muestra nada)
+    case 'tarea.fin':
+        return typeof d.tarea_id === 'string' && d.tarea_id ? {tipo: 'tarea-fin', id: d.tarea_id.slice(0, 100), resultado: String(d.resultado || '')} : null;
     case 'rms':
         return typeof d.rms === 'number' ? {tipo: 'envelope', frames: [{t: null, rms: Math.min(1, Math.max(0, d.rms))}]} : null;
     }
@@ -141,6 +150,8 @@ export class ModeloIsla {
         this.atencion = new Map();    // v1.9: ref_id → {clase, titulo, caducaTs, turnoId}
         this.caducas = new Map();     // ref_id → caduca_ts de la solicitud (puede llegar antes o después del aviso)
         this.turnosPregunta = new Map();   // pregunta_id → turno_id (turno.pregunta puede llegar antes o después del aviso)
+        this.tareasAvisadas = new Set();   // v1.12: tarea_id ya anunciadas («Tarea lista» una sola vez por tarea)
+        this.tareaPendiente = false;       // v1.12: destello aplazado hasta que acabe el turno en curso
     }
 
     // Fase de reposo: la píldora de atención (v1.9) si hay algo pendiente; si no, la de la reunión; si no, oculta
@@ -176,8 +187,11 @@ export class ModeloIsla {
         return this._resolver((_r, a) => a.clase === 'pregunta' && a.turnoId && a.turnoId !== turnoId);
     }
 
-    // Vuelve al reposo (al acabar una fase de salida)
-    descansar() { this.fase = this.reposo; this.reiniciar(); this.consejo = null; this.actaFin = null; }
+    // Vuelve al reposo (al acabar una fase de salida). v1.12: si una tarea terminó durante el turno, ahora toca su destello.
+    descansar() {
+        this.fase = this.reposo; this.reiniciar(); this.consejo = null; this.actaFin = null;
+        if (this.tareaPendiente) { this.tareaPendiente = false; if (!this.reunion && ['oculta', 'atencion'].includes(this.fase)) this.fase = 'tarea'; }
+    }
 
     // Segundos de reunión hasta `ahoraS` (segundos UNIX)
     segundosReunion(ahoraS) { return this.reunion?.inicioTs ? Math.max(0, ahoraS - this.reunion.inicioTs) : 0; }
@@ -191,7 +205,7 @@ export class ModeloIsla {
     get enTurno() { return ['escuchando', 'pensando', 'hablando'].includes(this.fase); }
 
     // Fases en las que la isla está «libre» (puede abrir un turno o un consejo encima)
-    get libre() { return ['oculta', 'reunion', 'fin', 'rechazado', 'aviso', 'consejo', 'acta', 'atencion'].includes(this.fase); }
+    get libre() { return ['oculta', 'reunion', 'fin', 'rechazado', 'aviso', 'consejo', 'acta', 'atencion', 'tarea'].includes(this.fase); }
 
     _a(fase) { const c = this.fase !== fase; this.fase = fase; return c; }
 
@@ -229,7 +243,7 @@ export class ModeloIsla {
             return this.fase !== 'oculta';
         case 'fin':
             if (ev.resultado === 'rechazado') { this.reiniciar(); return this._a('rechazado') || true; }
-            if (['oculta', 'rechazado', 'reunion', 'consejo', 'acta', 'atencion'].includes(this.fase)) return false;
+            if (['oculta', 'rechazado', 'reunion', 'consejo', 'acta', 'atencion', 'tarea'].includes(this.fase)) return false;
             this.vacio = ev.resultado === 'vacio';
             return this._a('fin');
         case 'estado':
@@ -267,7 +281,7 @@ export class ModeloIsla {
             const caducaTs = this.caducas.get(ev.ref) ?? prev?.caducaTs ?? ahora + (ev.clase === 'pregunta' ? CADUCA_PREGUNTA_S : CADUCA_ATENCION_S);
             this.atencion.delete(ev.ref);   // la más reciente, al final
             this.atencion.set(ev.ref, {clase: ev.clase, titulo: ev.titulo, caducaTs, turnoId: prev?.turnoId ?? this.turnosPregunta.get(ev.ref) ?? null});
-            if (['oculta', 'reunion'].includes(this.fase)) { this.fase = 'atencion'; return true; }
+            if (['oculta', 'reunion', 'tarea'].includes(this.fase)) { this.fase = 'atencion'; return true; }
             return this.fase === 'atencion';   // durante un turno se verá al acabar (descansar → reposo)
         }
         case 'atencion-caduca': {
@@ -285,6 +299,14 @@ export class ModeloIsla {
         case 'atencion-fin':
             if (ev.ref) { this.caducas.delete(ev.ref); return this._resolver((ref) => ref === ev.ref); }
             return this._resolver((_r, a) => a.clase === ev.clase);
+        // v1.12 — «Tarea lista» (solo resultado ok; una vez por tarea; nunca en reunión ni encima de un turno)
+        case 'tarea-fin':
+            if (ev.resultado !== 'ok' || this.tareasAvisadas.has(ev.id)) return false;
+            this.tareasAvisadas.add(ev.id);
+            if (this.tareasAvisadas.size > 50) this.tareasAvisadas.delete(this.tareasAvisadas.values().next().value);
+            if (this.reunion) return false;   // en reunión, en silencio: ni voz ni destello
+            if (this.enTurno || ['fin', 'rechazado', 'consejo', 'acta', 'aviso'].includes(this.fase)) { this.tareaPendiente = true; return false; }
+            return this._a('tarea') || true;
         }
         return false;
     }

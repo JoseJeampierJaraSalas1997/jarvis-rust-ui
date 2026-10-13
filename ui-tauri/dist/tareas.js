@@ -1,0 +1,420 @@
+// v1.12 — Tareas del agente en segundo plano (contrato app-v1 §v1.12).
+// `tarea_agente` (y `recordar` si tarda) ya no bloquea el turno: Jarvis responde «Lo hago en segundo plano y te aviso cuando termine»
+// y crea una TAREA (`tarea_id` `k-<hex>`) que sigue sola.
+// · Cabecera: chip «Tareas N» (N = en curso, incluidas las que esperan en la cola) → panel con `tarea.listar` ({en_curso, recientes}):
+//   en curso con fase / herramienta actual, detalle y cronómetro, y «Cancelar» con confirmación → `tarea.cancelar {tarea_id}`;
+//   recientes con su resultado, el resumen y «Ver respuesta» (abre `texto_completo` en el lector con md.js).
+// · Conversación: la burbuja de Jarvis del turno que lanzó la tarea muestra «En segundo plano…» con el progreso en vivo
+//   (`tarea.progreso`) y se completa con el resumen al `tarea.fin`; error / tiempo agotado / cancelada en lenguaje claro.
+//   Qué burbuja: la del `turno_id` si el backend lo manda (aditivo); si no, el último turno de la vía tarea_agente/recordar (≤ 60 s)
+//   que aún no tenga tarea; si tampoco, el turno en curso; y si no hay ninguno, una burbuja propia.
+// · `atencion.requerida {tipo:"tarea.fin", ref_id}` resalta esa burbuja (app.js → tarjeta()).
+// · La extensión GNOME puede pedir abrir este panel (clic en la fila de tarea del widget): ver `pedido_panel` en main.rs.
+// Las funciones puras (textos, fases, resultados) se prueban con `node tests/v112.test.mjs`.
+import {textoHerramienta, nombreBase} from './agente.js';
+import {mmss, duracionLegible} from './deleg.js';
+
+/** Resultados de `tarea.fin`: insignia corta, título y clase de color. */
+export const RESULTADOS = {
+  ok: {badge: '✓ LISTA', titulo: 'Tarea terminada', e: 'ok'},
+  error: {badge: '✕ ERROR', titulo: 'No pude terminar la tarea', e: 'err'},
+  cancelada: {badge: '■ CANCELADA', titulo: 'Tarea cancelada', e: 'can'},
+  tiempo_agotado: {badge: '⏱ SIN RESPUESTA', titulo: 'La tarea se cortó', e: 'tiempo'},
+  perdida: {badge: '? SIN DATOS', titulo: 'No sé cómo terminó', e: 'can'},
+};
+export const infoResultado = (r) => RESULTADOS[r] || RESULTADOS.error;
+/** Fases conocidas de `tarea.progreso` (el contrato no las fija: las desconocidas se muestran tal cual, sin guiones bajos). */
+export const FASES = {
+  en_cola: 'En cola: empieza cuando termine la anterior', iniciando: 'Empezando', preparando: 'Preparando', pensando: 'Pensando',
+  planificando: 'Planificando los pasos', herramienta: 'Usando herramientas', trabajando: 'Trabajando', redactando: 'Redactando la respuesta',
+  respondiendo: 'Redactando la respuesta', reintentando: 'Se cortó la conexión: reintentando', esperando: 'Esperando al agente',
+  keepalive: 'Trabajando', cancelando: 'Cancelando…',
+};
+export function faseLegible(f) {
+  const s = String(f || '').trim();
+  if (!s) return 'Trabajando';
+  if (FASES[s.toLowerCase()]) return FASES[s.toLowerCase()];
+  const t = s.replace(/[_-]+/g, ' ');
+  return recortar(t.charAt(0).toUpperCase() + t.slice(1), 50);
+}
+/** Línea de progreso: la herramienta en curso («Buscando en la web…») o, sin herramienta, la fase. */
+export function textoProgreso(t) {
+  if (!t) return '';
+  if (t.estado === 'en_cola') return FASES.en_cola;
+  if (t.herramienta && nombreBase(t.herramienta)) return textoHerramienta(t.herramienta);
+  return faseLegible(t.fase);
+}
+/** Recorta por palabra a `max` caracteres con «…». */
+export function recortar(t, max) {
+  const s = String(t ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  let c = s.slice(0, max - 1);
+  const e = c.lastIndexOf(' ');
+  if (s.charAt(max - 1) !== ' ' && e > max * 0.6) c = c.slice(0, e);   // no partir una palabra (si el corte cae en un espacio, vale)
+  return c.replace(/[\s,;:.\-–—]+$/, '') + '…';
+}
+/** ¿El resumen parece un error técnico (traza, excepción, código HTTP) en vez de una frase para el usuario? */
+export function pareceTecnico(s) {
+  return /Traceback|Exception|Error:|\b[A-Z][a-zA-Z]+Error\b|ReadTimeout|PlazoAgotado|finish_reason|Clean EOF|HTTP \d{3}|errno|stack|\bnull\b|\{.*:.*\}/.test(String(s || ''));
+}
+/** Explicación en lenguaje claro de cómo terminó (lo que se pinta bajo el título). El resumen técnico va solo al `title`. */
+export function explicacion(resultado, resumen) {
+  const r = String(resumen || '').trim(), tecnico = pareceTecnico(r), util = r && !tecnico;
+  switch (resultado) {
+    case 'ok': return util ? r : 'Terminé la tarea.';
+    case 'cancelada': return util ? r : 'La cancelaste antes de que terminara. Lo que el agente ya hubiera hecho no se deshace.';
+    case 'tiempo_agotado':
+      return 'El agente dejó de dar señales durante demasiado tiempo y la corté para que no se quedara colgada.' + (util ? ` ${r}` : ' Puedes pedírmela otra vez.');
+    case 'perdida': return 'Jarvis se reinició mientras la hacía y no sé cómo terminó. Pídemela otra vez si la necesitas.';
+    default: return util ? `No pude terminarla: ${r}` : 'El agente tuvo un problema y no pude terminarla. Puedes pedírmela otra vez.';
+  }
+}
+/** Duración de una tarea terminada (s): `duracion_s` del backend, o fin − inicio. */
+export function duracionDe(t) {
+  if (!t?.fin) return null;
+  if (Number.isFinite(t.fin.duracion_s)) return t.fin.duracion_s;
+  return t.t0 && t.fin.t ? Math.max(0, (t.fin.t - t.t0) / 1000) : null;
+}
+/** «hace 3 min», «hace 2 h», «ayer 18:40», «13 oct 09:12». */
+export function haceCuanto(ms, ahora = Date.now()) {
+  const s = Math.max(0, (ahora - ms) / 1000);
+  if (s < 45) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 6 * 3600) return `hace ${Math.round(s / 3600)} h`;
+  const d = new Date(ms), hoy = new Date(ahora), hh = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.toDateString() === hoy.toDateString()) return `hoy ${hh}`;
+  const ayer = new Date(ahora - 864e5);
+  if (d.toDateString() === ayer.toDateString()) return `ayer ${hh}`;
+  return `${d.getDate()} ${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][d.getMonth()]} ${hh}`;
+}
+/** Texto del chip: «Tareas» o «Tareas 2». */
+export const textoChip = (n) => (n > 0 ? `Tareas ${n}` : 'Tareas');
+
+const MAX_TAREAS = 40, MAX_DETALLE = 200;
+const ICO = {
+  tarea: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>',
+  ver: '<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+};
+const svg = (k) => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICO[k]}</svg>`;
+const $ = (id) => document.getElementById(id);
+function h(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+const codigo = (e) => String(e).split(':')[0].trim();
+
+/**
+ * @param o.cmd           comando al bus
+ * @param o.burbujaPara   (turnoId|null) → elemento .burbuja.jarvis donde pintar la tarea (o null)
+ * @param o.agregar       añade un elemento a la conversación (burbuja propia si no hay turno)
+ * @param o.verTexto      (texto, titulo) → abre la respuesta completa en el lector
+ */
+export function iniciarTareas({cmd, errorLegible, burbujaPara, agregar, verTexto, log, prueba}) {
+  const tareas = new Map();   // tarea_id → {id, titulo, tipo, estado, fase, herramienta, detalle, t0, turnoId, fin, el, cancelando, msg}
+  let conectado = false, soportado = null, sinVer = 0, confirmando = null, tCrono = 0, focoPanel = null;
+  const panel = $('ptar'), btn = $('tar'), velo = $('vvelo');
+
+  const enCurso = () => [...tareas.values()].filter((t) => !t.fin).sort((a, b) => (a.estado === 'en_cola') - (b.estado === 'en_cola') || a.t0 - b.t0);
+  const recientes = () => [...tareas.values()].filter((t) => t.fin).sort((a, b) => b.fin.t - a.fin.t);
+  function podar() {
+    if (tareas.size <= MAX_TAREAS) return;
+    for (const t of recientes().slice(20)) tareas.delete(t.id);
+  }
+  function nueva(id, d = {}) {
+    let t = tareas.get(id);
+    if (!t) {
+      t = {id, titulo: 'Tarea', tipo: 'agente', estado: 'en_curso', fase: '', herramienta: '', detalle: '', t0: Date.now(), turnoId: null, fin: null, el: null};
+      tareas.set(id, t); podar();
+    }
+    if (d.titulo) t.titulo = recortar(d.titulo, 300);
+    if (d.tipo) t.tipo = d.tipo;
+    if (d.turno_id) t.turnoId = d.turno_id;
+    const ts = Number(d.inicio_ts);
+    if (Number.isFinite(ts) && ts > 0) t.t0 = ts * 1000;
+    else if (Number.isFinite(Number(d.transcurrido_s))) t.t0 = Date.now() - Number(d.transcurrido_s) * 1000;
+    return t;
+  }
+
+  // ================= burbuja de la conversación =================
+  function enlazar(t) {
+    if (t.el?.isConnected) return;
+    const b = burbujaPara(t.turnoId, t.id) || agregar(Object.assign(h('div', 'burbuja jarvis'), {innerHTML: '<span class="quien">JARVIS</span><span class="txt"></span>'}));
+    const txt = b.querySelector('.txt');
+    if (txt && (!txt.textContent.trim() || txt.querySelector('.puntos'))) txt.textContent = 'Lo hago en segundo plano y te aviso cuando termine.';
+    const el = h('div', 'tbg'); el.dataset.id = t.id; el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="tbg-h"><span class="giro" aria-hidden="true"></span><b class="tbg-k"></b><span class="tbg-t"></span><span class="tbg-crono" role="timer"></span></div>
+      <div class="tbg-p"></div><p class="tbg-res" hidden></p><div class="tbg-acc" hidden><button type="button" class="mini tbg-ver">${svg('ver')}<span>Ver respuesta</span></button></div>`;
+    el.querySelector('.tbg-ver').addEventListener('click', () => ver(t));
+    b.appendChild(el);
+    t.el = el;
+  }
+  function pintarBurbuja(t) {
+    const el = t.el; if (!el?.isConnected) return;
+    const q = (s) => el.querySelector(s);
+    el.dataset.e = t.fin ? infoResultado(t.fin.resultado).e : t.estado === 'en_cola' ? 'cola' : 'curso';
+    q('.tbg-t').textContent = recortar(t.titulo, 90); q('.tbg-t').title = t.titulo;
+    if (!t.fin) {
+      q('.tbg-k').textContent = t.estado === 'en_cola' ? 'En cola…' : 'En segundo plano…';
+      q('.tbg-crono').textContent = t.estado === 'en_cola' ? '' : mmss((Date.now() - t.t0) / 1000);   // en cola: sin cronómetro
+      const p = q('.tbg-p'); p.hidden = false;
+      p.textContent = t.cancelando ? 'Cancelando…' : textoProgreso(t) + (t.detalle ? ` · ${t.detalle}` : '');
+      q('.tbg-res').hidden = true; q('.tbg-acc').hidden = true;
+      return;
+    }
+    const r = infoResultado(t.fin.resultado), dur = duracionDe(t);
+    q('.tbg-k').textContent = r.titulo;
+    q('.tbg-crono').textContent = dur != null ? duracionLegible(dur) : '';
+    q('.tbg-p').hidden = true;
+    const res = q('.tbg-res'); res.hidden = false; res.textContent = explicacion(t.fin.resultado, t.fin.resumen);
+    res.title = pareceTecnico(t.fin.resumen) ? `Detalle técnico: ${recortar(t.fin.resumen, 300)}` : '';
+    q('.tbg-acc').hidden = !t.fin.texto;
+  }
+
+  // ================= cronómetro (1 Hz solo con tareas en curso) =================
+  function sincCrono() {
+    const hay = enCurso().some((t) => t.estado !== 'en_cola');
+    if (hay && !tCrono) tCrono = setInterval(tic, 1000);
+    else if (!hay && tCrono) { clearInterval(tCrono); tCrono = 0; }
+  }
+  function tic() {
+    for (const t of enCurso().filter((x) => x.estado !== 'en_cola')) {
+      const s = mmss((Date.now() - t.t0) / 1000);
+      const c = t.el?.isConnected && t.el.querySelector('.tbg-crono'); if (c && c.textContent !== s) c.textContent = s;
+    }
+    if (!panel.hidden) for (const c of panel.querySelectorAll('.tp-crono[data-id]')) { const t = tareas.get(c.dataset.id); if (t && !t.fin) c.textContent = mmss((Date.now() - t.t0) / 1000); }
+  }
+
+  // ================= chip =================
+  function pintarChip() {
+    const n = enCurso().length;
+    btn.hidden = !conectado || (soportado === false && !tareas.size);
+    btn.dataset.e = n ? 'curso' : sinVer ? 'nuevo' : 'na';
+    btn.querySelector('.tar-n').textContent = n ? String(n) : '';
+    btn.querySelector('.tar-n').hidden = !n;
+    btn.setAttribute('aria-label', n ? `Tareas en segundo plano: ${n} en curso` : sinVer ? 'Tareas en segundo plano: hay resultados nuevos' : 'Tareas en segundo plano');
+    btn.title = n ? `${n} tarea${n === 1 ? '' : 's'} en segundo plano` : 'Tareas que Jarvis hace en segundo plano';
+  }
+  function pintar(t) { if (t) pintarBurbuja(t); pintarChip(); if (!panel.hidden) pintarPanel(); sincCrono(); }
+
+  // ================= eventos =================
+  function inicio(d) {
+    const t = nueva(d.tarea_id, d);
+    t.fin = null; t.estado = 'en_curso';
+    if (!(Number(d.inicio_ts) > 0)) t.t0 = Date.now();
+    enlazar(t);
+    log && log(`tarea.inicio ${t.id} turno=${t.turnoId || '-'} burbuja=${t.el?.closest('.burbuja')?.dataset.turno || 'propia'}`);
+    pintar(t);
+  }
+  function progreso(d) {
+    const t = nueva(d.tarea_id);
+    if (t.fin) return;   // un progreso tardío no revive una tarea terminada
+    const antes = t.estado;
+    t.fase = String(d.fase || ''); t.estado = t.fase.toLowerCase() === 'en_cola' ? 'en_cola' : 'en_curso';
+    if (antes === 'en_cola' && t.estado === 'en_curso') t.t0 = Date.now();   // el cronómetro cuenta desde que sale de la cola
+    t.herramienta = d.herramienta || ''; t.detalle = d.detalle ? recortar(d.detalle, MAX_DETALLE) : '';
+    pintar(t);
+  }
+  function fin(d) {
+    const t = nueva(d.tarea_id);
+    t.fin = {resultado: d.resultado, resumen: String(d.resumen || ''), texto: typeof d.texto_completo === 'string' && d.texto_completo.trim() ? d.texto_completo : '',
+      duracion_s: Number.isFinite(Number(d.duracion_s)) && d.duracion_s !== null ? Number(d.duracion_s) : null, t: Date.now(), vivo: true};
+    t.cancelando = false;
+    if (confirmando === t.id) confirmando = null;
+    if (panel.hidden) sinVer++;
+    log && log(`tarea.fin ${t.id} ${d.resultado} resumen=${t.fin.resumen.length} car. texto=${t.fin.texto.length} car.`);
+    pintar(t);
+  }
+
+  // ================= panel =================
+  async function listar() {
+    const c = $('ptar-c');
+    if (!tareas.size) c.replaceChildren(h('p', 'dh-vacio', 'Cargando…'));
+    try {
+      const r = await cmd('tarea.listar');
+      soportado = true;
+      const vivos = new Set();
+      for (const x of r.en_curso) {
+        const t = nueva(x.tarea_id, x); vivos.add(t.id);
+        t.fin = null; t.estado = x.estado || 'en_curso';
+        if (x.fase) t.fase = x.fase;
+        t.herramienta = x.herramienta || ''; t.detalle = x.detalle ? recortar(x.detalle, MAX_DETALLE) : '';
+        if (x.turno_id && !t.el) { const b = burbujaPara(x.turno_id, t.id, true); if (b) enlazar(t); }
+        pintarBurbuja(t);
+      }
+      for (const x of r.recientes) {
+        const t = nueva(x.tarea_id, x); vivos.add(t.id);
+        if (!t.fin) {
+          const ft = Number(x.fin_ts);
+          t.fin = {resultado: x.resultado, resumen: x.resumen || '', texto: x.texto_completo || '', duracion_s: Number.isFinite(Number(x.duracion_s)) ? Number(x.duracion_s) : null,
+            t: Number.isFinite(ft) && ft > 0 ? ft * 1000 : Number.isFinite(Number(x.inicio_ts)) ? Number(x.inicio_ts) * 1000 : Date.now() - 1000 * vivos.size};
+          pintarBurbuja(t);
+        } else if (!t.fin.texto && x.texto_completo) t.fin.texto = x.texto_completo;
+      }
+      // en curso para la app pero el backend ya no la conoce (p. ej. se reinició): no se queda girando para siempre
+      for (const t of tareas.values()) if (!t.fin && !vivos.has(t.id)) { t.fin = {resultado: 'perdida', resumen: '', texto: '', duracion_s: null, t: Date.now()}; pintarBurbuja(t); }
+      pintarPanel();
+    } catch (e) {
+      if (codigo(e) === 'desconocido') soportado = false;
+      if (!panel.hidden) c.replaceChildren(h('p', 'dh-vacio err', soportado === false ? 'Esta versión de Jarvis aún no hace tareas en segundo plano.' : 'No pude cargar las tareas: ' + errorLegible(e)));
+    }
+    pintarChip(); sincCrono();
+  }
+  function pintarPanel() {
+    const c = $('ptar-c'), ec = enCurso(), re = recientes();
+    $('ptar-n').textContent = ec.length ? `${ec.length} en curso` : '';
+    if (!ec.length && !re.length) {
+      const p = h('div', 'dh-vacio tp-vacio');
+      p.innerHTML = `${svg('tarea')}<p>No hay tareas en segundo plano.</p><p>Cuando le pidas a Jarvis algo largo (<b>«investiga…»</b>, <b>«revisa mis archivos y…»</b>) lo hará aquí sin bloquear la conversación y te avisará al terminar.</p>`;
+      c.replaceChildren(p); return;
+    }
+    const frag = document.createDocumentFragment();
+    if (ec.length) {
+      frag.appendChild(h('h4', 'tp-sec', 'EN CURSO'));
+      const ol = h('ol', 'tp-lista');
+      for (const t of ec) ol.appendChild(itemCurso(t));
+      frag.appendChild(ol);
+    }
+    if (re.length) {
+      frag.appendChild(h('h4', 'tp-sec', 'RECIENTES'));
+      const ol = h('ol', 'tp-lista');
+      for (const t of re.slice(0, 20)) ol.appendChild(itemReciente(t));
+      frag.appendChild(ol);
+    }
+    const foco = document.activeElement && panel.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    c.replaceChildren(frag);
+    if (foco) (c.querySelector(`[data-k="${foco}"]`) || $('ptar-x')).focus();
+  }
+  function itemCurso(t) {
+    const li = h('li', 'tp-i'); li.dataset.id = t.id; li.dataset.e = t.estado === 'en_cola' ? 'cola' : 'curso';
+    li.innerHTML = `<div class="tp-it"><span class="giro" aria-hidden="true"></span><div class="tp-tx"><b></b><span class="tp-fase"></span><small class="tp-det"></small></div>
+      <span class="tp-crono" role="timer"></span><button type="button" class="mini peligro tp-cancel">${svg('stop')}<span>Cancelar</span></button></div>
+      <div class="tp-conf" role="alertdialog" hidden><span class="tp-conf-t">¿Cancelar esta tarea? Lo que el agente ya haya hecho no se deshace.</span>
+      <button type="button" class="mini tp-no">Seguir</button><button type="button" class="mini peligro tp-si">Sí, cancelar</button></div><p class="tp-msg" role="status"></p>`;
+    const q = (s) => li.querySelector(s);
+    q('b').textContent = t.titulo;
+    q('.tp-fase').textContent = t.cancelando ? 'Cancelando…' : textoProgreso(t);
+    q('.tp-det').textContent = t.detalle || ''; q('.tp-det').hidden = !t.detalle;
+    const cr = q('.tp-crono');
+    if (t.estado === 'en_cola') cr.textContent = 'en cola'; else { cr.dataset.id = t.id; cr.textContent = mmss((Date.now() - t.t0) / 1000); }
+    const bc = q('.tp-cancel'); bc.dataset.k = 'c-' + t.id; bc.disabled = !!t.cancelando || !conectado;
+    q('.tp-no').dataset.k = 'n-' + t.id; q('.tp-si').dataset.k = 's-' + t.id;
+    q('.tp-msg').textContent = t.msg || '';
+    const conf = q('.tp-conf');
+    conf.hidden = confirmando !== t.id;
+    bc.addEventListener('click', () => { confirmando = t.id; t.msg = ''; pintarPanel(); $('ptar-c').querySelector(`[data-k="n-${t.id}"]`)?.focus(); });
+    q('.tp-no').addEventListener('click', () => { confirmando = null; pintarPanel(); $('ptar-c').querySelector(`[data-k="c-${t.id}"]`)?.focus(); });
+    q('.tp-si').addEventListener('click', () => cancelar(t));
+    conf.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); confirmando = null; pintarPanel(); } });
+    return li;
+  }
+  function itemReciente(t) {
+    const r = infoResultado(t.fin.resultado), dur = duracionDe(t);
+    const li = h('li', 'tp-i'); li.dataset.id = t.id; li.dataset.e = r.e;
+    li.innerHTML = `<div class="tp-it"><span class="tp-badge"></span><div class="tp-tx"><b></b><p class="tp-res"></p><small class="tp-meta"></small></div>
+      <button type="button" class="mini tp-ver">${svg('ver')}<span>Ver respuesta</span></button></div>`;
+    const q = (s) => li.querySelector(s);
+    q('.tp-badge').textContent = r.badge;
+    q('b').textContent = t.titulo;
+    q('.tp-res').textContent = explicacion(t.fin.resultado, t.fin.resumen);
+    q('.tp-meta').textContent = [haceCuanto(t.fin.t), dur != null ? `duró ${duracionLegible(dur)}` : ''].filter(Boolean).join(' · ');
+    const v = q('.tp-ver'); v.hidden = !t.fin.texto; v.dataset.k = 'v-' + t.id;
+    v.addEventListener('click', () => ver(t));
+    return li;
+  }
+  async function cancelar(t) {
+    if (t.fin || t.cancelando) return;
+    confirmando = null; t.cancelando = true; t.msg = '';
+    pintar(t);
+    try {
+      const r = await cmd('tarea.cancelar', {tarea_id: t.id});
+      log && log(`tarea.cancelar ${t.id} → cancelada=${r.cancelada}`);
+      if (!r.cancelada && !t.fin) { t.cancelando = false; t.msg = 'Jarvis no pudo cancelarla (quizá ya estaba terminando).'; }
+    } catch (e) {
+      t.cancelando = false;
+      if (!t.fin) t.msg = codigo(e) === 'invalido' ? 'Esa tarea ya no está en curso.' : 'No se pudo cancelar: ' + errorLegible(e);
+      log && log(`tarea.cancelar ${t.id} error ${codigo(e)}`);
+    }
+    pintar(t);
+  }
+  function ver(t) {
+    if (!t.fin?.texto) return;
+    cerrar();
+    verTexto(t.fin.texto, t.titulo);
+    log && log(`tarea ver respuesta ${t.id} (${t.fin.texto.length} car.)`);
+  }
+  function abrir() {
+    if (!panel.hidden) { listar(); return; }
+    focoPanel = document.activeElement;
+    panel.hidden = false; velo.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    sinVer = 0; pintarChip();
+    pintarPanel();
+    $('ptar-x').focus();
+    listar();
+  }
+  function cerrar() {
+    if (panel.hidden) return false;
+    panel.hidden = true; confirmando = null;
+    velo.hidden = ['pflu', 'parts', 'visor'].every((id) => $(id)?.hidden ?? true);
+    btn.setAttribute('aria-expanded', 'false');
+    (focoPanel && document.contains(focoPanel) ? focoPanel : btn).focus();
+    return true;
+  }
+  btn.addEventListener('click', () => (panel.hidden ? abrir() : cerrar()));
+  $('ptar-x').addEventListener('click', cerrar);
+  $('ptar-act').addEventListener('click', listar);
+  velo.addEventListener('click', () => { if (!panel.hidden) cerrar(); });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (confirmando) { confirmando = null; pintarPanel(); } else cerrar(); }
+    else if (e.key === 'Tab') {
+      const f = [...panel.querySelectorAll('button')].filter((x) => x.offsetParent && !x.disabled);
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1)?.focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0]?.focus(); }
+    }
+  });
+
+  // ================= autotest (JARVIS_UI_AUTOTEST «!tar:<acción>[:arg]») =================
+  function pasoPrueba(accion, arg) {
+    const n = Number(arg) || 0;
+    switch (accion) {
+      case 'panel': abrir(); return 600;
+      case 'cerrarpanel': cerrar(); return 200;
+      case 'curso': return enCurso().filter((t) => t.estado !== 'en_cola').length >= (n || 1) ? 200 : -1;
+      case 'cola': return enCurso().some((t) => t.estado === 'en_cola') ? 200 : -1;
+      case 'herramienta': return enCurso().some((t) => t.herramienta && (!arg || nombreBase(t.herramienta) === arg)) ? 200 : -1;
+      case 'fase': return enCurso().some((t) => t.fase === arg) ? 200 : -1;
+      // solo las terminadas por un tarea.fin de esta sesión (no las recientes que trae tarea.listar); la más reciente sin ver aún
+      case 'fin': { const t = recientes().find((x) => x.fin.vivo && !x.fin.vista && (!arg || x.fin.resultado === arg)); if (!t) return -1; t.fin.vista = true; return 200; }
+      case 'nfin': return recientes().length >= n ? 200 : -1;
+      case 'cancelar': { const b = panel.querySelectorAll('.tp-cancel')[n]; if (!b || panel.hidden) return -1; b.click(); return 300; }
+      case 'cancelar-no': { const b = panel.querySelector('.tp-conf:not([hidden]) .tp-no'); if (!b) return -1; b.click(); return 300; }
+      case 'cancelar-si': { const b = panel.querySelector('.tp-conf:not([hidden]) .tp-si'); if (!b) return -1; b.click(); return 500; }
+      case 'ver': { const b = [...panel.querySelectorAll('.tp-ver')].filter((x) => !x.hidden)[n]; if (!b) return -1; b.click(); return 500; }
+      case 'verburbuja': { const b = [...document.querySelectorAll('.tbg-acc:not([hidden]) .tbg-ver')].at(-1); if (!b) return -1; b.click(); return 500; }
+      case 'burbuja': {   // desplaza la conversación hasta la última burbuja con tarea
+        const el = [...document.querySelectorAll('.tbg')].at(-1); if (!el) return -1;
+        const lg = $('log'); lg.style.scrollBehavior = 'auto'; lg.scrollTop = Math.max(0, el.closest('.burbuja').offsetTop - lg.offsetTop - 60); lg.style.scrollBehavior = ''; return 300;
+      }
+      default: return 0;
+    }
+  }
+
+  return {
+    evento(nombre, d) {
+      if (nombre === 'tarea.inicio') inicio(d);
+      else if (nombre === 'tarea.progreso') progreso(d);
+      else if (nombre === 'tarea.fin') fin(d);
+    },
+    conexion(v) {
+      conectado = v;
+      if (v) listar();
+      pintarChip();
+      if (!panel.hidden) pintarPanel();
+    },
+    /** atencion.requerida {tipo:"tarea.fin", ref_id: tarea_id} → la burbuja de esa tarea. */
+    tarjeta: (id) => (tareas.get(id)?.el?.isConnected ? tareas.get(id).el.closest('.burbuja') : null),
+    /** ¿Esta burbuja de Jarvis ya tiene una tarea? (para no volver a elegirla como destino). */
+    tieneTarea: (el) => !!el?.querySelector('.tbg'),
+    abrir, cerrar,
+    abierto: () => !panel.hidden,
+    enCurso: () => enCurso().length,
+    prueba: prueba ? pasoPrueba : null,
+  };
+}

@@ -65,6 +65,9 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "palabra.grabacion.iniciar" | "palabra.entrenar" | "palabra.muestras.borrar" | "palabra.estado" | "despertar.estado" => json!({}),
         "palabra.grabacion.cancelar" => validar_cancelar_palabra(&datos).map_err(|e| format!("invalido: {e}"))?,
         "despertar.set" => validar_set_despertar(&datos).map_err(|e| format!("invalido: {e}"))?,
+        // v1.12: listar va vacío; cancelar solo lleva el tarea_id
+        "tarea.listar" => json!({}),
+        "tarea.cancelar" => validar_cancelar_tarea(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -88,6 +91,9 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "palabra.grabacion.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
         "despertar.estado" => return normalizar_estado_despertar(&r).map_err(n),
         "despertar.set" => return normalizar_set_despertar(&r).map_err(n),
+        // v1.12: tareas en segundo plano
+        "tarea.listar" => return normalizar_listar_tareas(&r).map_err(n),
+        "tarea.cancelar" => return normalizar_cancelar_tarea(&r).map_err(n),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
@@ -167,6 +173,21 @@ fn navegacion_permitida(url: &tauri::Url) -> bool {
     }
 }
 
+/// v1.12: la extensión GNOME (clic en la fila de tarea o en el aviso del widget) pide abrir la app en un panel dejando
+/// `$XDG_RUNTIME_DIR/jarvis-ui/abrir-panel` = `{"panel":"tareas","ts":<s UNIX>}` antes de enfocar o lanzar la app. La webview lo
+/// consulta al arrancar y cada vez que la ventana gana el foco: se lee UNA vez (se borra) y solo vale si es reciente (≤ 30 s) y el
+/// panel es conocido. No es el socket del bus ni lleva datos del usuario.
+#[tauri::command]
+fn pedido_panel() -> Option<String> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let ruta = std::path::Path::new(&dir).join("jarvis-ui").join("abrir-panel");
+    let txt = std::fs::read_to_string(&ruta).ok()?;
+    let _ = std::fs::remove_file(&ruta);
+    let panel = panel_pedido(&txt, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64());
+    if env_si("JARVIS_UI_DEBUG") { eprintln!("UI pedido_panel {:?}", panel); }
+    panel
+}
+
 #[tauri::command]
 fn fps(v: f64, estado: String) { eprintln!("FPS {:.1} t_mono_ns={} estado={}", v, mono_ns(), estado); }
 
@@ -240,7 +261,7 @@ fn main() {
                 if !ok { eprintln!("UI navegación BLOQUEADA {}://{}", url.scheme(), url.host_str().unwrap_or("")); }
                 ok
             }).build())
-        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente])
+        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente, pedido_panel])
         .setup(|app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };

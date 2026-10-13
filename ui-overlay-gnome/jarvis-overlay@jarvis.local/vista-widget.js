@@ -4,6 +4,8 @@
 // Consumo en reposo ≈ 0: el orbe solo tiene Clutter.Timeline con actividad (escuchando/pensando/hablando y animaciones activas);
 // el único temporizador permanente es el reloj, que se despierta una vez por minuto, alineado al cambio de minuto (y solo con la
 // tarjeta desplegada y visible). El cronómetro de la reunión (1 Hz) existe solo con reunión + tarjeta desplegada y visible.
+// v1.12: fila de la tarea en segundo plano en curso (título · fase · cronómetro; el mismo temporizador de 1 Hz, solo con una tarea en
+// curso y la tarjeta desplegada y visible) y aviso breve al terminar (✓ / ✕). Clic en cualquiera → la app en el panel de tareas.
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
@@ -117,6 +119,25 @@ export class VistaWidget {
         this._etqReunion = etiqueta('jarvis-widget-prog reunion', {y_align: Clutter.ActorAlign.CENTER});
         this._filaReunion.add_child(this._etqReunion);
         this._tarjeta.add_child(this._filaReunion);
+
+        // v1.12: tarea en segundo plano (clic → app en el panel de tareas) y aviso al terminar
+        this._btnTarea = new St.Button({style_class: 'jarvis-widget-tarea', x_expand: true, x_align: Clutter.ActorAlign.FILL,
+            accessible_name: 'Tarea en segundo plano: abrir el panel de tareas de Jarvis'});
+        const cajaTarea = new St.BoxLayout({style_class: 'jarvis-widget-tarea-caja'});
+        cajaTarea.add_child(new St.Widget({style_class: 'jarvis-widget-punto tarea', y_align: Clutter.ActorAlign.CENTER}));
+        this._etqTarea = etiqueta('jarvis-widget-prog tarea', {y_align: Clutter.ActorAlign.CENTER, x_expand: true});
+        cajaTarea.add_child(this._etqTarea);
+        this._etqTareaCrono = new St.Label({style_class: 'jarvis-widget-prog tarea crono', y_align: Clutter.ActorAlign.CENTER});
+        cajaTarea.add_child(this._etqTareaCrono);
+        this._btnTarea.set_child(cajaTarea);
+        this._btnTarea.connect('clicked', () => this._ext._abrirApp('tareas'));
+        this._tarjeta.add_child(this._btnTarea);
+        this._btnTareaFin = new St.Button({style_class: 'jarvis-widget-tarea-fin', x_expand: true, x_align: Clutter.ActorAlign.FILL,
+            accessible_name: 'Tarea terminada: ver el resultado en Jarvis'});
+        this._etqTareaFin = etiqueta('jarvis-widget-tarea-fin-texto', {x_expand: true});
+        this._btnTareaFin.set_child(this._etqTareaFin);
+        this._btnTareaFin.connect('clicked', () => this._ext._abrirApp('tareas'));
+        this._tarjeta.add_child(this._btnTareaFin);
 
         // aviso breve (p. ej. «Jarvis está ocupado»)
         this._etqAviso = etiqueta('jarvis-widget-aviso');
@@ -308,6 +329,18 @@ export class VistaWidget {
         if (firma !== this._firma) this._render();
     }
     desconectado() { if (this.modelo) { this.modelo.desconectado(); this._render(); } }
+    /** v1.12: al conectar, las tareas que ya estaban en marcha (`tarea.listar`; un backend sin el comando responde error: se ignora). */
+    pedirTareas() { if (this.modelo && this._ext?._conn) this._ext._enviar(this.modelo.comandoTareas()); }
+
+    /** v1.12: fila de la tarea (título · fase recortados; cronómetro y «(+N)» aparte, siempre visibles). */
+    _pintarTarea() {
+        const p = this.modelo.partesTarea(Date.now());
+        this._btnTarea.visible = !!p;
+        if (!p) return;
+        this._etqTarea.text = p.texto;
+        this._etqTareaCrono.text = [p.crono, p.extra.trim()].filter(Boolean).join(' ');
+        this._etqTareaCrono.visible = !!this._etqTareaCrono.text;
+    }
 
     // ================= Pintado =================
     _render() {
@@ -335,6 +368,9 @@ export class VistaWidget {
             const pct = md.estudio?.fin ? 100 : md.estudio?.pct ?? 0;
             this._relleno.width = Math.round((ANCHO - MARGEN_TEXTO) * pct / 100);
             this._filaReunion.visible = !!r; if (r) this._etqReunion.text = md.textoReunion(GLib.get_real_time() / 1e6);
+            this._pintarTarea();   // v1.12
+            this._btnTareaFin.visible = !!md.tareaFin; this._etqTareaFin.text = md.tareaFin?.texto ?? '';
+            this._btnTareaFin.style_class = 'jarvis-widget-tarea-fin' + (md.tareaFin ? (md.tareaFin.ok ? ' ok' : ' mal') : '');
             this._etqAviso.visible = !!md.aviso; this._etqAviso.text = md.aviso?.texto ?? '';
             this._btnPtt.style_class = 'jarvis-widget-boton mic' + (md.grabando ? ' activo' : '');
             this._btnReunion.label = r ? 'Terminar reunión' : 'Reunión';
@@ -372,13 +408,16 @@ export class VistaWidget {
         });
     }
 
-    // cronómetro de la reunión: 1 Hz solo con reunión y la tarjeta desplegada y visible
+    // cronómetro de la reunión y de la tarea en segundo plano (v1.12): 1 Hz solo con una de las dos en curso y la tarjeta
+    // desplegada y visible
+    get _quiereCrono() { return this._desplegadoVisible && (!!this.modelo?.reunion || (!!this.modelo?.tarea && this.modelo.tarea.estado !== 'en_cola')); }
     _sincCrono() {
-        const quiere = this._desplegadoVisible && !!this.modelo?.reunion;
+        const quiere = this._quiereCrono;
         if (quiere && !this._tWCrono) {
             this._tWCrono = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 1, () => {
-                if (!this._desplegadoVisible || !this.modelo?.reunion) { this._tWCrono = 0; return GLib.SOURCE_REMOVE; }
-                this._etqReunion.text = this.modelo.textoReunion(GLib.get_real_time() / 1e6);
+                if (!this._quiereCrono) { this._tWCrono = 0; return GLib.SOURCE_REMOVE; }
+                if (this.modelo.reunion) this._etqReunion.text = this.modelo.textoReunion(GLib.get_real_time() / 1e6);
+                if (this.modelo.tarea) this._pintarTarea();
                 return GLib.SOURCE_CONTINUE;
             });
         } else if (!quiere && this._tWCrono) { GLib.source_remove(this._tWCrono); this._tWCrono = 0; }
@@ -426,7 +465,9 @@ export class VistaWidget {
             flujo: f ? {pasos: f.pasos.length, paso: f.actual ? f.pasos.indexOf(f.actual) + 1 : 0, fin: f.fin} : null,
             estudio: md?.estudio ? {pct: md.estudio.pct, fin: md.estudio.fin, pausado: md.estudio.pausado} : null,
             reunion: !!md?.reunion,
-            botones: {ptt: rect(this._btnPtt), reunion: rect(this._btnReunion), app: rect(this._btnApp), plegar: rect(this._btnPlegar),
+            tarea: md ? {n: md.tareas.size, cola: md.tarea?.estado === 'en_cola', fin: md.tareaFin ? (md.tareaFin.ok ? 'ok' : 'mal') : null,
+                fila: !!this._btnTarea?.visible} : null,   // v1.12 (sin títulos)
+            botones: {tarea: rect(this._btnTarea), tareaFin: rect(this._btnTareaFin), ptt: rect(this._btnPtt), reunion: rect(this._btnReunion), app: rect(this._btnApp), plegar: rect(this._btnPlegar),
                 pendientes: rect(this._btnPend), burbuja: rect(this._burbuja), tarjeta: rect(this._tarjeta)}};
     }
 }

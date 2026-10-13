@@ -217,6 +217,50 @@
 .jarvis-widget-reunion {
     spacing: 8px;
 }
+/* v1.12 — tarea en segundo plano (azul lavanda) y aviso al terminar */
+.jarvis-widget-tarea {
+    border-radius: 10px;
+    padding: 4px 8px;
+    background-color: rgba(143, 180, 255, 0.08);
+    border: 1px solid rgba(143, 180, 255, 0.35);
+}
+.jarvis-widget-tarea:hover {
+    background-color: rgba(143, 180, 255, 0.18);
+}
+.jarvis-widget-tarea-caja {
+    spacing: 8px;
+}
+.jarvis-widget-punto.tarea {
+    background-color: #8fb4ff;
+}
+.jarvis-widget-prog.tarea {
+    color: #dbe6ff;
+}
+.jarvis-widget-prog.tarea.crono {
+    color: #ffffff;
+    font-weight: 700;
+}
+.jarvis-widget-tarea-fin {
+    border-radius: 10px;
+    padding: 4px 8px;
+    border: 1px solid rgba(143, 180, 255, 0.35);
+}
+.jarvis-widget-tarea-fin.ok {
+    background-color: rgba(0, 229, 176, 0.12);
+    border-color: rgba(0, 229, 176, 0.55);
+}
+.jarvis-widget-tarea-fin.mal {
+    background-color: rgba(255, 77, 94, 0.12);
+    border-color: rgba(255, 77, 94, 0.55);
+}
+.jarvis-widget-tarea-fin:hover {
+    background-color: rgba(143, 180, 255, 0.2);
+}
+.jarvis-widget-tarea-fin-texto {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e6fbff;
+}
 .jarvis-widget-aviso {
     font-size: 12px;
     font-weight: 600;
