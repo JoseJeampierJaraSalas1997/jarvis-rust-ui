@@ -3,10 +3,12 @@
 #  - sesión D-Bus propia (dbus-run-session): no choca con org.gnome.Shell ni con local.jarvis.Overlay reales
 #  - XDG_* y GSettings (keyfile) propios en un directorio temporal; copia de la extensión (no toca ~/.local)
 #  - bus falso en un socket propio (nunca $XDG_RUNTIME_DIR/jarvis/bus-v1.sock)
-# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS] [--solo-v19]      (ISLA_TMP=dir para el estado temporal)
+# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS] [--solo-v19|--solo-v110]      (ISLA_TMP=dir para el estado temporal)
 set -uo pipefail
 T=$(cd "$(dirname "$0")" && pwd); EXT=$T/../jarvis-overlay@jarvis.local
 CAP=${1:-$T/capturas}; mkdir -p "$CAP"; EXTRA=${2:-}
+# v1.10: solo el widget → capturas con prefijo v110-widget-
+[ "$EXTRA" = "--solo-v110" ] && EXTRA="--solo-v110 --prefijo v110-widget-"
 W=${ISLA_TMP:-$(mktemp -d -t jarvis-isla-XXXXXX)}; mkdir -p "$W"
 rm -rf "$W/data" "$W/config" "$W/cache" "$W/state"
 mkdir -p "$W/data/gnome-shell/extensions" "$W/config/glib-2.0/settings" "$W/cache" "$W/state"
@@ -40,7 +42,8 @@ dbus-run-session -- bash -c '
   export WAYLAND_DISPLAY=jarvis-isla-0 GDK_BACKEND=wayland GDK_DEBUG=no-portals GTK_A11Y=none
   python3 "$T/ventana.py" "Navegador — página de ejemplo" >/dev/null 2>&1 & V=$!
   sleep 2
-  python3 "$T/bus_isla.py" --sock "$SOCK" --capturas "$CAP" --ventana-jarvis "python3 $T/ventana.py Jarvis" --clic-marca "$MARCA" $EXTRA 2>&1 | tee "$W/guion.log"
+  python3 "$T/bus_isla.py" --sock "$SOCK" --capturas "$CAP" --ventana-jarvis "python3 $T/ventana.py Jarvis" --clic-marca "$MARCA" \
+    --schemas "$W/data/gnome-shell/extensions/jarvis-overlay@jarvis.local/schemas" $EXTRA 2>&1 | tee "$W/guion.log"
   kill $V 2>/dev/null
   kill $S; for i in $(seq 1 20); do kill -0 $S 2>/dev/null || break; sleep 0.25; done; kill -9 $S 2>/dev/null; true
 '

@@ -1,5 +1,6 @@
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 export default class JarvisOverlayPrefs extends ExtensionPreferences {
@@ -16,6 +17,32 @@ export default class JarvisOverlayPrefs extends ExtensionPreferences {
             const e = new Adw.EntryRow({title: t, text: s.get_string(k), show_apply_button: true});
             e.connect('apply', () => s.set_string(k, e.text)); g.add(e);
         }
-        page.add(g); win.add(page);
+        page.add(g);
+
+        // v1.10 C — widget de escritorio
+        const w = new Adw.PreferencesGroup({title: 'Widget de escritorio',
+            description: 'Tarjeta con el orbe, la hora, el último intercambio, las aprobaciones pendientes y el progreso. Arrástrala para moverla.'});
+        const mostrar = new Adw.SwitchRow({title: 'Mostrar el widget'});
+        s.bind('widget-mostrar', mostrar, 'active', Gio.SettingsBindFlags.DEFAULT); w.add(mostrar);
+        const MODOS = [['encima', 'Siempre encima de las ventanas'], ['escritorio', 'Solo en el escritorio (debajo de las ventanas)']];
+        const modo = new Adw.ComboRow({title: 'Dónde se ve', model: Gtk.StringList.new(MODOS.map(m => m[1]))});
+        const leerModo = () => { modo.selected = Math.max(0, MODOS.findIndex(m => m[0] === s.get_string('widget-modo'))); };
+        leerModo();
+        modo.connect('notify::selected', () => { const v = MODOS[modo.selected]?.[0]; if (v && v !== s.get_string('widget-modo')) s.set_string('widget-modo', v); });
+        s.connect('changed::widget-modo', leerModo);
+        w.add(modo);
+        const fs = new Adw.SwitchRow({title: 'Ocultarlo con una app a pantalla completa'});
+        s.bind('widget-ocultar-pantalla-completa', fs, 'active', Gio.SettingsBindFlags.DEFAULT); w.add(fs);
+        const plegado = new Adw.SwitchRow({title: 'Plegado a una burbuja'});
+        s.bind('widget-plegado', plegado, 'active', Gio.SettingsBindFlags.DEFAULT); w.add(plegado);
+        const op = Adw.SpinRow.new_with_range(30, 100, 1);
+        op.title = 'Opacidad (%)';
+        s.bind('widget-opacidad', op, 'value', Gio.SettingsBindFlags.DEFAULT); w.add(op);
+        const pos = new Adw.ActionRow({title: 'Posición', subtitle: 'Vuelve a la esquina inferior derecha del monitor principal'});
+        const btn = new Gtk.Button({label: 'Restablecer', valign: Gtk.Align.CENTER});
+        btn.connect('clicked', () => { s.set_int('widget-x', -1); s.set_int('widget-y', -1); });
+        pos.add_suffix(btn); w.add(pos);
+        page.add(w);
+        win.add(page);
     }
 }

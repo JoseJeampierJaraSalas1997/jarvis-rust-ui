@@ -1,0 +1,199 @@
+// node --test tests/widget.test.mjs — lógica pura del widget de escritorio (v1.10 C, sin GNOME)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ModeloWidget, interpretarWidget, fechaHora, msHastaMinuto, recortar, sinMarkdown, estadoWidget, textoFlujo,
+    posicionDefecto, ajustar, monitorDe, colocar, anclarEsquina, FLUJO_FIN_MS, AVISO_MS, MAX_JARVIS} from '../jarvis-overlay@jarvis.local/widget.js';
+import {ModeloIsla, interpretar} from '../jarvis-overlay@jarvis.local/isla.js';
+
+const evento = (nombre, datos) => ({v: 1, tipo: 'evento', nombre, seq: 1, datos});
+const T0 = 1_760_000_000_000;
+
+test('fecha y hora en español: «lun 13 oct · 15:42»', () => {
+    assert.equal(fechaHora(new Date(2025, 9, 13, 15, 42, 7)), 'lun 13 oct · 15:42');
+    assert.equal(fechaHora(new Date(2026, 0, 4, 9, 5)), 'dom 4 ene · 09:05');
+    assert.equal(fechaHora(new Date(2026, 7, 19, 0, 0)), 'mié 19 ago · 00:00');
+    assert.equal(fechaHora(new Date(2026, 1, 28, 23, 59)), 'sáb 28 feb · 23:59');
+});
+
+test('el reloj se alinea al cambio de minuto', () => {
+    assert.equal(msHastaMinuto(new Date(2026, 9, 13, 15, 42, 0, 0)), 60050);
+    assert.equal(msHastaMinuto(new Date(2026, 9, 13, 15, 42, 59, 900)), 150);
+    assert.equal(msHastaMinuto(new Date(2026, 9, 13, 15, 42, 30, 250)), 29800);
+});
+
+test('recorte del último intercambio con elipsis', () => {
+    assert.equal(recortar('  hola   qué tal ', 20), 'hola qué tal');
+    const r = recortar('Mañana en Lima estará nublado por la mañana, con unos diecinueve grados y garúa por la tarde.', 40);
+    assert.ok(r.length <= 40 && r.endsWith('…') && !r.includes(',…'), r);
+    assert.equal(recortar('a'.repeat(50), 10), 'a'.repeat(9) + '…');
+    assert.equal(recortar(undefined, 10), '');
+});
+
+test('sinMarkdown quita código y marcas', () => {
+    assert.equal(sinMarkdown('## Hola\n**Listo**: mira `x` y [esto](http://a).\n```js\nlet a=1\n```\n- uno'), 'Hola Listo: mira x y esto. uno');
+    assert.equal(sinMarkdown(null), '');
+});
+
+test('estado del widget: el «escuchando» de espera es reposo', () => {
+    assert.equal(estadoWidget({estado: 'escuchando', modo: 'wake'}), 'inactivo');
+    assert.equal(estadoWidget({estado: 'escuchando', modo: 'wake', motivo: 'grabando'}), 'escuchando');
+    assert.equal(estadoWidget({estado: 'escuchando', modo: 'ptt'}), 'escuchando');
+    assert.equal(estadoWidget({estado: 'pensando'}), 'pensando');
+    assert.equal(estadoWidget({estado: 'error'}), 'inactivo');
+});
+
+test('secuencia: hola → escuchando → transcripción → respuesta → inactivo', () => {
+    const w = new ModeloWidget();
+    assert.equal(w.estado, 'desconectado');
+    assert.ok(w.mensaje({v: 1, tipo: 'resp', nombre: 'hola', ref: 'isla-hola-1', datos: {estado: {estado: 'inactivo', modo: 'wake'}}}));
+    assert.equal(w.estado, 'inactivo');
+    assert.equal(w.mensaje(evento('estado.cambio', {estado: 'escuchando', modo: 'wake'})), false, 'espera del wake');
+    assert.ok(w.mensaje(evento('estado.cambio', {estado: 'escuchando', modo: 'wake', motivo: 'grabando'})));
+    assert.ok(w.activo);
+    w.mensaje(evento('turno.inicio', {turno_id: 't-1', activacion: 'oneshot'}));
+    assert.ok(w.mensaje(evento('turno.transcripcion', {turno_id: 't-1', texto: '¿Qué  tiempo hará mañana?'})));
+    assert.equal(w.tu, '¿Qué tiempo hará mañana?');
+    w.mensaje(evento('estado.cambio', {estado: 'hablando'}));
+    w.mensaje(evento('turno.oracion', {turno_id: 't-1', idx: 0, texto: 'Mañana estará nublado.', hablada: true}));
+    w.mensaje(evento('turno.oracion', {turno_id: 't-1', idx: 1, texto: '```tabla```', hablada: false}));
+    w.mensaje(evento('turno.oracion', {turno_id: 't-1', idx: 2, texto: 'Lleva paraguas por si acaso, que en la tarde puede caer una garúa ligera.'}));
+    assert.ok(w.jarvis.startsWith('Mañana estará nublado. Lleva paraguas'));
+    assert.ok(w.jarvis.length <= MAX_JARVIS && w.jarvis.endsWith('…'));
+    // la respuesta completa (sin markdown) sustituye a la de las oraciones
+    assert.ok(w.mensaje(evento('turno.respuesta', {turno_id: 't-1', texto_completo: '**Nublado**, 19 °C.', hablado: 'x'})));
+    assert.equal(w.jarvis, 'Nublado, 19 °C.');
+    assert.equal(w.mensaje(evento('turno.respuesta', {turno_id: 't-0', texto_completo: 'otro turno'})), false);
+    w.mensaje(evento('turno.fin', {turno_id: 't-1', resultado: 'ok'}));
+    assert.ok(w.mensaje(evento('estado.cambio', {estado: 'inactivo'})));
+    assert.equal(w.estado, 'inactivo'); assert.ok(!w.activo);
+    // turno nuevo: la frase nueva limpia la respuesta anterior
+    w.mensaje(evento('turno.transcripcion', {turno_id: 't-2', texto: 'gracias'}));
+    assert.equal(w.tu, 'gracias'); assert.equal(w.jarvis, '');
+    // un evento que no interesa no cambia nada (p. ej. el envelope del TTS)
+    assert.equal(w.mensaje(evento('tts.envelope', {frames: [{rms: 0.4}]})), false);
+});
+
+test('aprobaciones pendientes: reutiliza ModeloIsla (requerida / su fin / atencion.resuelta)', () => {
+    const w = new ModeloWidget();
+    assert.ok(w.mensaje(evento('atencion.requerida', {tipo: 'archivos.eliminar.solicitud', ref_id: 'e-1', titulo: 'Mover 4 elementos'}), undefined, T0));
+    assert.ok(w.mensaje(evento('atencion.requerida', {tipo: 'delegacion.solicitud', ref_id: 'd-1', titulo: 'CLI'}), undefined, T0));
+    assert.equal(w.pendientes, 2);
+    assert.ok(w.mensaje(evento('archivos.eliminar.fin', {solicitud_id: 'e-1'})));
+    assert.equal(w.pendientes, 1);
+    assert.ok(w.mensaje(evento('atencion.resuelta', {ref_id: 'd-1'})));
+    assert.equal(w.pendientes, 0);
+    // compartido con la isla de la extensión: no se aplica dos veces, se lee de ella
+    const isla = new ModeloIsla();
+    const c = new ModeloWidget(isla);
+    const o = evento('atencion.requerida', {tipo: 'estudio.solicitud', ref_id: 'x-1', titulo: 'Estudiar'});
+    isla.aplicar(interpretar(o));
+    c.mensaje(o);
+    assert.equal(c.pendientes, 1);
+    isla.aplicar(interpretar(evento('estudio.progreso', {fase: 'inventario', hechos: 0, total: 10})));
+    assert.equal(c.pendientes, 0);
+});
+
+test('progreso de flujo: paso N/M por ejecucion_id y fin que se quita solo', () => {
+    const w = new ModeloWidget();
+    const p = (paso, estado, extra = {}) => w.mensaje(evento('flujo.progreso', {ejecucion_id: 'x-1', flujo: 'Cierre del día', paso_id: paso, titulo: paso, estado, ...extra}), undefined, T0);
+    for (const s of ['correo', 'agenda', 'resumen', 'enviar']) p(s, 'pendiente');
+    assert.equal(w.textoFlujo, 'Flujo: Cierre del día · 4 pasos');
+    p('correo', 'en_curso');
+    assert.equal(w.textoFlujo, 'Flujo: Cierre del día · paso 1/4');
+    p('correo', 'hecho'); p('agenda', 'en_curso');
+    assert.equal(w.textoFlujo, 'Flujo: Cierre del día · paso 2/4');
+    p('agenda', 'esperando_confirmacion');
+    assert.equal(w.textoFlujo, 'Flujo: Cierre del día · paso 2/4 · espera tu confirmación');
+    // otra ejecución más reciente pasa al frente; sin «pendiente» previos cuenta los vistos
+    w.mensaje(evento('flujo.progreso', {ejecucion_id: 'x-2', flujo: 'Mañana', paso_id: 'a', titulo: 'A', estado: 'en_curso'}), undefined, T0 + 10);
+    assert.equal(w.textoFlujo, 'Flujo: Mañana · paso 1/1');
+    assert.ok(w.mensaje(evento('flujo.fin', {ejecucion_id: 'x-2', resultado: 'ok', resumen: 'x'}), undefined, T0 + 20));
+    assert.equal(w.textoFlujo, 'Flujo: Mañana · terminado');
+    assert.equal(w.proximoVencimiento, T0 + 20 + FLUJO_FIN_MS);
+    assert.equal(w.caducar(T0 + 21), false);
+    assert.ok(w.caducar(T0 + 20 + FLUJO_FIN_MS));
+    assert.equal(w.textoFlujo, 'Flujo: Cierre del día · paso 2/4 · espera tu confirmación');
+    assert.equal(w.mensaje(evento('flujo.fin', {ejecucion_id: 'desconocida', resultado: 'ok'})), false);
+    assert.equal(interpretarWidget(evento('flujo.progreso', {ejecucion_id: 'x', flujo: 'f'})), null, 'sin paso_id');
+    assert.equal(textoFlujo(null), '');
+});
+
+test('progreso de estudio y su fin', () => {
+    const w = new ModeloWidget();
+    w.mensaje(evento('estudio.progreso', {fase: 'extraccion', hechos: 42, total: 100, pausado: false}), undefined, T0);
+    assert.equal(w.textoEstudio, 'Estudio: extracción · 42 %');
+    w.mensaje(evento('estudio.progreso', {fase: 'resumen', hechos: 3, total: 0, pausado: true}), undefined, T0);
+    assert.equal(w.textoEstudio, 'Estudio: resumen (en pausa)');
+    w.mensaje(evento('estudio.fin', {n_archivos: 1, resultado: 'ok'}), undefined, T0);
+    assert.equal(w.textoEstudio, 'Estudio terminado');
+    assert.ok(w.caducar(T0 + 60000));
+    assert.equal(w.textoEstudio, '');
+});
+
+test('reunión: «Reunión mm:ss» desde la isla', () => {
+    const w = new ModeloWidget();
+    w.mensaje(evento('reunion.estado', {reunion_id: 'r-1', activa: true, titulo: 'x', inicio_ts: 1000}));
+    assert.equal(w.textoReunion(1192), 'Reunión 03:12');
+    assert.equal(w.comandoReunion().nombre, 'reunion.terminar');
+    w.mensaje(evento('reunion.fin', {reunion_id: 'r-1', duracion_s: 192, acta_ruta: '~/a.md'}));
+    assert.equal(w.textoReunion(1200), '');
+    assert.equal(w.comandoReunion().nombre, 'reunion.iniciar');
+});
+
+test('comandos con id único; resp y error (ocupado → aviso breve)', () => {
+    const w = new ModeloWidget();
+    const a = w.comando('escucha.ptt'), b = w.comando('escucha.ptt');
+    assert.deepEqual(a, {v: 1, tipo: 'cmd', nombre: 'escucha.ptt', id: 'widget-ptt-1', datos: {}});
+    assert.equal(b.id, 'widget-ptt-2');
+    assert.ok(w.mensaje({v: 1, tipo: 'resp', nombre: 'escucha.ptt', ref: a.id, datos: {grabando: true}}));
+    assert.ok(w.grabando);
+    assert.equal(w.mensaje({v: 1, tipo: 'resp', nombre: 'escucha.ptt', ref: a.id, datos: {grabando: false}}), false, 'ref ya respondida');
+    assert.ok(w.mensaje({v: 1, tipo: 'error', nombre: 'escucha.ptt', ref: b.id, datos: {codigo: 'ocupado', mensaje: 'x'}}, undefined, T0));
+    assert.equal(w.aviso.texto, 'Jarvis está ocupado');
+    assert.equal(w.proximoVencimiento, T0 + AVISO_MS);
+    assert.ok(w.caducar(T0 + AVISO_MS));
+    assert.equal(w.aviso, null);
+    // el estado deja de ser «escuchando» → ya no graba
+    w.mensaje(evento('estado.cambio', {estado: 'escuchando', modo: 'ptt'}));
+    w.grabando = true;
+    assert.ok(w.mensaje(evento('estado.cambio', {estado: 'pensando'})));
+    assert.equal(w.grabando, false);
+    const r = w.comando('reunion.iniciar');
+    assert.equal(r.id, 'widget-reunion-3');
+    w.mensaje({v: 1, tipo: 'error', nombre: 'reunion.iniciar', ref: r.id, datos: {codigo: 'ocupado'}}, undefined, T0);
+    assert.equal(w.aviso.texto, 'Ya hay una reunión en curso');
+    // respuestas que no son del widget se ignoran
+    assert.equal(interpretarWidget({v: 1, tipo: 'resp', nombre: 'reunion.estado', ref: 'isla-reunion-1', datos: {}}), null);
+});
+
+test('desconexión: limpia lo que vive en el backend', () => {
+    const w = new ModeloWidget();
+    w.mensaje({v: 1, tipo: 'resp', nombre: 'hola', datos: {}});
+    w.mensaje(evento('atencion.requerida', {tipo: 'turno.pregunta', ref_id: 'p-1', titulo: '¿?'}));
+    w.mensaje(evento('flujo.progreso', {ejecucion_id: 'x', flujo: 'f', paso_id: 'a', estado: 'en_curso'}));
+    w.mensaje(evento('estudio.progreso', {fase: 'inventario', hechos: 1, total: 2}));
+    w.desconectado();
+    assert.equal(w.estado, 'desconectado');
+    assert.equal(w.pendientes, 0); assert.equal(w.flujo, null); assert.equal(w.estudio, null);
+});
+
+test('posición: por defecto abajo a la derecha del área de trabajo y ajuste al monitor', () => {
+    const areas = [{x: 0, y: 32, width: 1280, height: 688}, {x: 1280, y: 0, width: 1920, height: 1080}];
+    assert.deepEqual(posicionDefecto(areas[0], 300, 200), {x: 956, y: 496});
+    assert.deepEqual(colocar(-1, -1, 300, 200, areas, 0), {x: 956, y: 496, monitor: 0});
+    assert.deepEqual(colocar(-1, -1, 300, 200, areas, 1), {x: 2876, y: 856, monitor: 1});
+    // guardada dentro: se respeta
+    assert.deepEqual(colocar(100, 100, 300, 200, areas, 0), {x: 100, y: 100, monitor: 0});
+    // se sale por abajo a la derecha del monitor 0 → se ajusta
+    assert.deepEqual(colocar(1100, 650, 300, 200, areas, 0), {x: 980, y: 520, monitor: 0});
+    // su centro cae en el monitor 1
+    assert.deepEqual(colocar(1250, 900, 300, 200, areas, 0), {x: 1280, y: 880, monitor: 1});
+    // el monitor 1 desaparece (monitors-changed): vuelve al 0
+    assert.deepEqual(colocar(2000, 500, 300, 200, [areas[0]], 0), {x: 980, y: 500, monitor: 0});
+    // no cabe: se pega a la esquina superior izquierda del área
+    assert.deepEqual(ajustar(50, 50, 2000, 2000, areas[0]), {x: 0, y: 32});
+    assert.equal(monitorDe(5000, 5000, 10, 10, areas, 0), 1);
+    assert.deepEqual(colocar(10, 10, 60, 60, [], 0), {x: 10, y: 10, monitor: 0});
+    // plegar conserva la esquina inferior derecha
+    assert.deepEqual(anclarEsquina(956, 496, 300, 200, 60, 60), {x: 1196, y: 636});
+});

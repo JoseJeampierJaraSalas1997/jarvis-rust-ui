@@ -148,6 +148,33 @@ acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_termina
   (solo aparecen en la leyenda cuando hay alguno, tras el estudio). Vías nuevas etiquetadas: Artefacto, Pregunta, Sistema, Ajuste del
   sistema, Estudio y Conocimiento.
 
+**v1.10 — elegir las carpetas del estudio y flujos de trabajo** (§v1.10 A y B):
+- **Estudio por carpetas** (`dist/estudio.js`): si `estudio.solicitud` trae `carpetas`, la tarjeta dorada pasa a «¿Qué carpetas quieres que
+  estudie?» con la lista (casilla, `~/ruta`, nº de archivos, tamaño y los proyectos como chips —≤ 8 y «+N»—), marcadas las que propone Jarvis
+  (`seleccionada`), «Marcar todo» / «Ninguna» y el contador «4 de 7 marcadas». Archivos, tamaño, proyectos y **tiempo estimado** se recalculan al
+  marcar (la ETA del backend repartida por peso: archivos + 40 × proyectos; si la `resp` de `estudio.responder` trae `eta_min`, se muestra esa).
+  `excluidas_resumen` va en un `<details>` plegable («Qué no se estudia · N archivos excluidos», motivo legible y conteo). «Empezar a estudiar»
+  (mismo anti-clic de `solicitud.js`) manda `estudio.responder {solicitud_id, nonce, aprobado, carpetas:[rutas marcadas]}` y está deshabilitado
+  con «Marca al menos una carpeta» si no hay ninguna; tras responder, las casillas quedan bloqueadas. Sin `carpetas` (backend v1.9) la tarjeta es
+  la de antes y no sale `carpetas`.
+- **Flujos** (`dist/flujos.js`, `dist/v110.css`, color lima): botón **«Flujos»** en la cabecera → panel con `flujo.listar` (nombre, nº de pasos,
+  descripción y frases como «chips»), por flujo **Ejecutar** (`flujo.ejecutar {flujo_id}`; si el backend responde `desconocido`, se le pide por
+  texto «Ejecuta mi flujo «X»», la vía `flujo_ejecutar` del contrato), **Ver** (`flujo.leer`: parámetros y pasos numerados con su acción, la
+  instrucción y «confirma antes») y **Borrar** (confirmación en línea, solo clic real → `flujo.borrar`); «Nuevo flujo» le pide a Jarvis que te
+  entreviste. `flujo.borrador` → **tarjeta editable** en la conversación: nombre, descripción, frases (separadas por «;»), la pregunta y el tipo
+  de cada parámetro, y los pasos numerados (título, acción —las 11 vías del contrato—, instrucción con `{parametro}` / `{resultado.<id>}`,
+  «Preguntarme antes de este paso», subir/bajar/quitar, «Añadir paso»). Errores que impiden guardar (sin nombre, paso sin título o instrucción,
+  opción sin opciones) y avisos (marcador que no es un parámetro o un paso anterior); marca «EDITADO». **Guardar flujo** (solo clic real, armado
+  1,2 s, sin foco automático) → `flujo.guardar {flujo_id, aprobado:true, flujo?}` (el flujo solo sale si lo editaste); **Descartar** →
+  `aprobado:false`. **Ejecución**: con `flujo.progreso` aparece un panel HUD abajo a la izquierda (encima del del estudio si están los dos):
+  nombre, «paso 2 de 5», barra y la lista de pasos con icono y color por estado (pendiente, en curso girando, esperando tu confirmación ámbar,
+  hecho, error con el detalle, omitido tachado) y el **paso actual destacado**; los pasos que aún no empezaron se toman del flujo guardado
+  (`flujo.leer`). **Cancelar** con confirmación → `flujo.cancelar {ejecucion_id}`; «−» lo oculta y el chip «Flujo 2/5» de la cabecera lo
+  vuelve a mostrar. `flujo.fin` → ✓ / ◐ parcial / ■ cancelado / ✕ error, el resumen, y en la conversación la tarjeta del resultado (resumen en
+  markdown seguro, pasos con su estado, «4 de 5 pasos · 1 min 12 s»). Los parámetros y el «¿sigo con el paso N?» llegan como `turno.pregunta`
+  (tarjeta de preguntas de la v1.9). `atencion.requerida` de tipo `flujo.borrador` resalta la tarjeta del borrador. Vías etiquetadas: Flujo
+  nuevo, Flujo, Flujos, Editar flujo.
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -163,10 +190,21 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 `!preg:<acción>[:arg]` (`pregunta`, `opcion:i`, `enviar`, `libre:<t>`, `escribir:<t>`, `respondida`, `sintetico`), `!sis:<acción>` (`solicitud`,
 `sintetico`, `confirmar`, `cancelar`, `fin`, `ver`), `!est:<acción>` (`solicitud`, `confirmar`, `cancelar`, `progreso`, `mitad`, `pausado`, `pausar`,
 `reanudar`, `detener`, `detener-si`, `fin`) y `!aten` (espera a que se haya atendido un `atencion.requerida`). `!sis:confirmar`, `!est:confirmar` y
-`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable |
+`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.10 (`src-tauri/src/v110.rs`): `hola` también suscribe `flujo.*`; `VIAS` añade `flujo_crear|ejecutar|listar|editar`; `TIPOS_ATENCION`
+  añade `flujo`. `estudio.solicitud` admite `carpetas` (`CarpetaEstudio`: ruta RELATIVA a `~` —`.` = sueltos—, sin `/` inicial, `~`, `..` ni
+  segmentos vacíos; enteros; ≤ 8 proyectos; las entradas malas o repetidas se descartan, ≤ 200; si no es una lista el evento se rechaza) y
+  `excluidas_resumen` (lista `{motivo, n}` o mapa; motivos con `/` se descartan). `estudio.responder` deja salir `carpetas` solo al aprobar
+  (`validar_responder_estudio`: 1..200 rutas relativas válidas sin repetir; lista vacía → `invalido`). `validar` revisa `flujo.borrador`
+  (`Flujo`: nombre 1..120, descripción ≤ 1000, ≤ 20 frases, ≤ 12 parámetros con nombre `[letras|dígitos|_]` único, tipo
+  `texto|numero|fecha|opcion` —opción exige opciones—, 1..40 pasos con id corto único, acción de la lista del contrato, instrucción 1..4000,
+  `confirmar` bool), `flujo.progreso` (estado `pendiente|en_curso|esperando_confirmacion|hecho|error|omitido`, ids, `indice ≤ total`) y
+  `flujo.fin` (resultado `ok|parcial|cancelado|error`) → `Aviso::Flujo`. `enviar_cmd`: `flujo.listar` vacío, `flujo.leer|borrar|ejecutar` solo
+  `flujo_id`, `flujo.cancelar` solo `ejecucion_id`, `flujo.guardar` id + `aprobado` + (al aprobar) el flujo validado sin fechas; las `resp`
+  se normalizan (`normalizar_flujos`: descarta malas/repetidas y ordena por nombre; `normalizar_leer_flujo`).
 - v1.9: `hola` también suscribe `artefacto.* atencion.* sistema.* estudio.*`; `VIAS` añade `crear_artefacto`, `preguntar`, `info_sistema`,
   `cambiar_ajuste`, `estudiar_carpetas`, `consultar_conocimiento`; `TIPOS_NODO` añade `tema`, `persona`, `documento`. `validar` revisa
   `artefacto.listo` (`Artefacto`: id `[A-Za-z0-9_.-]{1,128}`, título 1..300, tipo `pagina|documento|tabla|diagrama`, formato `html|md` con
@@ -270,5 +308,14 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   (`tests/capturas_v19.py`): A) artefactos, preguntas, sistema y estudio con capturas `PREFIJO-NN-*.png` (snapshot de WebKit) y un
   servidor en 127.0.0.1:59999 que comprueba que la página del artefacto no logra salir a la red; B) la app minimizada dentro del shell
   anidado + `--atencion-tras` → la ventana vuelve al frente con la tarjeta resaltada y la píldora ámbar aparece al cambiar de ventana.
+- v1.10 en `cargo test` (`v110::tests`): carpetas válidas/descartadas, excluidas en lista o mapa, compatibilidad sin carpetas, lo que sale en
+  `estudio.responder`, `flujo.*` válidos/inválidos, listar/leer/guardar/cancelar y suscripción/vías/atención. En `bus_falso.py --probar`
+  (`tests/bus_falso_v110.py`): carpetas (marcadas por defecto, validación contra el inventario, ETA recalculada, formato v1.9 con
+  `--estudio-sin-carpetas`), crear un flujo por la entrevista (respuesta por botón y por texto) → borrador → guardar editado / descartar, un
+  solo uso, ejecutar por texto y con `flujo.ejecutar` (parámetro, confirmación «Sáltalo» → parcial, error → reintentar → ok), cancelar y borrar.
+  Opciones nuevas: `--con-flujos` (3 flujos), `--escala-flujo F`, `--estudio-sin-carpetas`. `node tests/v110.test.mjs`: totales y ETA de lo
+  marcado, motivos, marcadores, frases, validación, ids, forma canónica y progreso de los pasos. Capturas:
+  `GUION=capturas_v110.py tests/capturas-anidadas.sh DIR v110` (mismo GNOME headless aislado; autotest `!est:carpetas|marcar:i|todas|ninguna|
+  abrirexcl|ver|bloqueada` y `!flu:…`, ver la tabla de variables).
 - `node tests/reunion.test.mjs`: tipos y prioridades de consejo, cronómetro, marcas de tiempo, aviso de fuentes, resumen del acta y
   orden/duplicados de consejos. `node tests/md.test.mjs` cubre también las listas de tareas.

@@ -9,6 +9,7 @@
 // v1.8: acompañante de reuniones (reunion.js: reunion.* — modo reunión con transcripción, notas, consejos y acta).
 // v1.9: artefactos (artefactos.js: visor aislado y panel), atención inmediata (atencion.requerida → la ventana se trae al frente
 // y la tarjeta se resalta), preguntas (pregunta.js), ajustes del sistema (sistema.js) y estudio de carpetas (estudio.js).
+// v1.10: elegir las carpetas del estudio (estudio.js) y flujos de trabajo (flujos.js: panel, borrador editable y ejecución).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
@@ -21,6 +22,7 @@ import {iniciarArtefactos} from './artefactos.js';
 import {iniciarPreguntas} from './pregunta.js';
 import {iniciarSistema} from './sistema.js';
 import {iniciarEstudio} from './estudio.js';
+import {iniciarFlujos} from './flujos.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -69,6 +71,7 @@ let deleg = null;   // deleg.js (v1.4)
 let archivos = null; // archivos.js (v1.7)
 let reunion = null;  // reunion.js (v1.8)
 let estudio = null;  // estudio.js (v1.9)
+let flujos = null;   // flujos.js (v1.10)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
@@ -165,6 +168,11 @@ const VIAS = {
   cambiar_ajuste: {etq: 'Ajuste del sistema', ico: '<circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'},
   estudiar_carpetas: {etq: 'Estudio', ico: '<path d="M6 2.5a2.2 2.2 0 00-3.4 2.3A2.3 2.3 0 002 9a2.3 2.3 0 002.6 3.3A2 2 0 008 13V3.4A1.7 1.7 0 006 2.5zM10 2.5a2.2 2.2 0 013.4 2.3A2.3 2.3 0 0114 9a2.3 2.3 0 01-2.6 3.3A2 2 0 018 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'},
   consultar_conocimiento: {etq: 'Conocimiento', ico: '<path d="M2.5 3h4.2c.8 0 1.3.5 1.3 1.3v9c0-.7-.5-1.2-1.2-1.2H2.5zM13.5 3H9.3C8.5 3 8 3.5 8 4.3v9c0-.7.5-1.2 1.2-1.2h4.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'},
+  // v1.10: flujos de trabajo
+  flujo_crear: {etq: 'Flujo nuevo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  flujo_ejecutar: {etq: 'Flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  flujo_listar: {etq: 'Flujos', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  flujo_editar: {etq: 'Editar flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
 const VIAS_ALIAS = {chat: 'conversar', tool: 'tarea_agente', gramatica: ['Comando', 'tarea_agente'], aclarar: ['Aclaración', 'conversar']};
@@ -388,7 +396,7 @@ function setConexion(c) {
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
-    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); }
+    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -451,7 +459,10 @@ async function autotest() {
   // opcion:i, enviar, libre:<t>, escribir:<t>, respondida, sintetico), «!sis:<acción>» (solicitud, sintetico, confirmar, cancelar, fin, ver),
   // «!est:<acción>» (solicitud, confirmar, cancelar, progreso, mitad, pausado, pausar, reanudar, detener, detener-si, fin),
   // «!aten» (espera a que se haya atendido un atencion.requerida), «!foco» (pide traer la ventana al frente)
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio]]) {
+  // v1.10: «!flu:<acción>[:arg]» (panel, cerrarpanel, lista, ver:i, borrar:i, borrar-si, ejecutar:i, borrador, verborrador, editar[:t],
+  // confirmarpaso:i, sintetico, guardar, descartar, guardado, progreso, paso:n, esperando, detener, detener-si, fin); «!est:» suma
+  // carpetas, marcar:i, todas, ninguna, abrirexcl, ver, bloqueada
+  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -489,7 +500,7 @@ function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
 const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
 grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
-  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => [...(deleg?.obstaculos() || []), ...(reunion?.obstaculos() || []), ...(estudio?.obstaculos() || [])]});
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => [...(deleg?.obstaculos() || []), ...(reunion?.obstaculos() || []), ...(estudio?.obstaculos() || []), ...(flujos?.obstaculos() || [])]});
 deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
   alCambiarTira: () => requestAnimationFrame(() => escena.encuadre())});
@@ -513,6 +524,9 @@ const preguntas = iniciarPreguntas({cmd, errorLegible, agregar, insertarTras, lo
 const sistema = iniciarSistema({solicitudes, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest});
 estudio = iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest,
   alCambiar: () => grafo?.colocar()});
+// v1.10: flujos de trabajo («Ejecutar» sin flujo.ejecutar en el backend y «Nuevo flujo» se le piden a Jarvis por texto)
+flujos = iniciarFlujos({cmd, errorLegible, agregar, logEl: log, log: logUi, prueba: !!cfg.autotest, alCambiar: () => grafo?.colocar(),
+  decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return; } $('txt').value = t; autoAltura(); enviarTexto(); }});
 
 // ---------- v1.9: atención inmediata ----------
 // `atencion.requerida {tipo, ref_id, titulo}` → la ventana se trae al frente (des-minimizar, mostrar, foco y, si el compositor
@@ -521,14 +535,15 @@ estudio = iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl: log, l
 let atencionAtendida = false;
 const claseAtencion = (t) => { const s = String(t || ''); return s === 'turno.pregunta' || s === 'pregunta' ? 'pregunta' : s.split('.')[0]; };
 function tarjetaDe(clase, ref) {
-  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas}[clase];
-  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
+  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos}[clase];
+  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
 }
 function resaltar(el) {
   // los paneles modales no deben tapar lo que se pide
   if (artefactos.abierto()) artefactos.cerrar();
   if (!$('lector').hidden) cerrarLector();
   if (deleg.abierto()) deleg.cerrar();
+  if (flujos.abierto()) flujos.cerrar();
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
   log.style.scrollBehavior = RM ? 'auto' : 'smooth';
@@ -589,6 +604,7 @@ addEventListener('keydown', (e) => {
   if (deleg.abierto()) return; // el panel Desarrollo gestiona su teclado (Esc cierra, Tab no sale)
   if (reunion.popAbierto()) return; // el popover de la reunión gestiona su teclado (Esc cierra)
   if (artefactos.abierto()) return; // v1.9: el visor y el panel de artefactos gestionan su teclado (Esc cierra, Tab no sale)
+  if (flujos.abierto()) return;     // v1.10: el panel de flujos gestiona su teclado
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -627,6 +643,7 @@ if (T) {
     else if (n === 'atencion.requerida') atencion(d);
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
+    else if (n.startsWith('flujo.')) flujos.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);

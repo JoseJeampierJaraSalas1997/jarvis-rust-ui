@@ -9,7 +9,11 @@ v1.8: simula una reunión de ~2 min (--reunion-s) con transcripción alternada t
 los 5 tipos (dos de prioridad 1 que expanden la isla), una pregunta respondida en silencio (hablada:false) y el fin con acta.
 v1.9: atención inmediata — píldora ámbar persistente (sin timeline) hasta resolverse por su fin, por el turno siguiente (pregunta),
 por caducidad o con atencion.resuelta; varias a la vez; clic sin app → app-comando; con la ventana «Jarvis» abierta detrás, la
-isla la trae al frente (atencion-al-frente). --solo-v19 salta el resto del guion. En cada paso pide una captura a la sesión anidada
+isla la trae al frente (atencion-al-frente). --solo-v19 salta el resto del guion.
+v1.10 C: widget de escritorio — visible en reposo sin timeline (solo el reloj de 1/min), botones 🎤 / Reunión / Abrir app con clics
+virtuales (el bus falso responde a escucha.ptt, reunion.iniciar y reunion.terminar y registra que llegaron), aprobaciones pendientes,
+progreso de estudio y de flujo, plegar a burbuja y desplegar, arrastrar (posición en gsettings), pantalla completa, opacidad y modo
+«solo en el escritorio». --solo-v110 hace solo el reposo y el widget (capturas v110-widget-*). En cada paso pide una captura a la sesión anidada
 (org.gnome.Shell.Screenshot, sesión D-Bus aislada) y lee el Diagnostico de la extensión (sin textos del usuario).
 
 Uso (dentro de la sesión aislada, ver probar-isla.sh):
@@ -25,6 +29,8 @@ P.add_argument("--ventana-jarvis", default="", help="comando que abre una ventan
 P.add_argument("--clic-marca", default="", help="archivo que crea app-comando al hacer clic")
 P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la reunión simulada (s)")
 P.add_argument("--solo-v19", action="store_true", help="solo el reposo y la atención inmediata (v1.9)")
+P.add_argument("--solo-v110", action="store_true", help="solo el reposo y el widget de escritorio (v1.10 C)")
+P.add_argument("--schemas", default="", help="directorio de esquemas de la copia de la extensión (gsettings --schemadir)")
 A = P.parse_args()
 
 if os.path.basename(A.sock) == "bus-v1.sock":
@@ -33,6 +39,8 @@ if os.path.basename(A.sock) == "bus-v1.sock":
 clientes = []
 subs_hola = []
 reunion_activa = {}
+comandos = []                       # v1.10: comandos recibidos (nombre, id)
+falso = {"grabando": False, "ptt_ocupado": False}
 conectado = asyncio.Event()
 resultados = []
 
@@ -60,8 +68,8 @@ def evaluar(js):
     return gdbus("--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.gnome.Shell.Eval", js)
 
 
-def captura(nombre):
-    ruta = os.path.join(A.capturas, f"{A.prefijo}{nombre}.png")
+def captura(nombre, prefijo=None):
+    ruta = os.path.join(A.capturas, f"{A.prefijo if prefijo is None else prefijo}{nombre}.png")
     out = gdbus("--dest", "org.gnome.Shell.Screenshot", "--object-path", "/org/gnome/Shell/Screenshot", "--method",
                 "org.gnome.Shell.Screenshot.Screenshot", "false", "false", ruta)
     d = diag()
@@ -121,6 +129,8 @@ async def atender(r, w):
                 subs_hola[:] = list(d.get("suscribir") or [])
                 clientes.append(c)
                 conectado.set()
+            elif m.get("tipo") == "cmd" and m.get("nombre") in ("escucha.ptt", "reunion.iniciar", "reunion.terminar"):
+                responder_cmd(w, m)
             elif m.get("tipo") == "cmd" and m.get("nombre") == "reunion.estado":
                 # v1.8: la isla pide el estado de la reunión al conectar
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "reunion.estado", "ref": m.get("id"),
@@ -129,6 +139,37 @@ async def atender(r, w):
         if c in clientes:
             clientes.remove(c)
         w.close()
+
+
+def responder_cmd(w, m):
+    """v1.10: el bus falso responde a los comandos del widget como el backend real y registra que llegaron."""
+    n, ref = m.get("nombre"), m.get("id")
+    comandos.append((n, ref))
+    log(f"comando recibido: {n} id={ref}")
+
+    def resp(datos, tipo="resp"):
+        w.write((json.dumps({"v": 1, "tipo": tipo, "nombre": n, "ref": ref, "datos": datos}, ensure_ascii=False) + "\n").encode())
+    if n == "escucha.ptt":
+        if falso["ptt_ocupado"]:
+            resp({"codigo": "ocupado", "mensaje": "Jarvis está pensando o hablando"}, "error"); return
+        falso["grabando"] = not falso["grabando"]
+        resp({"grabando": falso["grabando"]})
+        pub("estado.cambio", {"estado": "escuchando", "modo": "ptt", "motivo": "grabando"} if falso["grabando"] else {"estado": "inactivo", "modo": "ptt"})
+    elif n == "reunion.iniciar":
+        if reunion_activa:
+            resp({"codigo": "ocupado", "mensaje": "ya hay una reunión"}, "error"); return
+        est = {"reunion_id": "r-w" + os.urandom(3).hex(), "activa": True, "titulo": "", "inicio_ts": round(time.time() - 65, 3),
+               "fuentes": {"mic": True, "sistema": True}, "aviso_consentimiento": True}
+        reunion_activa.update(est)
+        resp({"reunion_id": est["reunion_id"]})
+        pub("reunion.estado", est)
+    elif n == "reunion.terminar":
+        if not reunion_activa:
+            resp({"codigo": "invalido", "mensaje": "no hay reunión"}, "error"); return
+        rid = reunion_activa["reunion_id"]; reunion_activa.clear()
+        resp({"acta_ruta": "~/Documentos/Jarvis/Reuniones/acta.md"})
+        pub("reunion.estado", {"activa": False})
+        pub("reunion.fin", {"reunion_id": rid, "acta_ruta": "~/Documentos/Jarvis/Reuniones/acta.md", "duracion_s": 70, "n_segmentos": 0, "motivo": "usuario"})
 
 
 async def envelope(tid, idx, dur):
@@ -372,6 +413,275 @@ async def atencion_v19():
         await esperar(lambda d: not d.get("visible") and d.get("atencion") == 0, 4)
 
 
+# ---------------- v1.10 C: widget de escritorio ----------------
+def wdiag():
+    return diag().get("widget") or {}
+
+
+def gset(clave, valor=None):
+    """gsettings de la copia de la extensión (keyfile de la sesión aislada; nunca la sesión real)."""
+    base = ["gsettings"] + (["--schemadir", A.schemas] if A.schemas else [])
+    args = (["set"] if valor is not None else ["get"]) + ["org.gnome.shell.extensions.jarvis-overlay", clave] + ([str(valor)] if valor is not None else [])
+    r = subprocess.run(base + args, capture_output=True, text=True, timeout=10)
+    return (r.stdout or r.stderr).strip()
+
+
+def puntero(pasos):
+    """Puntero virtual en la sesión anidada (el mismo dispositivo en todas las llamadas, para que el botón pulsado siga pulsado).
+    pasos: [("m", x, y) | ("p",) | ("s",)]. Clutter elige el destino con la posición ACTUAL del puntero al despachar, así que un
+    arrastre se hace con varias llamadas (ver arrastrar), no con todos los movimientos de golpe."""
+    js = ["(() => { const Clutter = imports.gi.Clutter; const s = Clutter.get_default_backend().get_default_seat();",
+          " const v = globalThis.__jarvisPuntero ??= s.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);",
+          " let t = GLib.get_monotonic_time();"]
+    for p in pasos:
+        js.append(" t += 30000;")
+        if p[0] == "m":
+            js.append(f" v.notify_absolute_motion(t, {p[1]}, {p[2]});")
+        else:
+            js.append(f" v.notify_button(t, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.{'PRESSED' if p[0] == 'p' else 'RELEASED'});")
+    js.append(" return 'ok'; })()")
+    return evaluar("".join(js))
+
+
+async def arrastrar(x0, y0, dx, dy, pasos=10):
+    """Pulsar en (x0, y0), mover en `pasos` tramos hasta (x0+dx, y0+dy) con el botón pulsado y soltar."""
+    puntero([("m", x0, y0), ("p",)])
+    await asyncio.sleep(0.15)
+    for k in range(1, pasos + 1):
+        puntero([("m", round(x0 + dx * k / pasos), round(y0 + dy * k / pasos))])
+        await asyncio.sleep(0.05)
+    puntero([("s",)])
+    await asyncio.sleep(0.2)
+
+
+def centro(r):
+    return (r[0] + r[2] // 2, r[1] + r[3] // 2)
+
+
+def clic_boton(nombre):
+    r = (wdiag().get("botones") or {}).get(nombre)
+    if not r:
+        log(f"clic: botón {nombre} no visible"); return False
+    x, y = centro(r)
+    puntero([("m", x, y), ("p",), ("s",)])
+    return True
+
+
+async def esperar_w(pred, seg=5.0):
+    return (await esperar(lambda d: pred(d.get("widget") or {}), seg)).get("widget") or {}
+
+
+def ventana_nav(accion):
+    return evaluar("(() => { const w = global.get_window_actors().map(a => a.meta_window).find(w => w.get_title().startsWith('Navegador'));"
+                   f" if (!w) return 'sin ventana'; {accion}; return 'ok'; }})()")
+
+
+async def widget_v110():
+    """v1.10 C: widget de escritorio persistente (además de la isla)."""
+    V = "v110-"
+    comprobar("hola se suscribe a flujo.*", "flujo.*" in subs_hola, str(subs_hola))
+    # 1) reposo: visible, desplegado, sin timeline y solo el reloj (1/min)
+    w = await esperar_w(lambda w: w.get("visible") and w.get("estado") == "inactivo", 5)
+    captura("widget-reposo", V)
+    comprobar("widget: visible en reposo (abajo a la derecha, encima de las ventanas)", w.get("visible") and not w.get("plegado") and w.get("capa") == "encima"
+              and w.get("x", 0) + w.get("w", 0) > 1100 and w.get("y", 0) + w.get("h", 0) > 600 and w.get("x", 0) + w.get("w", 0) <= 1280, json.dumps(w))
+    comprobar("widget: en reposo sin timeline y solo el reloj", not w.get("timeline") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+    comprobar("widget: opacidad por defecto 92 %", w.get("opacidad") == round(255 * 0.92), str(w.get("opacidad")))
+    d = diag()
+    comprobar("widget: la isla sigue oculta y sin temporizadores en reposo", not d.get("visible") and d.get("temporizadores") == [], json.dumps({k: d.get(k) for k in ("visible", "temporizadores")}))
+    await medir_cpu("reposo con el widget visible", 10)
+
+    # 2) turno: estado, orbe animado y último intercambio
+    pub("despertar.detectado", {"turno_id": "t-w1", "frase": "jarvis", "confianza": 0.93})
+    pub("turno.inicio", {"turno_id": "t-w1", "activacion": "oneshot"})
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    w = await esperar_w(lambda w: w.get("estado") == "escuchando", 3)
+    comprobar("widget: escuchando → orbe con timeline", w.get("estado") == "escuchando" and w.get("timeline"), json.dumps(w))
+    pub("estado.cambio", {"estado": "pensando", "modo": "wake", "motivo": "transcribiendo"})
+    pub("turno.transcripcion", {"turno_id": "t-w1", "texto": "¿Qué tiempo va a hacer mañana en Lima y necesito llevar paraguas para la reunión?", "stt_s": 0.4})
+    pub("estado.cambio", {"estado": "hablando", "modo": "wake"})
+    pub("turno.oracion", {"turno_id": "t-w1", "idx": 0, "texto": "Mañana en Lima estará nublado por la mañana, con unos 19 grados.", "hablada": True})
+    pub("turno.oracion", {"turno_id": "t-w1", "idx": 1, "texto": "Por la tarde puede caer una garúa ligera, así que mejor lleva un paraguas pequeño.", "hablada": True})
+    await asyncio.sleep(0.8)
+    w = captura("widget-hablando", V)
+    comprobar("widget: hablando", w.get("widget", {}).get("estado") == "hablando" and w.get("widget", {}).get("timeline"), json.dumps(w.get("widget")))
+    pub("turno.respuesta", {"turno_id": "t-w1", "texto_completo": "Mañana en Lima estará **nublado** por la mañana, con unos 19 grados. Por la tarde puede caer una garúa ligera, así que mejor lleva un paraguas pequeño.", "hablado": "x"})
+    pub("turno.fin", {"turno_id": "t-w1", "resultado": "ok"})
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    w = await esperar_w(lambda w: w.get("estado") == "inactivo" and not w.get("timeline"), 3)
+    comprobar("widget: al acabar el turno vuelve a inactivo sin timeline", w.get("estado") == "inactivo" and not w.get("timeline"), json.dumps(w))
+    await esperar(lambda d: not d.get("visible"), 8)   # la isla se contrae
+    captura("widget-expandido", V)
+
+    # 3) botón 🎤 → escucha.ptt (resp grabando:true / false; error ocupado → aviso)
+    n0 = len(comandos)
+    clic_boton("ptt")
+    w = await esperar_w(lambda w: w.get("grabando"), 3)
+    comprobar("widget: 🎤 envía escucha.ptt y refleja grabando", any(c[0] == "escucha.ptt" and str(c[1]).startswith("widget-ptt-") for c in comandos[n0:])
+              and w.get("grabando") and w.get("estado") == "escuchando", f"{comandos[n0:]} {json.dumps(w)}")
+    captura("widget-ptt-grabando", V)
+    clic_boton("ptt")
+    w = await esperar_w(lambda w: not w.get("grabando"), 3)
+    comprobar("widget: segundo 🎤 cierra la grabación", not w.get("grabando") and len([c for c in comandos[n0:] if c[0] == "escucha.ptt"]) == 2, json.dumps(w))
+    falso["ptt_ocupado"] = True
+    clic_boton("ptt")
+    w = await esperar_w(lambda w: w.get("aviso"), 3)
+    comprobar("widget: error «ocupado» → aviso breve", w.get("aviso") and "_tWVence" in w.get("temporizadores", []), json.dumps(w))
+    captura("widget-ocupado", V)
+    falso["ptt_ocupado"] = False
+    w = await esperar_w(lambda w: not w.get("aviso"), 4)
+    comprobar("widget: el aviso se va solo", not w.get("aviso") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+
+    # 4) botón Reunión → reunion.iniciar / reunion.terminar
+    n0 = len(comandos)
+    clic_boton("reunion")
+    w = await esperar_w(lambda w: w.get("reunion"), 3)
+    comprobar("widget: «Reunión» envía reunion.iniciar", any(c[0] == "reunion.iniciar" for c in comandos[n0:]) and w.get("reunion"), f"{comandos[n0:]}")
+    comprobar("widget: cronómetro de 1 Hz solo durante la reunión", "_tWCrono" in w.get("temporizadores", []) and not w.get("timeline"), json.dumps(w))
+    await asyncio.sleep(1.2)
+    captura("widget-reunion", V)
+    clic_boton("reunion")
+    w = await esperar_w(lambda w: not w.get("reunion"), 3)
+    comprobar("widget: «Terminar reunión» envía reunion.terminar", any(c[0] == "reunion.terminar" for c in comandos[n0:]) and not w.get("reunion")
+              and "_tWCrono" not in w.get("temporizadores", []), f"{comandos[n0:]} {json.dumps(w)}")
+    await esperar(lambda d: not d.get("visible"), 6)   # el «acta guardada» de la isla
+
+    # 5) aprobaciones pendientes (contador ámbar; clic → app)
+    pub("atencion.requerida", {"tipo": "archivos.eliminar.solicitud", "ref_id": "w-e1", "titulo": "Mover 4 elementos a la Papelera"})
+    pub("atencion.requerida", {"tipo": "delegacion.solicitud", "ref_id": "w-d1", "titulo": "Crear la CLI de notas"})
+    w = await esperar_w(lambda w: w.get("pendientes") == 2, 3)
+    comprobar("widget: contador de aprobaciones pendientes", w.get("pendientes") == 2 and (w.get("botones") or {}).get("pendientes"), json.dumps(w))
+    captura("widget-aprobacion", V)
+    if A.clic_marca:
+        if os.path.exists(A.clic_marca):
+            os.unlink(A.clic_marca)
+        clic_boton("pendientes")
+        await asyncio.sleep(1.2)
+        comprobar("widget: clic en las aprobaciones → abre la app", os.path.exists(A.clic_marca))
+    pub("archivos.eliminar.fin", {"solicitud_id": "w-e1", "eliminados": [], "fallidos": []})
+    w = await esperar_w(lambda w: w.get("pendientes") == 1, 3)
+    comprobar("widget: se resuelve una (queda 1)", w.get("pendientes") == 1, json.dumps(w))
+
+    # 6) plegar a burbuja (con la insignia ámbar) y desplegar
+    clic_boton("plegar")
+    w = await esperar_w(lambda w: w.get("plegado"), 3)
+    comprobar("widget: «–» lo pliega a una burbuja (gsettings)", w.get("plegado") and gset("widget-plegado") == "true" and w.get("w") == 60, json.dumps(w))
+    comprobar("widget: plegado en reposo sin reloj ni timeline", w.get("temporizadores") == [] and not w.get("timeline"), json.dumps(w))
+    await asyncio.sleep(0.4)
+    captura("widget-plegado", V)
+    clic_boton("burbuja")
+    w = await esperar_w(lambda w: not w.get("plegado"), 3)
+    comprobar("widget: clic en la burbuja lo despliega", not w.get("plegado") and gset("widget-plegado") == "false" and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+    pub("atencion.resuelta", {"ref_id": "w-d1"})
+    await esperar_w(lambda w: w.get("pendientes") == 0, 3)
+    await esperar(lambda d: not d.get("visible"), 4)
+
+    # 7) progreso de estudio y de flujo (paso N/M); el fin se quita solo
+    pub("estudio.progreso", {"fase": "extraccion", "hechos": 42, "total": 100, "pausado": False, "actual": "Documentos/x.md"})
+    for paso in ("correo", "agenda", "resumen", "enviar"):
+        pub("flujo.progreso", {"ejecucion_id": "ej-1", "flujo": "Cierre del día", "paso_id": paso, "titulo": paso.capitalize(), "estado": "pendiente"})
+    pub("flujo.progreso", {"ejecucion_id": "ej-1", "flujo": "Cierre del día", "paso_id": "correo", "titulo": "Correo", "estado": "hecho"})
+    pub("flujo.progreso", {"ejecucion_id": "ej-1", "flujo": "Cierre del día", "paso_id": "agenda", "titulo": "Agenda", "estado": "en_curso"})
+    w = await esperar_w(lambda w: (w.get("flujo") or {}).get("paso") == 2, 3)
+    comprobar("widget: flujo «paso 2/4»", (w.get("flujo") or {}) == {"pasos": 4, "paso": 2, "fin": None}, json.dumps(w))
+    comprobar("widget: estudio 42 %", (w.get("estudio") or {}).get("pct") == 42, json.dumps(w))
+    captura("widget-flujo", V)
+    pub("flujo.fin", {"ejecucion_id": "ej-1", "resultado": "ok", "resumen": "Listo"})
+    pub("estudio.fin", {"n_archivos": 10, "n_proyectos": 2, "n_fragmentos": 30, "duracion_s": 60, "resultado": "ok"})
+    w = await esperar_w(lambda w: (w.get("flujo") or {}).get("fin") == "ok", 2)
+    comprobar("widget: flujo.fin → «terminado» con un temporizador hasta quitarlo", (w.get("flujo") or {}).get("fin") == "ok" and "_tWVence" in w.get("temporizadores", []), json.dumps(w))
+    w = await esperar_w(lambda w: not w.get("flujo") and not w.get("estudio"), 8)
+    comprobar("widget: flujo y estudio terminados se quitan solos", not w.get("flujo") and not w.get("estudio") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+
+    # 8) arrastrar (botón pulsado + movimiento) → posición en gsettings
+    w = wdiag()
+    t = w["botones"]["tarjeta"]
+    x0, y0 = t[0] + t[2] // 2, t[1] + 26   # cabecera (estado/fecha), fuera de los botones
+    await arrastrar(x0, y0, -400, -220)
+    await asyncio.sleep(0.5)
+    w2 = wdiag()
+    gx, gy = gset("widget-x"), gset("widget-y")
+    comprobar("widget: arrastrar lo mueve y guarda la posición en gsettings", abs(w2.get("x", 0) - (w["x"] - 400)) <= 2 and abs(w2.get("y", 0) - (w["y"] - 220)) <= 2
+              and gx == str(w2.get("x")) and gy == str(w2.get("y")), f"antes=({w['x']},{w['y']}) después=({w2.get('x')},{w2.get('y')}) gsettings=({gx},{gy})")
+    captura("widget-arrastrado", V)
+    gset("widget-x", 5000); gset("widget-y", 5000)
+    w = await esperar_w(lambda w: w.get("x", 0) < 5000, 3)
+    comprobar("widget: una posición fuera del monitor se ajusta", w.get("x", 0) + w.get("w", 0) <= 1280 and w.get("y", 0) + w.get("h", 0) <= 720 and w.get("x", 0) > 900, json.dumps(w))
+    gset("widget-x", -1); gset("widget-y", -1)
+    await asyncio.sleep(0.5)
+
+    # 9) opacidad
+    gset("widget-opacidad", 60)
+    w = await esperar_w(lambda w: w.get("opacidad") == 153, 3)
+    comprobar("widget: opacidad 60 % aplicada", w.get("opacidad") == 153, str(w.get("opacidad")))
+    captura("widget-opacidad", V)
+    gset("widget-opacidad", 92)
+
+    # 10) pantalla completa → oculto (y vuelve)
+    log("pantalla completa: " + ventana_nav("Main.activateWindow(w); w.make_fullscreen()"))
+    w = await esperar_w(lambda w: not w.get("visible"), 4)
+    comprobar("widget: oculto con una app a pantalla completa", not w.get("visible") and not w.get("temporizadores") and not w.get("timeline"), json.dumps(w))
+    captura("widget-pantalla-completa", V)
+    ventana_nav("w.unmake_fullscreen()")
+    w = await esperar_w(lambda w: w.get("visible"), 4)
+    comprobar("widget: vuelve al salir de pantalla completa", w.get("visible") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+
+    # 11) «solo en el escritorio»: bajo las ventanas (se ve al minimizar la app)
+    gset("widget-modo", "'escritorio'")
+    w = await esperar_w(lambda w: w.get("capa") == "escritorio", 3)
+    comprobar("widget: modo escritorio (grupo de fondo, bajo las ventanas)", w.get("capa") == "escritorio" and w.get("visible"), json.dumps(w))
+    tapado = evaluar("(() => { const a = Main.layoutManager._backgroundGroup; const wa = global.get_window_actors();"
+                     " return String(a.get_parent() === global.window_group && wa.every(x => global.window_group.get_children().indexOf(x) > global.window_group.get_children().indexOf(a))); })()")
+    comprobar("widget: en modo escritorio queda por debajo de todas las ventanas", "true" in tapado, tapado)
+    captura("widget-escritorio-tapado", V)
+    ventana_nav("w.minimize()")
+    await asyncio.sleep(1.0)
+    captura("widget-escritorio", V)
+    ventana_nav("w.unminimize(); Main.activateWindow(w)")
+    await asyncio.sleep(0.6)
+    gset("widget-modo", "'encima'")
+    w = await esperar_w(lambda w: w.get("capa") == "encima", 3)
+    comprobar("widget: vuelve a «siempre encima»", w.get("capa") == "encima" and w.get("visible"), json.dumps(w))
+
+    # 12) reducir animaciones: orbe estático aunque haya actividad
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "false"])
+    await asyncio.sleep(0.6)
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    w = await esperar_w(lambda w: w.get("estado") == "escuchando", 3)
+    comprobar("widget: con «reducir animaciones» el orbe no anima", w.get("estado") == "escuchando" and not w.get("timeline"), json.dumps(w))
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    pub("turno.fin", {"turno_id": "t-w2", "resultado": "vacio"})
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "true"])
+    await esperar(lambda d: not d.get("visible"), 6)
+
+    # 13) de vuelta al reposo
+    w = await esperar_w(lambda w: w.get("estado") == "inactivo" and not w.get("timeline"), 3)
+    comprobar("widget: reposo final sin timeline y solo el reloj", w.get("visible") and not w.get("timeline") and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+    await medir_cpu("reposo final con el widget", 8)
+
+
+def montaje_widget():
+    """Recorte de la esquina inferior derecha de cada captura v110-widget-*.png en una sola imagen (si hay Pillow)."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return
+    import glob
+    fs = sorted(f for f in glob.glob(os.path.join(A.capturas, "v110-widget-*.png")) if not f.endswith("montaje.png"))
+    if not fs:
+        return
+    W, H = 420, 440
+    cols = 4
+    m = Image.new("RGB", (W * cols, (H + 22) * ((len(fs) + cols - 1) // cols)), "#111")
+    d = ImageDraw.Draw(m)
+    for i, f in enumerate(fs):
+        im = Image.open(f)
+        x, y = (i % cols) * W, (i // cols) * (H + 22)
+        m.paste(im.crop((im.width - W, im.height - H, im.width, im.height)), (x, y + 22))
+        d.text((x + 8, y + 5), os.path.basename(f), fill="white")
+    m.save(os.path.join(A.capturas, "v110-widget-montaje.png"))
+
+
 async def servir():
     os.makedirs(os.path.dirname(A.sock), mode=0o700, exist_ok=True)
     if os.path.exists(A.sock):
@@ -400,8 +710,11 @@ async def guion():
 
     await medir_cpu("reposo, isla oculta", 10)
 
-    if A.solo_v19:
-        await atencion_v19()
+    if A.solo_v19 or A.solo_v110:
+        if A.solo_v19:
+            await atencion_v19()
+        if A.solo_v110:
+            await widget_v110()
         ok = sum(1 for _, b in resultados if b)
         log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
         for n, b in resultados:
@@ -527,7 +840,10 @@ async def guion():
     # 10) v1.9: atención inmediata
     await atencion_v19()
 
-    # 11) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
+    # 11) v1.10 C: widget de escritorio
+    await widget_v110()
+
+    # 12) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
     srv.close()
     for c in list(clientes):
         c["w"].close()
@@ -537,6 +853,9 @@ async def guion():
     await asyncio.sleep(3.0)
     d = diag()
     comprobar("bus caído: extensión desconectada", not d.get("conectado"), json.dumps(d))
+    w = d.get("widget") or {}
+    comprobar("widget: sin bus → «Sin conexión», sin aprobaciones ni progreso", w.get("estado") == "desconectado" and w.get("pendientes") == 0
+              and not w.get("flujo") and not w.get("timeline"), json.dumps(w))
     conectado.clear()
     t0 = time.monotonic()
     srv = await servir()
@@ -577,4 +896,6 @@ def montaje():
 
 
 asyncio.run(guion())
-montaje()
+if not A.solo_v110:
+    montaje()
+montaje_widget()

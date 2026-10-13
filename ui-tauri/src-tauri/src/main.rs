@@ -52,10 +52,24 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "artefacto.listar" | "estudio.estado" | "estudio.pausar" | "estudio.reanudar" | "estudio.cancelar" => json!({}),
         "artefacto.leer" => validar_leer_artefacto(&datos).map_err(|e| format!("invalido: {e}"))?,
         "pregunta.responder" => validar_responder_pregunta(&datos).map_err(|e| format!("invalido: {e}"))?,
-        "sistema.cambio.responder" | "estudio.responder" => validar_responder_solicitud(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        "sistema.cambio.responder" => validar_responder_solicitud(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        // v1.10: el estudio admite además las carpetas elegidas (rutas relativas a ~); flujos: solo ids y el flujo editado validado
+        "estudio.responder" => validar_responder_estudio(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "flujo.listar" => json!({}),
+        "flujo.leer" | "flujo.borrar" | "flujo.ejecutar" => validar_id_flujo(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        "flujo.guardar" => validar_guardar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "flujo.cancelar" => validar_cancelar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
+    let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
+    // v1.10: lista y contenido de los flujos validados; el resto de respuestas de flujo, como objeto
+    match nombre.as_str() {
+        "flujo.listar" => return normalizar_flujos(&r).map_err(|e| format!("invalido: {e}")),
+        "flujo.leer" => return normalizar_leer_flujo(&r, &flujo_id).map_err(|e| format!("invalido: {e}")),
+        "flujo.borrar" | "flujo.guardar" | "flujo.cancelar" | "flujo.ejecutar" => return Ok(if r.is_object() { r } else { json!({}) }),
+        _ => {}
+    }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
     if nombre == "delegacion.listar" { return normalizar_listado(&r).map_err(|e| format!("invalido: {e}")); }
     if nombre == "proyectos.listar" { return normalizar_proyectos(&r).map_err(|e| format!("invalido: {e}")); }

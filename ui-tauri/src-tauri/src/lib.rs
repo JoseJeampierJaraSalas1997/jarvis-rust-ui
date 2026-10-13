@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+/// v1.10: carpetas del estudio y flujos de trabajo (contrato app-v1 §v1.10 A y B).
+pub mod v110;
+pub use v110::*;
+
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
 pub const ESTADOS_F1: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "error"];
@@ -151,6 +155,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             "turno.pregunta" => { Pregunta::desde(&s.datos)?; }
             n if n.starts_with("sistema.") => { SistemaEv::validar(n, &s.datos)?; }
             n if n.starts_with("estudio.") => { EstudioEv::validar(n, &s.datos)?; }
+            // v1.10 — flujos de trabajo
+            n if n.starts_with("flujo.") => { FlujoEv::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -162,7 +168,9 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
 pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo", "ver_pantalla", "eliminar_archivos",
                             "reunion_iniciar", "reunion_terminar",
                             // v1.9
-                            "crear_artefacto", "preguntar", "info_sistema", "cambiar_ajuste", "estudiar_carpetas", "consultar_conocimiento"];
+                            "crear_artefacto", "preguntar", "info_sistema", "cambiar_ajuste", "estudiar_carpetas", "consultar_conocimiento",
+                            // v1.10
+                            "flujo_crear", "flujo_ejecutar", "flujo_listar", "flujo_editar"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
@@ -814,7 +822,7 @@ impl ArtefactoEv {
 
 /// Solicitudes que piden la atención inmediata del usuario (`atencion.requerida.tipo`; se acepta el nombre del evento o su
 /// primer segmento: `delegacion.solicitud` ≡ `delegacion`, `turno.pregunta` ≡ `pregunta`).
-pub const TIPOS_ATENCION: &[&str] = &["delegacion", "archivos", "sistema", "estudio", "pregunta"];
+pub const TIPOS_ATENCION: &[&str] = &["delegacion", "archivos", "sistema", "estudio", "pregunta", "flujo"];
 /// `delegacion.solicitud` → `delegacion`, `archivos.eliminar.solicitud` → `archivos`, `turno.pregunta` → `pregunta`…
 pub fn clase_atencion(tipo: &str) -> String {
     let t = tipo.trim();
@@ -958,14 +966,18 @@ impl SistemaEv {
 
 /// `estudio.solicitud`: inventario rápido de `~` y aprobación antes de estudiar nada.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SolicitudEstudio { pub solicitud_id: String, pub nonce: String, pub n_archivos: u64, pub bytes: u64, pub n_proyectos: u64, pub eta_min: f64, pub caduca_ts: f64 }
+pub struct SolicitudEstudio { pub solicitud_id: String, pub nonce: String, pub n_archivos: u64, pub bytes: u64, pub n_proyectos: u64, pub eta_min: f64, pub caduca_ts: f64,
+                              /// v1.10: carpetas para elegir (ausente en un backend v1.9) y resumen de lo excluido.
+                              #[serde(skip_serializing_if = "Option::is_none")] pub carpetas: Option<Vec<CarpetaEstudio>>,
+                              #[serde(skip_serializing_if = "Vec::is_empty")] pub excluidas_resumen: Vec<Exclusion> }
 impl SolicitudEstudio {
     pub fn desde(d: &Value) -> Result<SolicitudEstudio, String> {
         let c = "estudio.solicitud";
         let u = |k: &str| d.get(k).and_then(|v| v.as_u64()).ok_or(format!("{c} sin {k} (entero >= 0)"));
         let caduca_ts = d.get("caduca_ts").and_then(|v| v.as_f64()).filter(|x| *x > 0.0 && x.is_finite()).ok_or(format!("{c} sin caduca_ts (ts > 0)"))?;
         Ok(SolicitudEstudio { solicitud_id: d_txt_lleno(d, "solicitud_id", c, 200)?.into(), nonce: d_txt_lleno(d, "nonce", c, 512)?.into(),
-                              n_archivos: u("n_archivos")?, bytes: u("bytes")?, n_proyectos: u("n_proyectos")?, eta_min: d_num(d, "eta_min", c)?, caduca_ts })
+                              n_archivos: u("n_archivos")?, bytes: u("bytes")?, n_proyectos: u("n_proyectos")?, eta_min: d_num(d, "eta_min", c)?, caduca_ts,
+                              carpetas: carpetas_estudio(d)?, excluidas_resumen: excluidas_resumen(d) })
     }
 }
 /// `estudio.progreso {fase, hechos, total, actual?, pausado}` (también la `resp` de `estudio.estado` con estudio en curso).
@@ -1228,7 +1240,7 @@ pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
-                                  "artefacto.*","atencion.*","sistema.*","estudio.*"]}}).to_string()
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -1331,6 +1343,8 @@ pub enum Aviso {
     Sistema(SistemaEv),
     /// v1.9: estudio de carpetas (solicitud / progreso / fin).
     Estudio(EstudioEv),
+    /// v1.10: flujo de trabajo (borrador / progreso / fin).
+    Flujo(FlujoEv),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -1378,6 +1392,7 @@ impl SesionF1 {
                          else if let Some(e) = ArtefactoEv::desde(s) { out.push(Aviso::Artefacto(e)) }
                          else if let Some(e) = SistemaEv::desde(s) { out.push(Aviso::Sistema(e)) }
                          else if let Some(e) = EstudioEv::desde(s) { out.push(Aviso::Estudio(e)) }
+                         else if let Some(e) = FlujoEv::desde(s) { out.push(Aviso::Flujo(e)) }
                          else if s.nombre == "atencion.requerida" { if let Ok(a) = Atencion::desde(d) { out.push(Aviso::Atencion(a)) } },
                 }
             }

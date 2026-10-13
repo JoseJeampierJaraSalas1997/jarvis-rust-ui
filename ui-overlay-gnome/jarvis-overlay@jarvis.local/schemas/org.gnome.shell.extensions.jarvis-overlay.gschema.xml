@@ -31,5 +31,39 @@
       <default>''</default>
       <summary>Comando que abre la app Jarvis al hacer clic (vacío = ~/jarvis-personal/wt-app/scripts/jarvis-app)</summary>
     </key>
+    <!-- v1.10 C — widget de escritorio -->
+    <key name="widget-mostrar" type="b">
+      <default>true</default>
+      <summary>Mostrar el widget de Jarvis en el escritorio</summary>
+    </key>
+    <key name="widget-modo" type="s">
+      <choices>
+        <choice value="encima"/>
+        <choice value="escritorio"/>
+      </choices>
+      <default>'encima'</default>
+      <summary>Dónde se ve el widget: «encima» (siempre sobre las ventanas) o «escritorio» (solo sobre el fondo, debajo de las ventanas)</summary>
+    </key>
+    <key name="widget-ocultar-pantalla-completa" type="b">
+      <default>true</default>
+      <summary>Ocultar el widget cuando la app de su monitor está a pantalla completa</summary>
+    </key>
+    <key name="widget-opacidad" type="i">
+      <range min="30" max="100"/>
+      <default>92</default>
+      <summary>Opacidad del widget (%)</summary>
+    </key>
+    <key name="widget-x" type="i">
+      <default>-1</default>
+      <summary>Posición X del widget (px lógicos; -1 = abajo a la derecha del monitor principal)</summary>
+    </key>
+    <key name="widget-y" type="i">
+      <default>-1</default>
+      <summary>Posición Y del widget (px lógicos; -1 = abajo a la derecha del monitor principal)</summary>
+    </key>
+    <key name="widget-plegado" type="b">
+      <default>false</default>
+      <summary>Widget plegado a una burbuja con el orbe</summary>
+    </key>
   </schema>
 </schemalist>

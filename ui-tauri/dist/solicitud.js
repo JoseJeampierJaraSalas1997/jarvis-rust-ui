@@ -15,9 +15,11 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
   let conectado = false;
 
   /** sol: {solicitud_id, nonce, caduca_ts}; nombre: comando que responde; textos: {si, enviando, sellos:{confirmada, rechazada, caducada, invalida}};
-   *  alResp(c, r): resp de la aprobación; alPintar(c): extras. */
-  function nueva({sol, el, nombre, textos, alResp, alPintar}) {
-    const c = {sol, el, id: sol.solicitud_id, nombre, textos, alResp, alPintar, estado: 'pendiente', armado: performance.now() + ARMADO_MS, msg: '', msgTipo: ''};
+   *  alResp(c, r): resp de la aprobación; alPintar(c): extras.
+   *  v1.10: extra(c) → campos que se añaden a la aprobación (p. ej. las carpetas elegidas del estudio);
+   *  bloqueado(c) → true mientras no se pueda confirmar (p. ej. ninguna carpeta marcada). */
+  function nueva({sol, el, nombre, textos, alResp, alPintar, extra, bloqueado}) {
+    const c = {sol, el, id: sol.solicitud_id, nombre, textos, alResp, alPintar, extra, bloqueado, estado: 'pendiente', armado: performance.now() + ARMADO_MS, msg: '', msgTipo: ''};
     el.querySelector('.so-si').addEventListener('click', (e) => { if (!e.isTrusted) return; confirmar(c); });
     el.querySelector('.so-no').addEventListener('click', (e) => { if (!e.isTrusted) return; rechazar(c); });
     todas.add(c);
@@ -35,7 +37,7 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
     reloj.classList.toggle('urg', r <= AVISO_CADUCA_S);
     reloj.title = 'La solicitud caduca a las ' + new Date(c.sol.caduca_ts * 1000).toLocaleTimeString('es', {hour: '2-digit', minute: '2-digit'});
     const si = q('.so-si');
-    si.disabled = !pend || !conectado || performance.now() < c.armado;
+    si.disabled = !pend || !conectado || performance.now() < c.armado || !!(c.bloqueado && c.bloqueado(c));
     si.lastChild.textContent = c.estado === 'enviando' ? c.textos.enviando : c.textos.si;
     q('.so-no').disabled = !pend || !conectado;
     const sello = q('.dc-sello'), se = c.textos.sellos[c.estado];
@@ -60,11 +62,11 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
     return cod;
   }
   async function confirmar(c) {
-    if (c.estado !== 'pendiente' || !conectado || performance.now() < c.armado) return false;
+    if (c.estado !== 'pendiente' || !conectado || performance.now() < c.armado || (c.bloqueado && c.bloqueado(c))) return false;
     if (restante(c) <= 0) { caducar(c); return false; }
     c.estado = 'enviando'; c.msg = ''; pintar(c);
     try {
-      const r = await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, aprobado: true});
+      const r = await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, aprobado: true, ...(c.extra ? c.extra(c) : {})});
       if (c.estado === 'enviando') c.estado = 'confirmada';
       c.alResp && c.alResp(c, r || {});
       pintar(c);

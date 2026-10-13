@@ -1,6 +1,6 @@
 # Jarvis Isla — extensión GNOME Shell 50 (`jarvis-overlay@jarvis.local`)
 
-Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arriba al centro, justo bajo el panel superior, encima de cualquier app, cuando dices «Jarvis». Implementa el contrato `wt-app/docs/ipc/contrato-app-v1.md` §v1.5, el estado compacto de reunión de §v1.8 y la atención inmediata de §v1.9.
+Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arriba al centro, justo bajo el panel superior, encima de cualquier app, cuando dices «Jarvis». Implementa el contrato `wt-app/docs/ipc/contrato-app-v1.md` §v1.5, el estado compacto de reunión de §v1.8, la atención inmediata de §v1.9 y el **widget de escritorio** de §v1.10 C (ver más abajo).
 
 | Fase | Qué se ve | Cuándo |
 |---|---|---|
@@ -27,12 +27,60 @@ Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arr
   visible. Si el bus cae, la píldora se quita (al reconectar se vuelve a pedir `reunion.estado`).
 - **Privacidad**: la transcripción y la respuesta solo se pintan; nunca van al log. La propiedad D-Bus `Diagnostico` no incluye textos. Como no declara `session-modes`, GNOME desactiva la extensión al bloquear la pantalla, así que la isla nunca aparece sobre la pantalla de bloqueo.
 
+## Widget de escritorio (v1.10 C)
+
+Además de la isla (que sigue igual para los avisos efímeros) hay un **widget persistente** tipo widget de celular, por defecto abajo a la
+derecha del monitor principal (sobre el área de trabajo):
+
+- **Tarjeta** de 300 px (negro translúcido, borde y brillo cian sutiles, como la isla) con:
+  - el **orbe** (`orbe.js`, 44 px) y el **estado** (Escuchando / Pensando / Hablando / Inactivo, de `estado.cambio`; «Sin conexión» si
+    el bus cae). Como en la isla, el «escuchando» de espera del modo wake/manos libres (sin `motivo:"grabando"`) cuenta como Inactivo;
+  - **fecha y hora** «lun 13 oct · 15:42» (se actualiza una vez por minuto, alineada al cambio de minuto);
+  - **último intercambio**: «TÚ» = `turno.transcripcion` (1 línea) y «JARVIS» = `turno.oracion` habladas (o todas en reunión) y, al
+    final, `turno.respuesta.texto_completo` sin código ni Markdown (2 líneas). Ambos con elipsis;
+  - **aprobaciones pendientes**: contador ámbar «2 aprobaciones pendientes». Sale del **mismo `ModeloIsla`** que la píldora ámbar
+    (`atencion.requerida` y todo lo que la resuelve: `atencion.resuelta`, los `*.fin`, el turno siguiente, la caducidad…). Clic → enfoca o
+    abre la app (`_abrirApp`);
+  - **progreso**: «Flujo: Cierre del día · paso 2/4» (`flujo.progreso`: cuenta los `paso_id` vistos por `ejecucion_id`; N = posición del
+    último paso que no está `pendiente`; «· espera tu confirmación» en ámbar; `flujo.fin` → «terminado» y se quita a los 4 s), «Estudio:
+    extracción · 42 %» con una barra (`estudio.progreso`; `estudio.fin` → «Estudio terminado» 5 s) y «● Reunión 03:12» (`reunion.estado`);
+  - **botones**: micrófono (`escucha.ptt {}`; se pone rojo mientras la `resp` dice `grabando:true`), «Reunión» / «Terminar reunión»
+    (`reunion.iniciar {}` / `reunion.terminar {}`) y «Abrir app». Los comandos van por el socket de la extensión con `id` único
+    (`widget-ptt-N`, `widget-reunion-N`); un `error` con ese `ref` muestra un aviso breve (`ocupado` → «Jarvis está ocupado» /
+    «Ya hay una reunión en curso»). Sin bus: «Sin conexión con Jarvis».
+- **Plegable** con «–» a una **burbuja** de 60 px con el orbe (y una insignia ámbar con el número de aprobaciones); clic en la burbuja → se
+  despliega. Al plegar o desplegar conserva la esquina inferior derecha.
+- **Arrastrable** con el botón principal (press/motion/release propios + `global.stage.grab`; los botones no arrastran). La posición se
+  guarda en `widget-x`/`widget-y` (-1 = por defecto) y siempre se ajusta para no salirse del área de trabajo de su monitor (también con
+  `monitors-changed`; si el monitor desaparece, vuelve al más cercano).
+- **Dónde se ve** (`widget-modo`):
+  - `encima` (por defecto): en `uiGroup` justo por encima de `global.window_group` → sobre cualquier ventana, pero por debajo del panel, la
+    vista de actividades, los menús, los diálogos, las notificaciones y la isla.
+  - `escritorio`: hijo del grupo de fondos (`Main.layoutManager._backgroundGroup`, dentro de `window_group`) → las ventanas lo tapan y se
+    ve sobre el fondo de pantalla (al minimizar o mover las ventanas). Es lo más simple y robusto: no hay que vigilar ventanas; Mutter solo
+    reordena actores de ventana y de fondo, así que el widget se queda encima de los fondos (si se añade un fondo nuevo —cambio de monitor
+    o de fondo de pantalla— se vuelve a subir). Es la misma técnica que usan las extensiones de reloj de escritorio.
+- **Pantalla completa** (`widget-ocultar-pantalla-completa`, activada): se oculta mientras su monitor está a pantalla completa
+  (`global.display` `in-fullscreen-changed` + `get_monitor_in_fullscreen`).
+- **Opacidad** (`widget-opacidad`, 30–100, 92 %).
+- **Consumo en reposo ≈ 0**: el orbe del widget solo tiene `Clutter.Timeline` con actividad (escuchando/pensando/hablando) y las
+  animaciones activas; con «reducir animaciones» queda estático. El único temporizador permanente es el reloj (un despertar por minuto,
+  `PRIORITY_LOW`) y solo con la tarjeta desplegada y visible (plegado u oculto: ninguno). El cronómetro de la reunión (1 Hz) existe solo con
+  una reunión y la tarjeta desplegada y visible; los fines de flujo/estudio y los avisos usan un único temporizador de un disparo.
+- **Privacidad**: los textos solo se pintan; ni el widget ni la extensión los escriben en el log (los errores se registran sin su mensaje).
+  `Diagnostico.widget` no lleva textos. Al bloquear la pantalla GNOME desactiva la extensión (no declara `session-modes`), así que el widget
+  tampoco aparece en la pantalla de bloqueo.
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.
+- `widget.js` (v1.10): lógica pura del widget — eventos extra (`flujo.*`, `estudio.*`, `turno.respuesta`, `resp`/`error` de sus comandos),
+  `ModeloWidget` (estado, último intercambio, flujos, estudio, comandos con `id` único, vencimientos; lee las aprobaciones y la reunión del
+  `ModeloIsla` compartido), fecha/hora en español, recorte con elipsis, posición por defecto y ajuste al monitor. Test: `tests/widget.test.mjs`.
+- `vista-widget.js` (v1.10): la parte St/Clutter del widget (tarjeta, burbuja, arrastre, capas, temporizadores).
 - `orbe.js`: el orbe tiene 6 capas (halo, anillo punteado, arcos, partículas, onda y núcleo) pintadas con Cairo **una sola vez**. Por cuadro solo cambian el giro, la escala y la opacidad de las capas (transformaciones de Clutter en la GPU), así que no se rasteriza nada en cada frame.
 - `extension.js`: actor `St` en `Main.layoutManager.uiGroup` (por encima de las ventanas). Usa un `Clutter.Timeline` ligado al reloj de cuadros del compositor, que **solo existe mientras la isla está visible**, y `ease()` para las transiciones (respeta solo «reducir animaciones»).
-- **Bus**: cliente NDJSON de `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock` (`hola` con `suscribir: estado.*, tts.*, turno.*, despertar.*, reunion.*` y, desde v1.9, `atencion.*, delegacion.*, archivos.*, sistema.*, estudio.*` para saber cuándo se resuelve una solicitud;
+- **Bus**: cliente NDJSON de `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock` (`hola` con `suscribir: estado.*, tts.*, turno.*, despertar.*, reunion.*`; desde v1.9, `atencion.*, delegacion.*, archivos.*, sistema.*, estudio.*` para saber cuándo se resuelve una solicitud; desde v1.10, `flujo.*` para el widget;
   tras la respuesta a `hola` manda `reunion.estado {}`; un backend sin v1.8 responde con error y se ignora).
   - Reconexión con *backoff* de 0,25 s a 30 s. El backoff vuelve a 0,25 s solo cuando llega la respuesta a `hola`, así que un servidor que acepta y cierra la conexión no provoca un bucle rápido de reconexiones.
   - Además vigila la ruta del socket con inotify (`Gio.FileMonitor`): en cuanto el backend crea el socket, reconecta en unos 0,15 s, sin sondear.
@@ -40,7 +88,18 @@ Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arr
 - **Fallback D-Bus** `local.jarvis.Overlay` (`/local/jarvis/Overlay`): métodos `SetEstado(s)`, `SetRms(d)` (solo si no hay socket), `Mostrar(b)` y `Alternar()`, y propiedades `Estado`, `FuenteActiva` y `Diagnostico`.
 - **Atajo** `atajo` (por defecto `<Super>space`): muestra u oculta la isla. No se registra si choca con otro atajo (fuente de entrada o IBus) salvo que actives `forzar-atajo`.
 
-Claves GSettings (`org.gnome.shell.extensions.jarvis-overlay`): `atajo`, `forzar-atajo`, `auto-mostrar`, `ocultar-tras-ms` (4000), `socket-ruta`, `app-comando`, `atencion-al-frente` (v1.9, `true`). Las claves `tamano` y `posicion` del prototipo anterior ya no existen.
+Claves GSettings (`org.gnome.shell.extensions.jarvis-overlay`): `atajo`, `forzar-atajo`, `auto-mostrar`, `ocultar-tras-ms` (4000), `socket-ruta`, `app-comando`, `atencion-al-frente` (v1.9, `true`) y, para el widget (v1.10):
+
+| Clave | Tipo | Defecto | Qué hace |
+|---|---|---|---|
+| `widget-mostrar` | b | `true` | Muestra el widget |
+| `widget-modo` | s | `'encima'` | `encima` (sobre las ventanas) o `escritorio` (bajo las ventanas, sobre el fondo) |
+| `widget-ocultar-pantalla-completa` | b | `true` | Lo oculta mientras su monitor está a pantalla completa |
+| `widget-opacidad` | i (30–100) | `92` | Opacidad en % |
+| `widget-x`, `widget-y` | i | `-1` | Posición (px lógicos); -1 = abajo a la derecha del monitor principal |
+| `widget-plegado` | b | `false` | Plegado a la burbuja |
+
+Todas están en las preferencias (`gnome-extensions prefs jarvis-overlay@jarvis.local`, grupo «Widget de escritorio», con un botón para restablecer la posición). Las claves `tamano` y `posicion` del prototipo anterior ya no existen.
 
 ## Prueba en GNOME Shell anidado (no toca la sesión real)
 
@@ -65,8 +124,15 @@ nested-test/probar-isla.sh [DIR_CAPTURAS]     # ISLA_TMP=dir para el estado temp
   - v1.9: atención inmediata — píldora ámbar sin timeline (solo el temporizador de caducidad), persistente, tapada por un turno y de
     vuelta al acabar, dos a la vez, resuelta por su fin, por el turno siguiente (pregunta), por caducidad y con `atencion.resuelta`; clic sin
     app → `app-comando`; con la ventana «Jarvis» detrás, la isla la trae al frente. `nested-test/probar-isla.sh DIR --solo-v19` hace solo esto;
-  - caída y vuelta del bus.
-- **Salida**: deja capturas `isla-NN-*.png` y `isla-montaje.png`, mide la CPU del shell anidado y comprueba que el log del shell no contiene textos del turno. Resultado actual: **26/26 comprobaciones OK**. Montaje de referencia: `nested-test/capturas/isla-montaje.png`.
+  - v1.10 C: el widget — visible en reposo sin timeline y solo con el reloj (CPU medida), estado y orbe animado durante un turno, último
+    intercambio, clics virtuales en el micrófono (el bus falso recibe `escucha.ptt`, responde `grabando` y luego `ocupado` → aviso), en
+    «Reunión» / «Terminar reunión» (`reunion.iniciar` / `reunion.terminar`, cronómetro de 1 Hz solo durante la reunión), aprobaciones
+    pendientes (contador; clic → `app-comando`), plegar con «–» y desplegar con clic en la burbuja, progreso de estudio y de flujo (y su fin
+    que se quita solo), arrastre con el botón pulsado (posición comprobada con `gsettings --schemadir` de la copia), ajuste de una posición
+    fuera del monitor, opacidad, pantalla completa (`make_fullscreen()` por `Eval`), modo «solo en el escritorio» y «reducir animaciones».
+    `nested-test/probar-isla.sh DIR --solo-v110` hace solo el reposo y el widget (capturas `v110-widget-*.png` y `v110-widget-montaje.png`);
+  - caída y vuelta del bus (el widget pasa a «Sin conexión»).
+- **Salida**: deja capturas `isla-NN-*.png` e `isla-montaje.png` (y `v110-widget-*.png` / `v110-widget-montaje.png` del widget), mide la CPU del shell anidado y comprueba que el log del shell no contiene textos del turno. Resultado actual: **81/81 comprobaciones OK** (solo el widget, `--solo-v110`: **36/36**). Montaje de referencia: `nested-test/capturas/isla-montaje.png`.
 - Para las capturas y el `Eval` se activa `unsafe_mode` con una extensión que **solo existe dentro del entorno temporal de la prueba**.
 
 ## Instalar o actualizar en tu sesión real (hazlo tú; Wayland exige cerrar sesión)
@@ -96,6 +162,18 @@ gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensio
 
 ## Limitaciones conocidas
 
+- v1.10 (widget):
+  - El modo `escritorio` usa `Main.layoutManager._backgroundGroup` (privado de GNOME Shell; si desapareciera, el widget cae a `encima`).
+    En ese modo, con ventanas maximizadas no se ve hasta minimizarlas, y no aparece en la vista de actividades.
+  - Con el modo `encima` el widget puede tapar una parte de una app (por eso es arrastrable, plegable y con opacidad).
+  - El progreso de flujo cuenta los pasos que el backend ha publicado: si no publica todos como `pendiente` al empezar, M crece a medida
+    que avanzan los pasos.
+  - El orbe del widget en «hablando» sigue el nivel de voz de la isla (`tts.envelope`) solo mientras la isla está visible; si está oculta
+    (p. ej. con la app Jarvis enfocada), gira sin pulso de voz.
+  - El arrastre es con el ratón (o el panel táctil); con pantalla táctil solo se pliega/despliega con un toque.
+  - En la prueba anidada, Clutter elige el destino de un evento con la posición actual del puntero, así que el arrastre se simula con
+    varias llamadas `Eval` (no hace falta en uso real).
+
 - Solo aparece en el **monitor principal**.
 - v1.9: sin `atencion.resuelta` en el backend, una delegación, un estudio o un ajuste que el usuario **cancela** en la app no emiten ningún
   evento (`aprobado:false` → `{}`), así que la píldora sigue hasta su caducidad (10 min). Recomendado: que el backend publique
@@ -112,5 +190,7 @@ gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensio
   | Reposo | ≈ 0,1–0,7 % de un núcleo, igual que sin la extensión |
   | Isla animada | ≈ 4–7 %, incluido el reloj de cuadros a 60 Hz del propio shell |
   | Píldora de reunión (reloj de 1 Hz, sin timeline) | ≈ 0,4 %, igual que en reposo |
+  | Reposo con el widget visible (v1.10: solo el reloj de 1/min) | ≈ 0,1–0,6 % |
+  | Reunión con la píldora y el widget desplegado (dos relojes de 1 Hz) | ≈ 0,5 % |
 
   En el hardware real (GPU dedicada) debería ser menor. Antes de pasar a capas cacheadas, el orbe con Cairo por cuadro costaba ≈ 11 %.

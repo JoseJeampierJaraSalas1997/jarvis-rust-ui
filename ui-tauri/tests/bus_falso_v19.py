@@ -145,6 +145,21 @@ NODOS_ESTUDIO = [("proy-pagos", "proyecto", "pagos", "Proyecto en ~/Proyectos/pa
                  ("doc-arq", "documento", "arquitectura.md", "Arquitectura del módulo de pagos.")]
 
 
+# v1.10: inventario por carpetas de primer nivel de ~ (suman los 12 840 archivos; marcadas las de documentos y proyectos)
+CARPETAS_ESTUDIO = [
+    {"ruta": "Documentos", "n_archivos": 2310, "bytes": 412_000_000, "n_proyectos": 0, "proyectos": [], "seleccionada": True},
+    {"ruta": "Proyectos", "n_archivos": 3120, "bytes": 88_400_000, "n_proyectos": 17,
+     "proyectos": ["pagos", "jarvis-personal", "notas-cli", "tienda-api", "blog", "sdk-pagos", "scripts", "portafolio"], "seleccionada": True},
+    {"ruta": "Universidad", "n_archivos": 1480, "bytes": 96_000_000, "n_proyectos": 3, "proyectos": ["tesis", "simulador-colas", "compiladores"], "seleccionada": True},
+    {"ruta": "Escritorio", "n_archivos": 214, "bytes": 15_300_000, "n_proyectos": 0, "proyectos": [], "seleccionada": True},
+    {"ruta": "Descargas", "n_archivos": 4310, "bytes": 2_930_000_000, "n_proyectos": 2, "proyectos": ["demo-react", "plantilla-latex"], "seleccionada": False},
+    {"ruta": "wt-estudio", "n_archivos": 420, "bytes": 9_800_000, "n_proyectos": 1, "proyectos": ["jarvis-personal (worktree)"], "seleccionada": False},
+    {"ruta": "Respaldos", "n_archivos": 986, "bytes": 1_240_000_000, "n_proyectos": 0, "proyectos": [], "seleccionada": False},
+]
+EXCLUIDAS_ESTUDIO = [{"motivo": "sensibles", "n": 214}, {"motivo": "ocultas", "n": 18430}, {"motivo": "dependencias", "n": 96210},
+                     {"motivo": "compilados", "n": 12020}, {"motivo": "multimedia", "n": 3311}, {"motivo": "grandes", "n": 87}]
+
+
 def slug(t):
     s = re.sub(r"[^a-z0-9]+", "-", t.lower().translate(str.maketrans("áéíóúñü", "aeiounu"))).strip("-")
     return s[:40] or "artefacto"
@@ -262,6 +277,9 @@ class V19:
         self.pregunta_pend = None
         texto = r if isinstance(r, str) else " y ".join(r)
         self.log(f"pregunta.responder {p['pregunta_id']}: {texto!r}")
+        if p.get("al_responder"):   # v1.10: la pregunta es de un flujo (parámetro o «¿sigo?»): sigue el flujo, sin turno nuevo
+            p["al_responder"](texto)
+            return True, {}
         tid = self.nuevo_turno()
         self.pub("turno.inicio", {"turno_id": tid, "activacion": "texto"})
         self.tarea = asyncio.ensure_future(self.responder(tid, [f"Perfecto: {texto}.", "Sigo con la tarea."]))
@@ -336,6 +354,9 @@ class V19:
             caduca = 20.0 if "caduca" in texto.lower() else self.caduca
             s = {"solicitud_id": f"est-{self.n_est}", "nonce": secrets.token_urlsafe(24), "n_archivos": 12840, "bytes": 734_003_200,
                  "n_proyectos": 23, "eta_min": 42, "caduca_ts": round(time.time() + caduca, 3)}
+            if not getattr(self, "estudio_sin_carpetas", False):   # v1.10: lista de carpetas para elegir (--estudio-sin-carpetas: formato v1.9)
+                s["carpetas"] = [dict(c) for c in CARPETAS_ESTUDIO]
+                s["excluidas_resumen"] = [dict(x) for x in EXCLUIDAS_ESTUDIO]
             self.est_pend = s
             self.pub("estudio.solicitud", dict(s))
             self.atencion("estudio.solicitud", s["solicitud_id"], "Estudiar 12 840 archivos de tus carpetas")
@@ -358,7 +379,7 @@ class V19:
         try:
             paso = 0.25 * self.escala_estudio
             for fase, frac in FASES_ESTUDIO:
-                total = 12840 if fase in ("inventario", "extraccion", "indice") else 23 if fase in ("proyectos", "resumen") else 48211 // 100
+                total = e.get("n_sel", 12840) if fase in ("inventario", "extraccion", "indice") else 23 if fase in ("proyectos", "resumen") else 48211 // 100
                 e.update(fase=fase, total=total, hechos=0)
                 n = max(4, int(frac * 240))
                 for i in range(1, n + 1):
@@ -384,7 +405,7 @@ class V19:
         e = self.est
         self.est, self.est_tarea = None, None
         cancelado = motivo == "cancelado"
-        fin = {"n_archivos": 12840 if not cancelado else e["hechos"], "n_proyectos": 23 if not cancelado else 4,
+        fin = {"n_archivos": e.get("n_sel", 12840) if not cancelado else e["hechos"], "n_proyectos": 23 if not cancelado else 4,
                "n_fragmentos": 48211 if not cancelado else 3120, "duracion_s": round(time.monotonic() - e["t0"], 1)}
         if cancelado:
             fin["motivo"] = "cancelado"
@@ -413,11 +434,21 @@ class V19:
                 return True, {}
             if self.est:
                 return False, ("ocupado", "ya hay un estudio en curso")
-            self.est = {"fase": "inventario", "hechos": 0, "total": p["n_archivos"], "pausado": False, "t0": time.monotonic()}
+            total, resp = p["n_archivos"], {}
+            if "carpetas" in d:   # v1.10: solo las carpetas elegidas, validadas contra las del inventario
+                elegidas, inv = d["carpetas"], {c["ruta"]: c for c in p.get("carpetas", [])}
+                if not isinstance(elegidas, list) or not elegidas or not all(isinstance(r, str) and r in inv for r in elegidas) or len(set(elegidas)) != len(elegidas):
+                    self.est_pend = p   # no quema la solicitud
+                    return False, ("invalido", "carpetas vacías, repetidas o que no están en el inventario")
+                total = sum(inv[r]["n_archivos"] for r in elegidas)
+                peso = lambda c: c["n_archivos"] + 40 * c["n_proyectos"]
+                resp = {"eta_min": round(p["eta_min"] * sum(peso(inv[r]) for r in elegidas) / sum(peso(c) for c in inv.values()), 1), "carpetas": elegidas}
+                self.log(f"estudio.responder {p['solicitud_id']}: {len(elegidas)} carpetas → {total} archivos")
+            self.est = {"fase": "inventario", "hechos": 0, "total": total, "n_sel": total, "pausado": False, "t0": time.monotonic()}
             self.est_pausa_usuario = False
             self.est_tarea = asyncio.ensure_future(self.estudiar())
             self.log(f"estudio.responder {p['solicitud_id']}: aprobado → estudiando (de mentira)")
-            return True, {}
+            return True, resp
         if nombre == "estudio.estado":
             return True, dict(self.progreso_estudio(), activo=True) if self.est else {"activo": False}
         if not self.est:
@@ -455,6 +486,9 @@ class V19:
         if self.pregunta_pend and time.time() - self.pregunta_pend["t0"] < 300:
             p, self.pregunta_pend = self.pregunta_pend, None
             self.log(f"router {tid}: respuesta a la pregunta {p['pregunta_id']} por texto/voz")
+            if p.get("al_responder"):   # v1.10: pregunta de un flujo
+                p["al_responder"](texto.strip())
+                return self.responder(tid, ["Entendido, sigo con el flujo."])
             return self.responder(tid, [f"Entendido: {texto.strip().rstrip('.')}.", "Sigo con la tarea."])
         if re.search(r"\b(hazme|haz|crea|créame|creame|genera|prepárame|preparame)\b", low) and any(k in low for k, _ in TIPOS_PALABRAS):
             self.log(f"router {tid}: crear_artefacto")

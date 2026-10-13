@@ -5,6 +5,8 @@
 // prioridad 1 la expande ~6 s y las respuestas silenciosas se leen en la isla.
 // v1.9: atención inmediata — píldora ámbar persistente «Necesito tu aprobación: …» (sin timeline; solo un temporizador hasta la
 // caducidad de la solicitud) hasta que se resuelve; clic → enfoca la ventana de Jarvis (o abre la app si no está abierta).
+// v1.10 C: widget de escritorio persistente (vista-widget.js + widget.js): orbe, estado, fecha y hora, último intercambio,
+// aprobaciones, progreso de estudio/flujo/reunión y botones (escucha.ptt, reunión, abrir app); plegable y arrastrable.
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -18,6 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION, TIPOS_CONSEJO, mmss} from './isla.js';
 import {Orbe} from './orbe.js';
+import {VistaWidget} from './vista-widget.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="SetEstado"><arg type="s" direction="in" name="estado"/></method>
@@ -48,6 +51,7 @@ export default class JarvisOverlay extends Extension {
         this._fuente = 'ninguna'; this._mostrada = false; this._vista = null;
         this._st = St.Settings.get();
         this._construir();
+        this._widget = new VistaWidget(this);   // v1.10 C
         this._conectarAtajo();
         this._exportarDbus();
         this._backoff = 250; this._conectarBus(); this._vigilarSocket();
@@ -71,6 +75,7 @@ export default class JarvisOverlay extends Extension {
         if (this._dbus) { this._dbus.unexport(); this._dbus = null; }
         if (this._nombreId) { Gio.bus_unown_name(this._nombreId); this._nombreId = 0; }
         this._tl?.stop(); this._tl = null;
+        this._widget?.destroy(); this._widget = null;
         this._isla?.destroy(); this._orbeObj = null; this._isla = null;
         this._modelo = null; this._cola = null; this._s = null; this._st = null;
     }
@@ -264,6 +269,7 @@ export default class JarvisOverlay extends Extension {
 
     _actualizarVisibilidad(animar = true) {
         if (!this._isla) return;
+        this._widget?.refrescar();   // v1.10: el widget lee las aprobaciones y la reunión del mismo modelo
         // v1.9: la píldora de atención se muestra siempre (es una petición del usuario pendiente), aunque auto-mostrar esté apagado
         const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || ['aviso', 'atencion'].includes(this._modelo.fase));
         const puede = !Main.sessionMode.isLocked && !this._appEnfocada();
@@ -494,9 +500,11 @@ export default class JarvisOverlay extends Extension {
             try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
             this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
             const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
-                version: '3', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
+                version: '4', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
                     // v1.9: atención inmediata y los eventos que la resuelven
-                    'atencion.*', 'delegacion.*', 'archivos.*', 'sistema.*', 'estudio.*']}}) + '\n';
+                    'atencion.*', 'delegacion.*', 'archivos.*', 'sistema.*', 'estudio.*',
+                    // v1.10: progreso de los flujos de trabajo para el widget
+                    'flujo.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
@@ -518,13 +526,22 @@ export default class JarvisOverlay extends Extension {
             let linea;
             try { [linea] = s.read_line_finish_utf8(res); } catch (e) { linea = null; }
             if (linea === null) { this._perdida(); return; }
-            if (linea.length <= 65536) { try { this._aplicar(interpretar(JSON.parse(linea))); } catch (e) { /* línea inválida: se ignora */ } }
+            if (linea.length <= 65536) {
+                let obj = null;
+                try { obj = JSON.parse(linea); } catch (e) { /* línea inválida: se ignora */ }
+                if (obj) {   // (sin el mensaje del error en el log: podría llevar textos del usuario)
+                    const ev = interpretar(obj);
+                    try { this._aplicar(ev); } catch (e) { console.warn(`[jarvis-overlay] isla: ${e.name} ${e.stack?.split('\n')[0] ?? ''}`); }
+                    try { this._widget?.mensaje(obj, ev); } catch (e) { console.warn(`[jarvis-overlay] widget: ${e.name} ${e.stack?.split('\n')[0] ?? ''}`); }
+                }
+            }
             this._leer(cancel);
         });
     }
 
     _perdida() {
         this._cerrarBus(); this._fuente = 'dbus';
+        this._widget?.desconectado();
         // el backend cayó a mitad de un turno: cerrar la isla con normalidad
         if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
         // sin backend no hay reunión que mostrar (al reconectar se pide reunion.estado)
@@ -554,7 +571,10 @@ export default class JarvisOverlay extends Extension {
         const self = this;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(DBUS_XML, {
             SetEstado(e) {
-                if (self._fuente !== 'socket') self._aplicar({tipo: 'estado', estado: e, motivo: e === 'escuchando' ? 'grabando' : undefined});
+                if (self._fuente !== 'socket') {
+                    const ev = {tipo: 'estado', estado: e, motivo: e === 'escuchando' ? 'grabando' : undefined};
+                    self._aplicar(ev); self._widget?.mensaje(null, ev);
+                }
             },
             SetRms(r) {
                 if (self._fuente !== 'socket') self._aplicar({tipo: 'envelope', frames: [{t: null, rms: Math.min(1, Math.max(0, r))}]});
@@ -570,7 +590,8 @@ export default class JarvisOverlay extends Extension {
                     atencion: self._modelo?.atencion.size ?? 0, ambar: !!self._isla?.has_style_class_name?.('ambar'),
                     reunion: !!self._modelo?.reunion, reloj: !!self._tReloj, consejo: self._modelo?.fase === 'consejo',
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
-                    w: self._isla?.width, h: self._isla?.height});
+                    w: self._isla?.width, h: self._isla?.height,
+                    widget: self._widget?.diagnostico() ?? null});   // v1.10 C
             },
         });
         this._dbus.export(Gio.DBus.session, '/local/jarvis/Overlay');

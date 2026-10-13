@@ -7,6 +7,10 @@
 //   La cabecera muestra «Estudio 42 %» (clic: muestra u oculta el panel).
 // · `estudio.fin {n_archivos, n_proyectos, n_fragmentos, duracion_s}` → el panel pasa a ✓ y en la conversación queda el resumen.
 // · Al conectar se pide `estudio.estado` para recuperar un estudio en curso.
+// v1.10 (§v1.10 A): si la solicitud trae `carpetas` [{ruta, n_archivos, bytes, n_proyectos, proyectos, seleccionada}], la tarjeta las
+//   lista con casillas (marcadas las que propone Jarvis), «Marcar todo» / «Ninguna», totales y tiempo estimado que se recalculan al
+//   marcar, y `excluidas_resumen` plegable; «Empezar a estudiar» manda además `carpetas` (las marcadas) y no se puede pulsar sin
+//   ninguna. Sin `carpetas` (backend v1.9) la tarjeta es la de antes.
 import {tamLegible} from './archivos.js';
 import {duracionLegible} from './deleg.js';
 
@@ -40,6 +44,36 @@ export function rutaCorta(r, max = 56) {
   return '…' + (i >= 0 && i < 20 ? corte.slice(i) : corte);
 }
 
+// ---------- v1.10: carpetas ----------
+/** Peso de una carpeta para estimar el tiempo: los proyectos cuestan más (se resumen aparte). */
+const peso = (c) => (Number(c.n_archivos) || 0) + 40 * (Number(c.n_proyectos) || 0);
+/** Totales de las carpetas marcadas (`sel`: Set de rutas). */
+export function totalesSeleccion(carpetas, sel) {
+  const t = {n: 0, n_archivos: 0, bytes: 0, n_proyectos: 0};
+  for (const c of carpetas || []) if (sel.has(c.ruta)) { t.n++; t.n_archivos += Number(c.n_archivos) || 0; t.bytes += Number(c.bytes) || 0; t.n_proyectos += Number(c.n_proyectos) || 0; }
+  return t;
+}
+/** Tiempo estimado de lo marcado: la ETA del backend repartida por peso (archivos + proyectos); sin carpetas, la del backend. */
+export function etaSeleccion(sol, sel) {
+  const l = sol?.carpetas;
+  if (!Array.isArray(l) || !l.length) return Number(sol?.eta_min);
+  const total = l.reduce((a, c) => a + peso(c), 0);
+  if (!total) return Number(sol.eta_min);
+  const parte = l.reduce((a, c) => a + (sel.has(c.ruta) ? peso(c) : 0), 0);
+  return parte ? Math.max(0.5, Number(sol.eta_min) * parte / total) : 0;
+}
+/** «~/Documentos»; `.` = los archivos sueltos de la carpeta personal. */
+export const nombreCarpeta = (r) => (r === '.' ? '~ (archivos sueltos)' : `~/${r}`);
+export const MOTIVOS_EXCLUSION = {
+  sensibles: 'Rutas sensibles (claves, .env, .ssh, gestores de contraseñas…)', sensible: 'Rutas sensibles (claves, .env, .ssh, gestores de contraseñas…)',
+  ocultas: 'Carpetas y archivos ocultos', ocultos: 'Carpetas y archivos ocultos', caches: 'Cachés', cache: 'Cachés', 'cachés': 'Cachés',
+  dependencias: 'Dependencias (node_modules, venv, vendor…)', node_modules: 'node_modules', venv: 'Entornos virtuales',
+  compilados: 'Compilados (target, dist, build…)', build: 'Compilados (target, dist, build…)', binarios: 'Binarios', multimedia: 'Fotos, audio y vídeo',
+  grandes: 'Archivos de más de 5 MB', tamano: 'Archivos de más de 5 MB', git: 'Historial de git (.git)', tipo: 'Tipos que no se leen', otros: 'Otros',
+  worktrees: 'Copias de trabajo de git (worktrees) duplicadas', duplicados: 'Duplicados',
+};
+export const motivoExclusion = (m) => MOTIVOS_EXCLUSION[String(m || '').toLowerCase()] || (m ? String(m).charAt(0).toUpperCase() + String(m).slice(1).replace(/_/g, ' ') : 'Otros');
+
 const ICO = {
   cerebro: '<path d="M6 2.5a2.2 2.2 0 00-3.4 2.3A2.3 2.3 0 002 9a2.3 2.3 0 002.6 3.3A2 2 0 008 13V3.4A1.7 1.7 0 006 2.5zM10 2.5a2.2 2.2 0 013.4 2.3A2.3 2.3 0 0114 9a2.3 2.3 0 01-2.6 3.3A2 2 0 018 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
   reloj: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
@@ -63,6 +97,7 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
   // ---------- solicitud ----------
   function crearTarjeta(sol) {
     if (tarjetas.has(sol.solicitud_id)) return;
+    if (Array.isArray(sol.carpetas) && sol.carpetas.length) return crearTarjetaCarpetas(sol);
     const el = h('article', 'ecard');
     el.innerHTML = `
       <header class="dc-h">${svg('cerebro')}<span class="dc-k">ESTUDIO DE CARPETAS · CONFIRMACIÓN</span><span class="dc-reloj" role="timer" aria-live="off">${svg('reloj')}<span></span></span></header>
@@ -89,6 +124,85 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
     tarjetas.set(sol.solicitud_id, c);
     agregar(el);
     log && log(`estudio.solicitud ${sol.solicitud_id} archivos=${sol.n_archivos} proyectos=${sol.n_proyectos}`);
+  }
+
+  // v1.10: tarjeta con la lista de carpetas para elegir
+  function crearTarjetaCarpetas(sol) {
+    const sel = new Set(sol.carpetas.filter((c) => c.seleccionada).map((c) => c.ruta));
+    const el = h('article', 'ecard ecard-carp');
+    el.innerHTML = `
+      <header class="dc-h">${svg('cerebro')}<span class="dc-k">ELIGE LAS CARPETAS</span><span class="dc-reloj" role="timer" aria-live="off">${svg('reloj')}<span></span></span></header>
+      <h3 class="dc-t" tabindex="-1">¿Qué carpetas quieres que estudie?</h3>
+      <p class="ec-sub">Marqué las que parecen documentos y proyectos; las enormes o dudosas (descargas, copias, respaldos) quedan sin marcar. Cambia lo que quieras.</p>
+      <section class="ec-carp" aria-label="Carpetas para estudiar">
+        <div class="ec-ch"><b>CARPETAS</b><span class="ec-cuenta" aria-live="polite"></span>
+          <button type="button" class="mini ec-todo">Marcar todo</button><button type="button" class="mini ec-nada">Ninguna</button></div>
+        <ul class="ec-lista" role="group" aria-label="Carpetas"></ul>
+      </section>
+      <dl class="ec-num ec-sel">
+        <div><dt>Archivos</dt><dd class="ec-a"></dd></div><div><dt>Tamaño</dt><dd class="ec-b"></dd></div>
+        <div><dt>Proyectos</dt><dd class="ec-p"></dd></div><div><dt>Tiempo estimado</dt><dd class="ec-t"></dd></div></dl>
+      <details class="ec-excl"><summary></summary><ul></ul><p class="ec-ex">Nunca se leen carpetas sensibles, ocultas, cachés, <code>node_modules</code>, <code>.git</code>,
+        entornos virtuales, compilados, binarios, multimedia ni archivos de más de 5 MB.</p></details>
+      <p class="ec-priv">${svg('candado')}<span><b>Todo se queda en esta PC.</b> Lo resume gemma4 en local, en segundo plano y con prioridad baja (se pausa mientras hablas o hay una reunión). Los fragmentos que parecen secretos se descartan.</span></p>
+      <p class="dc-sello" role="status" hidden></p>
+      <div class="dc-acc"><p class="dc-msg" role="status" aria-live="polite"></p><button type="button" class="btn sec so-no">Cancelar</button><button type="button" class="btn so-si ec-si">${svg('play')}<span>Empezar a estudiar</span></button></div>`;
+    const q = (x) => el.querySelector(x), ul = q('.ec-lista');
+    for (const c of sol.carpetas) {
+      const li = h('li', 'ec-c'), lab = h('label');
+      const cb = h('input'); cb.type = 'checkbox'; cb.checked = sel.has(c.ruta); cb.value = c.ruta;
+      const info = h('span', 'ec-ci');
+      const nom = h('span', 'ec-cn', nombreCarpeta(c.ruta)); nom.title = nombreCarpeta(c.ruta);
+      info.append(nom, h('span', 'ec-cm', `${miles(c.n_archivos)} archivo${Number(c.n_archivos) === 1 ? '' : 's'} · ${tamLegible(c.bytes)}`));
+      lab.append(cb, info);
+      const pr = Array.isArray(c.proyectos) ? c.proyectos.slice(0, 8) : [], np = Math.max(Number(c.n_proyectos) || 0, pr.length);
+      if (np) {
+        const chips = h('span', 'ec-chips');
+        chips.setAttribute('aria-label', `${np} proyecto${np === 1 ? '' : 's'}`);
+        for (const p of pr) chips.appendChild(h('span', 'ec-chip', p));
+        if (np > pr.length) chips.appendChild(h('span', 'ec-chip mas', `+${np - pr.length}`));
+        lab.appendChild(chips);
+      }
+      cb.addEventListener('change', () => { cb.checked ? sel.add(c.ruta) : sel.delete(c.ruta); recalcular(); });
+      li.appendChild(lab); ul.appendChild(li);
+    }
+    const marcar = (todas) => { for (const cb of ul.querySelectorAll('input')) { cb.checked = todas; todas ? sel.add(cb.value) : sel.delete(cb.value); } recalcular(); };
+    q('.ec-todo').addEventListener('click', () => marcar(true));
+    q('.ec-nada').addEventListener('click', () => marcar(false));
+    const ex = Array.isArray(sol.excluidas_resumen) ? sol.excluidas_resumen : [];
+    const nEx = ex.reduce((a, x) => a + (Number(x.n) || 0), 0);
+    q('.ec-excl summary').textContent = nEx ? `Qué no se estudia · ${miles(nEx)} archivo${nEx === 1 ? '' : 's'} excluido${nEx === 1 ? '' : 's'}` : 'Qué no se estudia';
+    for (const x of ex) { const li = h('li'); li.append(h('span', null, motivoExclusion(x.motivo)), h('b', null, miles(x.n))); q('.ec-excl ul').appendChild(li); }
+    let etaResp = null, c = null;
+    function recalcular() {
+      const t = totalesSeleccion(sol.carpetas, sel);
+      q('.ec-cuenta').textContent = `${t.n} de ${sol.carpetas.length} marcada${sol.carpetas.length === 1 ? '' : 's'}`;
+      q('.ec-a').textContent = miles(t.n_archivos); q('.ec-b').textContent = tamLegible(t.bytes); q('.ec-p').textContent = miles(t.n_proyectos);
+      q('.ec-t').textContent = etaResp != null ? etaLegible(etaResp) : t.n ? etaLegible(etaSeleccion(sol, sel)) : '—';
+      q('.ec-sel').dataset.vacia = t.n ? '0' : '1';
+      if (c) solicitudes.pintar(c);
+    }
+    c = solicitudes.nueva({sol, el, nombre: 'estudio.responder',
+      extra: () => ({carpetas: sol.carpetas.map((x) => x.ruta).filter((r) => sel.has(r))}),
+      bloqueado: () => sel.size === 0,
+      alPintar: (c) => {
+        const pend = c.estado === 'pendiente';
+        for (const x of el.querySelectorAll('.ec-lista input, .ec-todo, .ec-nada')) x.disabled = !pend;
+        if (pend && !sel.size && !c.msg) { const m = q('.dc-msg'); m.textContent = 'Marca al menos una carpeta para empezar.'; m.dataset.t = 'info'; }
+      },
+      textos: {si: 'Empezar a estudiar', enviando: 'Empezando…', sellos: {
+        confirmada: [(c) => `✓ Confirmado — Jarvis está estudiando ${sel.size} carpeta${sel.size === 1 ? '' : 's'} en segundo plano (abajo a la izquierda).`, 'ok'],
+        rechazada: ['Cancelado — no se leyó nada.', 'info'],
+        caducada: ['Caducada — no se leyó nada. Si aún lo quieres, pídeselo de nuevo a Jarvis.', 'warn'],
+        invalida: ['Esta solicitud ya no es válida (caducó o ya se respondió). No se leyó nada.', 'warn']}},
+      alResp: (_c, r) => {
+        if (Number.isFinite(Number(r?.eta_min)) && r.eta_min !== null) { etaResp = Number(r.eta_min); recalcular(); }
+        if (!prog) progreso({fase: 'inventario', hechos: 0, total: totalesSeleccion(sol.carpetas, sel).n_archivos, pausado: false});
+      }});
+    tarjetas.set(sol.solicitud_id, c);
+    recalcular();
+    agregar(el);
+    log && log(`estudio.solicitud ${sol.solicitud_id} carpetas=${sol.carpetas.length} marcadas=${sel.size}`);
   }
 
   // ---------- progreso ----------
@@ -183,10 +297,21 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
 
   // ---------- pruebas (solo JARVIS_UI_AUTOTEST) ----------
   const ultima = () => [...tarjetas.values()].at(-1);
-  function pasoPrueba(a) {
+  function pasoPrueba(a, arg) {
     const c = ultima();
     switch (a) {
       case 'solicitud': return c && c.estado === 'pendiente' && performance.now() >= c.armado ? 100 : -1;
+      // v1.10: casillas de las carpetas (equivalen a clics del usuario; la confirmación sigue exigiendo !est:confirmar)
+      case 'carpetas': return c && c.el.querySelector('.ec-lista') ? 100 : -1;
+      case 'marcar': { const cb = c?.el.querySelectorAll('.ec-lista input')[Number(arg) || 0]; if (!cb) return -1; cb.click(); return 250; }
+      case 'todas': c?.el.querySelector('.ec-todo')?.click(); return 250;
+      case 'ninguna': c?.el.querySelector('.ec-nada')?.click(); return 250;
+      case 'abrirexcl': { const d = c?.el.querySelector('.ec-excl'); if (d) d.open = true; return 250; }
+      // «ver» lleva el inicio de la tarjeta arriba; «ver:fin», su final abajo (para ver los botones)
+      case 'ver': if (!c) return -1; logEl.style.scrollBehavior = 'auto';
+        logEl.scrollTop = arg === 'fin' ? Math.max(0, c.el.offsetTop + c.el.offsetHeight - logEl.offsetTop - logEl.clientHeight + 12) : Math.max(0, c.el.offsetTop - logEl.offsetTop - 12);
+        logEl.style.scrollBehavior = ''; return 300;
+      case 'bloqueada': return c && c.el.querySelector('.so-si').disabled && c.estado === 'pendiente' ? 100 : -1;
       case 'confirmar': if (!c || c.estado !== 'pendiente' || performance.now() < c.armado) return -1; solicitudes.confirmar(c); return 500;
       case 'cancelar': if (!c) return -1; solicitudes.rechazar(c); return 400;
       case 'progreso': return prog && prog.hechos > 0 ? 100 : -1;

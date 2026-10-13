@@ -8,6 +8,7 @@
 # La app guarda sus capturas con el snapshot de WebKit (JARVIS_UI_CAPTURA, pasos «!captura:x» del autotest) y el escritorio
 # anidado se captura con org.gnome.Shell.Screenshot de la sesión D-Bus aislada (extensión unsafe_mode SOLO en el entorno temporal).
 # Uso: tests/capturas-anidadas.sh DIR_CAPTURAS [PREFIJO]        (APP_TMP=dir para el estado temporal)
+#      GUION=capturas_v110.py tests/capturas-anidadas.sh DIR v110   (v1.10: carpetas del estudio y flujos)
 set -uo pipefail
 T=$(cd "$(dirname "$0")" && pwd); UI=$T/..
 BIN=$UI/src-tauri/target/release/ui-tauri
@@ -40,13 +41,13 @@ app-comando='touch $W/clic-isla'
 KF
 export XDG_DATA_HOME=$W/data XDG_CONFIG_HOME=$W/config XDG_RUNTIME_DIR=$RUN XDG_CACHE_HOME=$W/cache XDG_STATE_HOME=$W/state GSETTINGS_BACKEND=keyfile
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
-export T W CAP PRE BIN SOCK=$RUN/jarvis/bus-app-test.sock
+export T W CAP PRE BIN GUION SOCK=$RUN/jarvis/bus-app-test.sock
 dbus-run-session -- bash -c '
   nice -n 10 gnome-shell --headless --wayland --no-x11 --virtual-monitor 1440x900 --wayland-display jarvis-app-0 > "$W/shell.log" 2>&1 & S=$!
   for i in $(seq 1 40); do gdbus introspect --session --dest org.gnome.Shell --object-path /org/gnome/Shell >/dev/null 2>&1 && break; sleep 0.5; done
   sleep 2
   export WAYLAND_DISPLAY=jarvis-app-0 GDK_BACKEND=wayland GDK_DEBUG=no-portals GTK_A11Y=none WEBKIT_DISABLE_DMABUF_RENDERER=1 __NV_DISABLE_EXPLICIT_SYNC=1
-  python3 "$T/capturas_v19.py" 2>&1 | tee "$W/guion.log"
+  python3 "$T/${GUION:-capturas_v19.py}" 2>&1 | tee "$W/guion.log"
   kill $S; for i in $(seq 1 20); do kill -0 $S 2>/dev/null || break; sleep 0.25; done; kill -9 $S 2>/dev/null; true
 '
 echo "estado temporal: $W"

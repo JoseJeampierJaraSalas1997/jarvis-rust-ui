@@ -87,3 +87,192 @@
     font-size: 13px;
     color: #ffe2a8;
 }
+
+/* v1.10 — widget de escritorio: tarjeta HUD (negro translúcido, borde y brillo cian sutiles) plegable a una burbuja */
+.jarvis-widget {
+    padding: 12px 14px 12px 12px;
+    spacing: 8px;
+    border-radius: 22px;
+    background-color: rgba(2, 7, 12, 0.9);
+    border: 1px solid rgba(0, 220, 255, 0.26);
+    box-shadow: 0 6px 24px 0 rgba(0, 190, 255, 0.16);
+}
+.jarvis-widget:hover {
+    border-color: rgba(0, 230, 255, 0.42);
+}
+.jarvis-widget.activo {
+    border-color: rgba(0, 230, 255, 0.5);
+    box-shadow: 0 6px 26px 0 rgba(0, 200, 255, 0.3);
+}
+.jarvis-widget-cab {
+    spacing: 10px;
+}
+.jarvis-widget-estado {
+    font-size: 15px;
+    font-weight: 700;
+    color: #e8fbff;
+    text-shadow: 0 0 6px rgba(0, 212, 255, 0.55);
+}
+.jarvis-widget-estado.inactivo,
+.jarvis-widget-estado.desconectado {
+    color: rgba(232, 251, 255, 0.8);
+    text-shadow: none;
+}
+.jarvis-widget-estado.desconectado {
+    color: rgba(255, 226, 168, 0.85);
+}
+.jarvis-widget-fecha {
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(0, 222, 255, 0.78);
+    letter-spacing: 0.4px;
+    font-feature-settings: "tnum";
+}
+.jarvis-widget-plegar {
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    font-size: 15px;
+    font-weight: 700;
+    color: rgba(200, 245, 255, 0.7);
+    background-color: rgba(0, 220, 255, 0.06);
+}
+.jarvis-widget-plegar:hover {
+    color: #e8fbff;
+    background-color: rgba(0, 220, 255, 0.18);
+}
+.jarvis-widget-sep {
+    height: 1px;
+    background-color: rgba(0, 220, 255, 0.14);
+}
+.jarvis-widget-fila {
+    spacing: 8px;
+}
+.jarvis-widget-quien {
+    width: 44px;
+    padding-top: 2px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: rgba(0, 222, 255, 0.72);
+}
+.jarvis-widget-texto {
+    font-size: 13px;
+    color: rgba(240, 250, 255, 0.92);
+    max-height: 36px;
+}
+.jarvis-widget-texto.tenue {
+    font-size: 12px;
+    font-style: italic;
+    color: rgba(220, 245, 255, 0.45);
+}
+.jarvis-widget-pend {
+    border-radius: 12px;
+    padding: 5px 10px;
+    background-color: rgba(255, 170, 40, 0.12);
+    border: 1px solid rgba(255, 184, 56, 0.6);
+}
+.jarvis-widget-pend:hover {
+    background-color: rgba(255, 170, 40, 0.24);
+}
+.jarvis-widget-pend-caja {
+    spacing: 8px;
+}
+.jarvis-widget-pend-texto {
+    font-size: 12px;
+    font-weight: 700;
+    color: #ffe2a8;
+}
+.jarvis-widget-punto {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+}
+.jarvis-widget-punto.ambar {
+    background-color: #ffb238;
+}
+.jarvis-widget-punto.rojo {
+    background-color: #ff4d5e;
+}
+.jarvis-widget-prog {
+    font-size: 12px;
+    color: rgba(225, 248, 255, 0.88);
+    font-feature-settings: "tnum";
+}
+.jarvis-widget-prog.ambar {
+    color: #ffe2a8;
+}
+.jarvis-widget-estudio {
+    spacing: 4px;
+}
+.jarvis-widget-barra {
+    height: 3px;
+    border-radius: 2px;
+    background-color: rgba(0, 220, 255, 0.14);
+}
+.jarvis-widget-barra-relleno {
+    border-radius: 2px;
+    background-color: rgba(0, 222, 255, 0.85);
+}
+.jarvis-widget-reunion {
+    spacing: 8px;
+}
+.jarvis-widget-aviso {
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffe2a8;
+}
+.jarvis-widget-botones {
+    spacing: 8px;
+    padding-top: 2px;
+}
+.jarvis-widget-boton {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 15px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #dff8ff;
+    background-color: rgba(0, 220, 255, 0.08);
+    border: 1px solid rgba(0, 220, 255, 0.24);
+}
+.jarvis-widget-boton:hover {
+    background-color: rgba(0, 220, 255, 0.18);
+    border-color: rgba(0, 230, 255, 0.5);
+}
+.jarvis-widget-boton:active {
+    background-color: rgba(0, 220, 255, 0.28);
+}
+.jarvis-widget-boton.mic {
+    width: 42px;
+    padding: 0;
+}
+.jarvis-widget-boton.activo,
+.jarvis-widget-boton.rojo {
+    color: #ffe0e3;
+    background-color: rgba(255, 77, 94, 0.2);
+    border-color: rgba(255, 77, 94, 0.7);
+}
+.jarvis-widget-burbuja {
+    border-radius: 30px;
+    background-color: rgba(2, 7, 12, 0.9);
+    border: 1px solid rgba(0, 220, 255, 0.3);
+    box-shadow: 0 4px 18px 0 rgba(0, 190, 255, 0.22);
+}
+.jarvis-widget-burbuja:hover {
+    border-color: rgba(0, 230, 255, 0.55);
+}
+.jarvis-widget-burbuja.ambar {
+    border-color: rgba(255, 184, 56, 0.7);
+}
+.jarvis-widget-insignia {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 9px;
+    font-size: 11px;
+    font-weight: 800;
+    text-align: center;
+    color: #1d1200;
+    background-color: #ffb238;
+}
