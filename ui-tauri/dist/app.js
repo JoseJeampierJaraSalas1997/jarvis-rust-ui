@@ -1,6 +1,8 @@
 // App Jarvis: conversación (turno.*), estado (estado.cambio), esfera reactiva (tts.envelope) y controles
 // (texto.enviar, escucha.ptt, turno.cancelar) sobre el bus-v1 vía el núcleo Rust (contrato app-v1).
+// v1.1: panel «Mi voz» (voz.js: perfil.*, enrolamiento.*) y verificación de hablante (turno.hablante).
 import {iniciarEscena} from './escena.js';
+import {iniciarVoz} from './voz.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
@@ -22,7 +24,7 @@ const SIN_CONEXION = {etq: 'Sin estado', esc: 'pausado', col: 'var(--tx2)', ico:
 let estado = 'inactivo', conectado = false, grabando = false, enviando = false;
 let turnoActivo = null;       // turno_id en curso (de turno.inicio a turno.fin)
 let pendienteTexto = null;    // {texto, el}: burbuja optimista hasta casarla con su turno
-const turnos = new Map();     // turno_id -> {usuario, jarvis, oraciones[], activacion}
+const turnos = new Map();     // turno_id -> {usuario, jarvis, oraciones[], activacion, hablante, rechazado, oculto}
 
 // ---------- reloj monotónico y envolvente TTS ----------
 let offsetNs = 0;
@@ -66,13 +68,37 @@ function burbuja(tipo, texto) {
 }
 function setTexto(el, texto) { el.querySelector('.txt').textContent = texto; alFondo(); }
 function pensandoEn(el) { el.querySelector('.txt').innerHTML = '<span class="puntos" aria-label="Jarvis está pensando"><i></i><i></i><i></i></span>'; }
-function aviso(texto, clase = '') {
+const ICO_AVISO = '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.5v4.2M8 11v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+const ICO_VOZ_NO = '<path d="M1.5 8h1.5M4.5 5.5v5M7 3v10M9.5 5.5v5M12 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M2 2l12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+function aviso(texto, clase = '', ico = ICO_AVISO) {
   const el = document.createElement('div');
   el.className = 'aviso ' + clase;
   el.setAttribute('role', 'status');
-  el.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.5v4.2M8 11v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span></span>';
+  el.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">${ico}</svg><span></span>`;
   el.querySelector('span').textContent = texto;
   return agregar(el);
+}
+const num2 = (x) => Number(x).toLocaleString('es', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+// «✓ tu voz» discreto en la burbuja del usuario de un turno de voz verificado
+function marcarVoz(tr) {
+  if (!tr.usuario || !tr.hablante?.verificado || tr.usuario.querySelector('.vozok')) return;
+  const m = document.createElement('span');
+  m.className = 'vozok'; m.textContent = '✓ tu voz'; m.title = 'Jarvis reconoció tu voz';
+  tr.usuario.querySelector('.quien').appendChild(m);
+}
+// Turno de voz rechazado: sin transcripción, solo el aviso (la similitud únicamente con JARVIS_UI_DEBUG=1)
+function rechazarVoz(tr) {
+  if (tr.rechazado) return;
+  tr.rechazado = true;
+  if (tr.usuario) { tr.usuario.remove(); tr.usuario = null; }
+  if (tr.jarvis) { tr.jarvis.remove(); tr.jarvis = null; }
+  const el = aviso('No reconocí tu voz', 'voz', ICO_VOZ_NO);
+  el.title = 'Este turno de voz no se atendió porque no coincide con tu perfil (panel Mi voz).';
+  if (cfg.debug && tr.hablante) {
+    const d = document.createElement('span'); d.className = 'dbgv';
+    d.textContent = `similitud ${num2(tr.hablante.similitud)} < umbral ${num2(tr.hablante.umbral)}`;
+    el.appendChild(d);
+  }
 }
 const norm = (s) => (s || '').trim().replace(/\s+/g, ' ');
 function turno(id) {
@@ -87,6 +113,10 @@ const motivoLegible = (m) => MOTIVOS[m] || (m ? String(m).replace(/_/g, ' ') : '
 function onTurno(nombre, d) {
   const id = d.turno_id; if (!id) return;
   const tr = turno(id);
+  // un backend que abriera turno durante el enrolamiento: esas grabaciones son muestras, no conversación
+  if (nombre === 'turno.inicio' && d.activacion !== 'texto' && voz.enrolando()) tr.oculto = true;
+  if (tr.oculto) { if (nombre === 'turno.fin' && turnoActivo === id) turnoActivo = null; actualizarControles(); return; }
+  if (tr.rechazado && nombre !== 'turno.fin') return;
   if (nombre === 'turno.inicio') {
     tr.activacion = d.activacion; turnoActivo = id;
     if (d.activacion === 'texto' && pendienteTexto) { tr.usuario = pendienteTexto.el; pendienteTexto = null; }
@@ -96,7 +126,11 @@ function onTurno(nombre, d) {
     if (!tr.usuario) tr.usuario = agregar(burbuja('usuario'));
     tr.usuario.classList.remove('escuchando', 'pendiente');
     setTexto(tr.usuario, d.texto);
+    marcarVoz(tr);
     jarvisDe(tr);
+  } else if (nombre === 'turno.hablante') {
+    tr.hablante = d;
+    if (d.verificado) marcarVoz(tr); else rechazarVoz(tr);
   } else if (nombre === 'turno.oracion') {
     tr.oraciones[d.idx] = d.texto;
     setTexto(jarvisDe(tr), tr.oraciones.filter((x) => x != null).join(' '));
@@ -109,7 +143,9 @@ function cerrarTurno(id, resultado, motivo) {
   const tr = turno(id);
   const conTexto = tr.oraciones.some((x) => x);
   if (tr.jarvis && !conTexto) { tr.jarvis.remove(); tr.jarvis = null; }
-  if (resultado === 'vacio') {
+  if (resultado === 'rechazado') {
+    rechazarVoz(tr);
+  } else if (resultado === 'vacio') {
     if (tr.usuario && tr.usuario.classList.contains('escuchando')) { tr.usuario.remove(); tr.usuario = null; }
     aviso(`No te escuché bien (${motivoLegible(motivo)})`);
   } else if (resultado === 'cancelado') {
@@ -120,8 +156,8 @@ function cerrarTurno(id, resultado, motivo) {
     aviso(`No pude completar la respuesta (${motivoLegible(motivo)})`);
   }
   if (turnoActivo === id) turnoActivo = null;
-  if (cfg.debug) T.core.invoke('log_ui', {linea: `turno ${id} fin=${resultado}${motivo ? ' motivo=' + motivo : ''} usuario=${tr.usuario ? JSON.stringify(cfg.debug_text ? tr.usuario.querySelector('.txt').textContent : tr.usuario.querySelector('.txt').textContent.length + ' car.') : '-'} jarvis=${conTexto ? (cfg.debug_text ? JSON.stringify(tr.oraciones.join(' ')) : tr.oraciones.length + ' oraciones') : '-'} burbujas=${log.querySelectorAll('.burbuja').length} avisos=${log.querySelectorAll('.aviso').length}`});
-  if (cfg.captura && !cfg.captura_ms && !cerrarTurno.capturado && resultado === 'ok' && (!cfg.autotest || tr.activacion === 'texto')) { cerrarTurno.capturado = true; setTimeout(() => T.core.invoke('captura'), 1200); }
+  if (cfg.debug) T.core.invoke('log_ui', {linea: `turno ${id} fin=${resultado}${motivo ? ' motivo=' + motivo : ''}${tr.hablante ? ` voz=${tr.hablante.verificado ? 'verificada' : 'rechazada'} sim=${tr.hablante.similitud}` : ''} usuario=${tr.usuario ? JSON.stringify(cfg.debug_text ? tr.usuario.querySelector('.txt').textContent : tr.usuario.querySelector('.txt').textContent.length + ' car.') : '-'} jarvis=${conTexto ? (cfg.debug_text ? JSON.stringify(tr.oraciones.join(' ')) : tr.oraciones.length + ' oraciones') : '-'} burbujas=${log.querySelectorAll('.burbuja').length} avisos=${log.querySelectorAll('.aviso').length}`});
+  if (cfg.captura && !cfg.captura_ms && !capturaPorPasos && !cerrarTurno.capturado && resultado === 'ok' && (!cfg.autotest || tr.activacion === 'texto')) { cerrarTurno.capturado = true; setTimeout(() => T.core.invoke('captura'), 1200); }
 }
 
 // ---------- estado y conexión ----------
@@ -135,7 +171,7 @@ function pintarEstado() {
 let tInactivo = 0;
 function setEstado(nuevo, motivo) {
   estado = ESTADOS[nuevo] ? nuevo : 'error';
-  if (estado === 'escuchando' && motivo === 'grabando') grabando = true;
+  if (estado === 'escuchando' && motivo === 'grabando' && !voz.enrolando()) grabando = true;
   if (estado !== 'escuchando') grabando = false;
   pintarEstado(); actualizarControles();
   // si el backend no manda turno.fin (versión antigua), no dejar el turno colgado
@@ -151,18 +187,35 @@ function setConexion(c) {
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
+  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
 
 // Solo pruebas (JARVIS_UI_AUTOTEST): pasos separados por «|»: texto a enviar (espera a que Jarvis esté libre),
-// «!mic» (pulsa el micrófono), «!detener», «!esperar:<ms>».
+// «!mic» (pulsa el micrófono), «!detener», «!esperar:<ms>», «!captura:<sufijo>» (JARVIS_UI_CAPTURA con sufijo).
+// Mi voz: «!voz» (abre el panel), «!enrolar» (Grabar mi voz), «!frase» (micrófono del enrolamiento; espera si
+// está analizando), «!activar:0|1», «!borrar» (pide confirmación), «!cerrarvoz», «!tecla:<key>» (keydown en el foco).
 const pasos = cfg.autotest ? cfg.autotest.split('|') : [];
+const capturaPorPasos = pasos.some((p) => p.startsWith('!captura'));
 async function autotest() {
   if (!pasos.length) return;
   const p = pasos[0];
   if (!conectado) return setTimeout(autotest, 400);
   if (p.startsWith('!esperar:')) { pasos.shift(); return setTimeout(autotest, Number(p.slice(9)) || 0); }
+  if (p.startsWith('!captura')) { pasos.shift(); await T.core.invoke('captura', {sufijo: p.split(':')[1] || null}); return setTimeout(autotest, 400); }
+  if (p === '!voz') { pasos.shift(); voz.abrir(); return setTimeout(autotest, 300); }
+  if (p === '!cerrarvoz') { pasos.shift(); await voz.cerrar(); return setTimeout(autotest, 300); }
+  if (p === '!enrolar') { pasos.shift(); await voz.iniciarEnrolamiento(); return setTimeout(autotest, 300); }
+  if (p === '!frase') { if (voz.analizando()) return setTimeout(autotest, 200); pasos.shift(); await voz.alternarFrase(); return setTimeout(autotest, 150); }
+  if (p.startsWith('!activar:')) { pasos.shift(); await voz.activar(p.endsWith('1')); return setTimeout(autotest, 300); }
+  if (p === '!borrar') { pasos.shift(); voz.pedirBorrar(); return setTimeout(autotest, 300); }
+  if (p.startsWith('!tecla:')) {   // tecla sobre el elemento con foco (p. ej. «!tecla:Escape»)
+    pasos.shift();
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', {key: p.slice(7), bubbles: true, cancelable: true}));
+    if (cfg.debug) T.core.invoke('log_ui', {linea: `tecla ${p.slice(7)} → panel Mi voz ${voz.abierto() ? 'abierto' : 'cerrado'}, foco en #${document.activeElement?.id || '-'}`});
+    return setTimeout(autotest, 300);
+  }
   if (p === '!detener') { pasos.shift(); await detener(); return setTimeout(autotest, 150); }
   if (p === '!mic') { if (ocupado() && !grabando) return setTimeout(autotest, 400); pasos.shift(); await alternarMic(); return setTimeout(autotest, 150); }
   if (ocupado() || grabando || enviando) return setTimeout(autotest, 400);
@@ -176,17 +229,20 @@ function actualizarControles() {
   document.body.classList.toggle('grabando', grabando);
   $('mic').setAttribute('aria-pressed', String(grabando));
   $('mic').setAttribute('aria-label', grabando ? 'Terminar de hablar y procesar (Ctrl+Espacio)' : 'Hablar con el micrófono (Ctrl+Espacio)');
-  $('mic').disabled = !conectado || (oc && !grabando);
+  const enr = voz.enrolando();
+  $('mic').disabled = !conectado || (oc && !grabando) || enr;
   $('txt').disabled = !conectado;
   $('txt').placeholder = conectado ? 'Escribe a Jarvis…' : 'Esperando a Jarvis…';
-  $('send').disabled = !conectado || oc || grabando || enviando || !norm($('txt').value);
+  $('send').disabled = !conectado || oc || grabando || enviando || enr || !norm($('txt').value);
   $('stop').hidden = !(conectado && oc);
   $('send').hidden = (conectado && oc) || grabando;
+  voz.repintar();
 }
 const ERRORES = {ocupado: 'Jarvis está ocupado; espera a que termine o pulsa Detener.', invalido: 'El mensaje está vacío o supera los 2000 caracteres.',
   desconectado: 'Jarvis no está en ejecución.', timeout: 'Jarvis no respondió a tiempo.', desconocido: 'Esta versión de Jarvis no admite esa acción.'};
 function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim(); return ERRORES[cod] || s; }
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
+const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
 
 async function enviarTexto() {
   const texto = norm($('txt').value) && $('txt').value.trim();
@@ -206,7 +262,7 @@ async function enviarTexto() {
   } finally { enviando = false; actualizarControles(); }
 }
 async function alternarMic() {
-  if (!conectado || (ocupado() && !grabando)) return;
+  if (!conectado || (ocupado() && !grabando) || voz.enrolando()) return;
   $('mic').disabled = true;
   try { const r = await cmd('escucha.ptt'); grabando = !!r.grabando; }
   catch (e) { aviso(errorLegible(e)); }
@@ -223,6 +279,7 @@ $('txt').addEventListener('input', () => { autoAltura(); actualizarControles(); 
 $('mic').addEventListener('click', alternarMic);
 $('stop').addEventListener('click', detener);
 addEventListener('keydown', (e) => {
+  if (voz.abierto()) return;   // el panel Mi voz gestiona su teclado (Esc cierra, Ctrl+Espacio graba la frase)
   if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); alternarMic(); }
   else if (e.key === 'Escape' && (ocupado() || grabando)) { e.preventDefault(); detener(); }
 });
@@ -242,6 +299,7 @@ if (T) {
       if (env.length > 200) env.splice(0, env.length - 200);
       ultEnv = monoAhora();
     } else if (n.startsWith('turno.')) onTurno(n, d);
+    else if (n.startsWith('enrolamiento.')) voz.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);

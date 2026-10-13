@@ -68,10 +68,22 @@ fn latencia(muestras: Vec<f64>) {
     eprintln!("LATENCIA n={} p50={:.2}ms p95={:.2}ms max={:.2}ms", m.len(), p(0.5), p(0.95), m[m.len()-1]);
 }
 
+/// Ruta de captura: JARVIS_UI_CAPTURA, o con `-<sufijo>` antes de la extensión (sufijo saneado a [a-z0-9-]).
+fn ruta_captura(base: &str, sufijo: Option<&str>) -> String {
+    let suf: String = sufijo.unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect::<String>().to_lowercase();
+    if suf.is_empty() { return base.to_string(); }
+    let p = std::path::Path::new(base);
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    p.with_file_name(format!("{stem}-{suf}{ext}")).to_string_lossy().into_owned()
+}
+
 /// Captura la parte visible de la webview en JARVIS_UI_CAPTURA (PPM). Solo si la variable existe.
+/// `sufijo` (autotest `!captura:<sufijo>`) permite varias capturas por ejecución.
 #[tauri::command]
-fn captura(win: tauri::WebviewWindow) -> Result<(), String> {
-    let ruta = std::env::var("JARVIS_UI_CAPTURA").map_err(|_| "captura desactivada".to_string())?;
+fn captura(win: tauri::WebviewWindow, sufijo: Option<String>) -> Result<(), String> {
+    let base = std::env::var("JARVIS_UI_CAPTURA").map_err(|_| "captura desactivada".to_string())?;
+    let ruta = ruta_captura(&base, sufijo.as_deref());
     #[cfg(target_os = "linux")]
     {
         win.with_webview(move |pw| {

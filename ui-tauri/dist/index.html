@@ -76,6 +76,84 @@ body.grabando #mic svg{color:var(--a4)}
 @keyframes grab{0%,100%{box-shadow:0 0 0 0 rgba(255,77,94,.55)}50%{box-shadow:0 0 0 7px rgba(255,77,94,0)}}
 .ayuda{padding:0 14px 10px;font-family:var(--mono);font-size:10.5px;color:#6F8C99;background:var(--panel2);border-radius:0 0 10px 10px;margin-top:-1px}
 body.sin-bus #panel{opacity:.75}
+/* ---------- Mi voz (v1.1) ---------- */
+#voz{--vc:#6F8C99;color:var(--tx2);border-color:var(--line);cursor:pointer;font-size:12px;font-weight:600;background:var(--panel)}
+#voz:hover{border-color:var(--a1);color:var(--tx)}
+#voz[aria-expanded="true"]{border-color:var(--a1);color:var(--tx);background:rgba(0,212,255,.12)}
+#voz .sep{width:1px;height:14px;background:var(--line2)}
+#voz .vest{font-weight:500;color:var(--vc)}
+#voz i{width:8px;height:8px;border-radius:50%;background:var(--vc);box-shadow:0 0 8px var(--vc)}
+#voz[data-e=on]{--vc:var(--a2)}#voz[data-e=off]{--vc:var(--err)}#voz[data-e=rec]{--vc:var(--a4)}
+#velo{position:fixed;inset:0;z-index:7;background:rgba(2,5,10,.62);backdrop-filter:blur(2px)}
+#pvoz{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100vw - var(--pw) - 72px));
+ max-height:calc(100vh - 96px);overflow-y:auto;display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;
+ box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 60px rgba(0,136,255,.22),inset 0 0 40px rgba(0,212,255,.05);animation:entra .18s ease-out}
+#pvoz::before,#pvoz::after{content:"";position:absolute;width:18px;height:18px;border:2px solid var(--a1);pointer-events:none}
+#pvoz::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-top-left-radius:10px}
+#pvoz::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-bottom-right-radius:10px}
+#pvoz .phead{padding:10px 10px 10px 18px}
+.x{width:32px;height:32px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:none;color:var(--tx2);cursor:pointer}
+.x:hover{border-color:var(--line2);color:var(--tx)}.x svg{width:16px;height:16px}
+.vcuerpo{padding:18px 20px 6px;display:flex;flex-direction:column;gap:16px}
+.vest-b{display:flex;gap:14px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);--vc:#6F8C99}
+.vest-b[data-e=on]{--vc:var(--a2)}.vest-b[data-e=off]{--vc:var(--err)}
+.vest-b svg{width:34px;height:34px;flex:none;color:var(--vc);filter:drop-shadow(0 0 6px var(--vc))}
+.vest-b b{display:block;font-size:16px;font-weight:600;color:var(--vc);margin-bottom:3px}
+.vest-b span{font-size:13.5px;line-height:1.5;color:var(--tx2)}
+.vfila{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.vfila b{display:block;font-size:14.5px;font-weight:600}.vfila small{display:block;margin-top:2px;font-size:12.5px;color:var(--tx2)}
+.sw{position:relative;width:48px;height:26px;flex:none;border:1px solid var(--line2);border-radius:999px;background:rgba(0,0,0,.4);cursor:pointer;transition:background .15s,border-color .15s}
+.sw i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--tx2);transition:transform .15s,background .15s}
+.sw[aria-checked="true"]{background:rgba(0,229,176,.25);border-color:var(--a2)}
+.sw[aria-checked="true"] i{transform:translateX(22px);background:var(--a2);box-shadow:0 0 10px var(--a2)}
+.sw:disabled{opacity:.35;cursor:not-allowed}
+.vacc{display:flex;gap:10px;flex-wrap:wrap}
+.btn.prim{background:var(--a1);border-color:var(--a1);color:#02121A;font-weight:600;padding:0 16px}
+.btn.prim:hover:not(:disabled){background:#5BE6FF}
+.btn.peligro{border-color:rgba(255,77,94,.6);color:#FF8A95;background:rgba(255,77,94,.06);padding:0 14px}
+.btn.peligro:hover:not(:disabled){background:rgba(255,77,94,.18)!important;border-color:var(--a4)!important}
+.btn.sec{padding:0 14px}
+.vconf{padding:12px 14px;border:1px solid rgba(255,77,94,.45);border-radius:8px;background:rgba(255,77,94,.07)}
+.vconf p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
+.vmsg{margin:0;min-height:1em;font-size:13px;color:var(--tx2)}.vmsg.ok{color:var(--a2)}.vmsg.err{color:var(--err)}
+.vpriv{display:flex;gap:9px;align-items:flex-start;margin:6px 20px 16px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;line-height:1.5;color:#7F9EAA}
+.vpriv svg{width:14px;height:14px;flex:none;margin-top:2px;color:var(--a1)}
+/* enrolamiento */
+.vprog{display:flex;align-items:center;gap:14px}
+.vprog span{font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--a1);white-space:nowrap;text-transform:uppercase}
+.vbarra{flex:1;display:flex;gap:6px}
+.vbarra i{flex:1;height:6px;border-radius:3px;background:rgba(0,212,255,.12);border:1px solid var(--line)}
+.vbarra i.hecha{background:var(--a2);border-color:var(--a2);box-shadow:0 0 8px rgba(0,229,176,.5)}
+.vbarra i.actual{border-color:var(--a1);background:rgba(0,212,255,.3)}
+.vinst{margin:0;font-size:13px;color:var(--tx2);line-height:1.5}
+.vfrase{margin:0;padding:18px 18px;border-left:3px solid var(--a1);background:rgba(0,212,255,.06);border-radius:0 8px 8px 0;
+ font-size:clamp(20px,2.1vw,26px);line-height:1.35;font-weight:500;color:var(--tx);text-shadow:0 0 18px rgba(0,212,255,.25)}
+.vmicfila{display:flex;align-items:center;gap:14px}
+.vmic{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 22px 0 10px;border:1px solid var(--line2);border-radius:999px;background:rgba(0,212,255,.08);
+ cursor:pointer;font-size:15px;font-weight:600;transition:background .15s,border-color .15s}
+.vmic .bola{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--a1);color:#02121A}
+.vmic .bola svg{width:20px;height:20px}
+.vmic:hover:not(:disabled){background:rgba(0,212,255,.18);border-color:var(--a1)}
+.vmic:disabled{opacity:.55;cursor:wait}
+.vmic[data-fase=grabando]{background:rgba(255,77,94,.18);border-color:var(--a4);color:#FFD5DA;animation:grab 1.4s ease-in-out infinite}
+.vmic[data-fase=grabando] .bola{background:var(--a4);color:#fff}
+.vmic[data-fase=analizando] .bola{background:transparent;border:2px solid var(--a1);border-right-color:transparent;animation:giro 1s linear infinite}
+.vmic[data-fase=analizando] .bola svg{display:none}
+#ve-t{font-family:var(--mono);font-size:13px;color:#FFB3BB}
+.vres{margin:0;min-height:44px;font-size:15px;font-weight:600}
+.vres small{display:block;margin-top:2px;font-size:13px;font-weight:400;color:var(--tx2)}
+.vres.ok{color:var(--a2)}.vres.rep{color:var(--err)}.vres.err{color:var(--err)}
+.vfin{align-items:center;text-align:center;padding-top:26px}
+.vfin .sello{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--a2);color:var(--a2);box-shadow:0 0 30px rgba(0,229,176,.35),inset 0 0 20px rgba(0,229,176,.2)}
+.vfin[data-ok=false] .sello{border-color:var(--err);color:var(--err);box-shadow:0 0 30px rgba(232,184,74,.3)}
+.vfin .sello svg{width:34px;height:34px}
+.vfin h2{margin:0;font-family:var(--head);font-size:17px;letter-spacing:.08em;font-weight:600;color:var(--a2)}
+.vfin[data-ok=false] h2{color:var(--err)}
+.vfin p{margin:0;max-width:400px;font-size:14px;line-height:1.55;color:var(--tx2)}
+/* marca de voz verificada en la conversación */
+.vozok{margin-left:8px;padding:0 5px;border:1px solid rgba(0,229,176,.45);border-radius:4px;color:var(--a2);letter-spacing:.06em;font-size:9.5px}
+.aviso.voz{color:#FF9AA4;border-color:rgba(255,77,94,.4);background:rgba(255,77,94,.07)}
+.aviso .dbgv{font-family:var(--mono);font-size:11px;color:var(--tx2)}
 /* ---------- depuración (JARVIS_UI_DEBUG=1) ---------- */
 #dbg{position:fixed;left:12px;bottom:10px;z-index:6;font:11px var(--mono);color:#7ff;text-shadow:0 0 4px #0ff;pointer-events:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -86,6 +164,7 @@ body.sin-bus #panel{opacity:.75}
  <div class="marca"><svg viewBox="0 0 90 90" aria-hidden="true"><circle cx="45" cy="45" r="38" fill="none" stroke="#00D4FF" stroke-width="5"/><circle cx="45" cy="45" r="11" fill="#00E5B0"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(-25 45 45)"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(35 45 45)"/></svg><span>JARVIS</span></div>
  <div id="estado" class="chip" role="status" aria-label="Estado de Jarvis"></div>
  <div id="conn" class="chip" role="status"><i></i><span>Conectando…</span></div>
+ <button type="button" id="voz" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pvoz"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 8h1.5M5 5v6M8 2.5v11M11 5v6M14 8h-1"/></svg><span>Mi voz</span><span class="sep" aria-hidden="true"></span><i aria-hidden="true"></i><span class="vest">—</span></button>
  <div class="atajo"><kbd>Ctrl</kbd>+<kbd>Espacio</kbd> micrófono · <kbd>Esc</kbd> detener</div>
 </header>
 <div id="sinbus" role="alert" hidden><span class="giro" aria-hidden="true"></span><span>Jarvis no está en ejecución</span><small>reintentando…</small></div>
@@ -102,6 +181,35 @@ body.sin-bus #panel{opacity:.75}
  </form>
  <div class="ayuda">Enter envía · Shift+Enter salto de línea</div>
 </main>
+<div id="velo" hidden></div>
+<section id="pvoz" role="dialog" aria-modal="true" aria-labelledby="pvoz-t" hidden>
+ <div class="phead"><span id="pvoz-t">MI VOZ</span><button type="button" id="pvoz-x" class="x" aria-label="Cerrar el panel Mi voz (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+ <div id="vperfil" class="vcuerpo">
+  <div id="vp-est" class="vest-b"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 16h3M9 10v12M14 5v22M19 10v12M24 13v6M29 16h-2"/></svg><div><b id="vp-tit">Consultando tu perfil…</b><span id="vp-sub"></span></div></div>
+  <div class="vfila"><div><b id="vp-sw-l">Solo responder a mi voz</b><small id="vp-sw-d"></small></div><button type="button" id="vp-sw" class="sw" role="switch" aria-checked="false" aria-labelledby="vp-sw-l" aria-describedby="vp-sw-d"><i></i></button></div>
+  <div class="vacc">
+   <button type="button" id="vp-grabar" class="btn prim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span>Grabar mi voz</span></button>
+   <button type="button" id="vp-borrar" class="btn peligro" hidden>Borrar mi perfil</button>
+  </div>
+  <div id="vp-conf" class="vconf" role="group" aria-labelledby="vp-conf-t" hidden><p id="vp-conf-t">¿Borrar tu huella de voz? Jarvis volverá a responder a cualquier voz hasta que la grabes de nuevo.</p>
+   <div class="vacc"><button type="button" id="vp-no" class="btn sec">Cancelar</button><button type="button" id="vp-si" class="btn peligro">Sí, borrar mi perfil</button></div></div>
+  <p id="vp-msg" class="vmsg" role="status" aria-live="polite"></p>
+ </div>
+ <div id="venrol" class="vcuerpo" hidden>
+  <div class="vprog"><span id="ve-n">Frase 1 de 5</span><div id="ve-prog" class="vbarra" role="progressbar" aria-label="Frases aceptadas" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"></div></div>
+  <p class="vinst">Pulsa el micrófono, lee la frase en voz alta con tu tono normal y vuelve a pulsar al terminar.</p>
+  <blockquote id="ve-frase" class="vfrase"></blockquote>
+  <div class="vmicfila"><button type="button" id="ve-mic" class="vmic" data-fase="listo" aria-pressed="false"><span class="bola"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span id="ve-mic-l">Grabar esta frase</span></button><span id="ve-t" aria-hidden="true"></span></div>
+  <p id="ve-res" class="vres" role="status" aria-live="polite" aria-atomic="true"></p>
+  <div class="vacc"><button type="button" id="ve-cancel" class="btn sec">Cancelar</button></div>
+ </div>
+ <div id="vfin" class="vcuerpo vfin" hidden>
+  <div class="sello" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  <h2 id="vf-tit" tabindex="-1"></h2><p id="vf-sub"></p>
+  <button type="button" id="vf-ok" class="btn prim">Hecho</button>
+ </div>
+ <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span>Tu huella de voz se guarda solo en esta PC y nunca se guarda audio. Es un filtro para que Jarvis te atienda a ti, no un sistema de seguridad.</span></p>
+</section>
 <div id="dbg" hidden></div>
 <script>if(!location.search&&window.__TAURI__)window.__TAURI__.core.invoke("qs").then(function(q){if(q&&q[0]==="/")location.href=q;else if(q)location.search=q;});</script>
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
