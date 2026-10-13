@@ -612,7 +612,7 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 .rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
 .rf-sub{margin:0}
 @media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
-</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"></head><body>
+</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
 <div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
@@ -703,6 +703,24 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
   <div id="vp-conf" class="vconf" role="group" aria-labelledby="vp-conf-t" hidden><p id="vp-conf-t">¿Borrar tu huella de voz? Jarvis volverá a responder a cualquier voz hasta que la grabes de nuevo.</p>
    <div class="vacc"><button type="button" id="vp-no" class="btn sec">Cancelar</button><button type="button" id="vp-si" class="btn peligro">Sí, borrar mi perfil</button></div></div>
   <p id="vp-msg" class="vmsg" role="status" aria-live="polite"></p>
+  <section id="vpal-sec" class="vpal-sec" data-e="na" aria-labelledby="vpal-h">
+   <div class="vpal-cab"><h3 id="vpal-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h2M8 8v8M12 5v14M16 8v8M20 12h-2"/></svg>Palabra «Jarvis»</h3><span id="vpal-chip" class="vpal-chip" data-e="na">—</span></div>
+   <div class="vpal-est"><b id="vpal-tit">Consultando…</b><span id="vpal-txt"></span></div>
+   <div id="vpal-ent" class="plbarra" hidden><div class="fila"><span class="plb-f"></span><span class="plb-p"></span></div><div class="plb" role="progressbar" aria-label="Entrenamiento" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+   <div id="vpal-met" class="vpal-met" role="group" aria-label="Resultado del modelo" hidden>
+    <div><b id="vpm-r">—</b><small>Acierto</small><span id="vpm-rc"></span></div>
+    <div><b id="vpm-f">—</b><small>Falsas alarmas</small><span id="vpm-fc"></span></div>
+   </div>
+   <div id="vpal-act" class="vfila" hidden><div><b id="vpal-sw-l">Activar palabra Jarvis</b><small id="vpal-sw-d"></small></div><button type="button" id="vpal-sw" class="sw" role="switch" aria-checked="false" aria-labelledby="vpal-sw-l" aria-describedby="vpal-sw-d"><i></i></button></div>
+   <div class="vacc">
+    <button type="button" id="vpal-grabar" class="btn prim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span>Entrenar con mi voz</span></button>
+    <button type="button" id="vpal-solo" class="btn sec" hidden>Entrenar con lo ya grabado</button>
+    <button type="button" id="vpal-borrar" class="btn peligro" hidden>Borrar grabaciones</button>
+   </div>
+   <div id="vpal-conf" class="vconf" role="group" aria-labelledby="vpal-conf-t" hidden><p id="vpal-conf-t">¿Borrar las grabaciones de la palabra «Jarvis»? El audio solo se usa para entrenar y nunca sale de esta PC. Si ya tienes un modelo, sigue funcionando; para reentrenar tendrás que grabar de nuevo.</p>
+    <div class="vacc"><button type="button" id="vpal-no" class="btn sec">Cancelar</button><button type="button" id="vpal-si" class="btn peligro">Sí, borrar las grabaciones</button></div></div>
+   <p id="vpal-msg" class="vmsg" role="status" aria-live="polite"></p>
+  </section>
  </div>
  <div id="venrol" class="vcuerpo" hidden>
   <ol id="ve-fases" class="vfases" aria-label="Fases de la grabación" hidden><li data-f="frase">1 · Frases cortas</li><li data-f="parrafo">2 · Lectura</li><li data-f="libre">3 · Habla libre</li></ol>
@@ -722,7 +740,46 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
   <p id="vf-expl" class="vexpl" hidden>La similitud con tu propia voz nunca llega a 0,95, ni siendo tú: la voz cambia con el tono, el cansancio o el micrófono. Por eso la seguridad no se mide por cercanía, sino por cuántas voces ajenas lograrían pasar el filtro.</p>
   <button type="button" id="vf-ok" class="btn prim">Hecho</button>
  </div>
- <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span>Tu huella de voz se guarda solo en esta PC y nunca se guarda audio. Es un filtro para que Jarvis te atienda a ti, no una contraseña.</span></p>
+ <div id="vpal" class="vcuerpo" hidden>
+  <ol id="pl-grupos" class="vfases plgrupos" aria-label="Partes de la grabación"></ol>
+  <div id="pl-grabar" class="plcol">
+   <div class="plcab"><span id="pl-paso">Paso 1</span><div id="pl-pasos" class="plpasos" aria-hidden="true"></div><b id="pl-rep" class="plrep">Repetición 1/10</b></div>
+   <p id="pl-aviso" class="plaviso" hidden></p>
+   <blockquote id="pl-texto" class="vfrase pltexto"></blockquote>
+   <p id="pl-consejo" class="plconsejo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z"/></svg><span><b>Consejo:</b> <span id="pl-consejo-t"></span></span></p>
+   <div class="vmicfila"><button type="button" id="pl-mic" class="vmic" data-fase="listo" aria-pressed="false"><span class="bola"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span id="pl-mic-l">Grabar</span></button>
+    <div id="pl-tiempo" class="vtiempo" data-ok="false" hidden><div class="fila"><span id="pl-t" role="timer" aria-live="off"></span><small id="pl-tmin"></small></div><div id="pl-tbar" class="vtbar" aria-hidden="true"><i id="pl-tb"></i></div></div></div>
+   <p id="pl-res" class="vres" role="status" aria-live="polite" aria-atomic="true"></p>
+   <div class="pltotal"><div id="pl-prog" class="plb" role="progressbar" aria-label="Grabaciones aceptadas" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><i></i></div><span id="pl-prog-t"></span></div>
+   <div class="vacc"><button type="button" id="pl-cancel" class="btn sec">Cancelar</button></div>
+  </div>
+  <div id="pl-listo" class="vfin plfin" hidden>
+   <div class="sello" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+   <h2 tabindex="-1">Grabaciones completas</h2>
+   <p id="pl-listo-sub"></p>
+   <p class="vinst">Entrenar tarda unos minutos y usa la CPU de esta PC; puedes cerrar el panel mientras tanto.</p>
+   <div class="vacc"><button type="button" id="pl-entrenar" class="btn prim">Entrenar</button><button type="button" id="pl-luego" class="btn sec">Más tarde</button></div>
+   <p id="pl-listo-msg" class="vmsg err" role="status" aria-live="polite"></p>
+  </div>
+  <div id="pl-entreno" class="plent" hidden>
+   <h2 id="pl-ent-h" tabindex="-1">Entrenando con tu voz</h2>
+   <div class="plbarra grande"><div class="fila"><span class="plb-f"></span><span class="plb-p"></span></div><div class="plb" role="progressbar" aria-label="Entrenamiento" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+   <p class="vinst">Aprendo a distinguir tu «Jarvis» de palabras parecidas (Javier, archivo, servicio…) con tus grabaciones, variaciones con ruido y eco, y horas de conversación de ejemplo. Al final lo pruebo con grabaciones tuyas que no usé para entrenar.</p>
+   <div class="vacc"><button type="button" id="pl-ent-cerrar" class="btn sec">Seguir en segundo plano</button></div>
+  </div>
+  <div id="pl-result" class="vfin plres" data-ok="true" hidden>
+   <div class="sello" aria-hidden="true"><svg class="si" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 6v8M12 18v.5"/></svg></div>
+   <h2 id="pl-res-h" tabindex="-1"></h2>
+   <div id="pl-met" class="vpal-met grande" role="group" aria-label="Resultado del modelo">
+    <div><b id="plm-r">—</b><small>Acierto</small><span id="plm-rc"></span></div>
+    <div><b id="plm-f">—</b><small>Falsas alarmas</small><span id="plm-fc"></span></div>
+   </div>
+   <p id="pl-res-sub"></p>
+   <div id="pl-res-act" class="vfila plsw"><div><b id="pl-sw-l">Activar palabra Jarvis</b><small>Di «Jarvis» y te escucho, sin pulsar nada.</small></div><button type="button" id="pl-sw" class="sw" role="switch" aria-checked="false" aria-labelledby="pl-sw-l"><i></i></button></div>
+   <div class="vacc"><button type="button" id="pl-mas" class="btn prim" hidden>Grabar más</button><button type="button" id="pl-ok" class="btn sec">Volver</button></div>
+  </div>
+ </div>
+ <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span id="vpriv-t">Tu huella de voz se guarda solo en esta PC y no guarda audio; es un filtro para que Jarvis te atienda a ti, no una contraseña. Las grabaciones de la palabra «Jarvis» también se quedan aquí y solo sirven para entrenarla.</span></p>
 </section>
 <div id="lector-velo" class="velo" hidden></div>
 <section id="lector" role="dialog" aria-modal="true" aria-labelledby="lector-t" hidden>

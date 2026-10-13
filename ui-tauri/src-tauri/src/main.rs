@@ -61,6 +61,10 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "flujo.borrar" => validar_borrar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         "flujo.guardar" => validar_guardar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         "flujo.cancelar" => validar_cancelar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
+        // v1.11: grabación, entrenamiento, borrado y estado van vacíos; despertar.set solo {activo}; cancelar solo el sesion_id
+        "palabra.grabacion.iniciar" | "palabra.entrenar" | "palabra.muestras.borrar" | "palabra.estado" | "despertar.estado" => json!({}),
+        "palabra.grabacion.cancelar" => validar_cancelar_palabra(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "despertar.set" => validar_set_despertar(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -76,6 +80,14 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "flujo.cancelar" => return normalizar_cancelar_flujo(&r).map_err(n),
         "flujo.estado" => return normalizar_estado_flujo(&r).map_err(n),
         "estudio.responder" => return normalizar_resp_estudio(&r).map_err(n),
+        // v1.11: palabra «Jarvis» propia y despertar
+        "palabra.grabacion.iniciar" => return InicioPalabra::desde(&r).and_then(|i| serde_json::to_value(i).map_err(|e| e.to_string())).map_err(n),
+        "palabra.entrenar" => return normalizar_entrenar(&r).map_err(n),
+        "palabra.muestras.borrar" => return normalizar_borrar_muestras(&r).map_err(n),
+        "palabra.estado" => return normalizar_estado_palabra(&r).map_err(n),
+        "palabra.grabacion.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
+        "despertar.estado" => return normalizar_estado_despertar(&r).map_err(n),
+        "despertar.set" => return normalizar_set_despertar(&r).map_err(n),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)

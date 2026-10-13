@@ -1,0 +1,83 @@
+/* v1.11 — Palabra «Jarvis» propia (panel «Mi voz»: sección del perfil y vista de grabación / entrenamiento / resultado). */
+#pvoz[data-vista=palabra]{width:min(700px,calc(100vw - var(--pw) - 72px))}
+
+/* ---------- sección del perfil ---------- */
+.vpal-sec{display:flex;flex-direction:column;gap:12px;margin-top:2px;padding:14px 14px 10px;border:1px solid var(--line);border-radius:8px;
+ background:linear-gradient(180deg,rgba(0,212,255,.05),rgba(0,0,0,.22));--pc:#6F8C99}
+.vpal-sec[data-e=on]{--pc:var(--a2);border-color:rgba(0,229,176,.4)}
+.vpal-sec[data-e=listo]{--pc:var(--a1)}
+.vpal-sec[data-e=ent],.vpal-sec[data-e=grab]{--pc:var(--a1)}
+.vpal-sec[data-e=rec]{--pc:var(--a4)}
+.vpal-sec[data-e=mal]{--pc:var(--err)}
+.vpal-cab{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.vpal-cab h3{display:flex;align-items:center;gap:8px;margin:0;font-family:var(--head);font-size:13px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--tx)}
+.vpal-cab h3 svg{width:18px;height:18px;color:var(--pc);filter:drop-shadow(0 0 5px var(--pc))}
+.vpal-chip{padding:2px 9px;border:1px solid var(--pc);border-radius:999px;font:600 11px var(--mono);letter-spacing:.06em;color:var(--pc);white-space:nowrap;
+ background:color-mix(in srgb,var(--pc) 10%,transparent)}
+.vpal-chip[data-e=na]{--pc:#6F8C99}.vpal-chip[data-e=sin]{--pc:#8FA9B4}.vpal-chip[data-e=on]{--pc:var(--a2)}.vpal-chip[data-e=listo],.vpal-chip[data-e=ent],.vpal-chip[data-e=grab]{--pc:var(--a1)}
+.vpal-chip[data-e=rec]{--pc:var(--a4)}.vpal-chip[data-e=mal]{--pc:var(--err)}
+.vpal-est b{display:block;font-size:14.5px;font-weight:600;color:var(--tx);margin-bottom:3px}
+.vpal-est span{font-size:13px;line-height:1.55;color:var(--tx2)}
+.vpal-sec .vacc .btn{height:34px}
+.vpal-sec .btn.prim{display:inline-flex;align-items:center;gap:7px}
+.vpal-sec .btn.prim svg{width:16px;height:16px}
+#vpal-si[data-armado=false]{opacity:.5;cursor:wait}
+
+/* métricas en lenguaje claro */
+.vpal-met{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vpal-met div{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);min-width:0}
+.vpal-met b{display:block;font-family:var(--mono);font-size:19px;font-weight:600;color:var(--a2);font-variant-numeric:tabular-nums}
+.vpal-met div+div b{color:var(--tx)}
+.vpal-met small{display:block;margin-top:1px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#7F9EAA}
+.vpal-met span{display:block;margin-top:5px;font-size:12.5px;line-height:1.45;color:var(--tx2)}
+.vpal-met.grande{width:100%;max-width:520px;text-align:left}
+.vpal-met.grande b{font-size:26px}
+.plres[data-ok=false] .vpal-met b{color:var(--err)}
+
+/* barra de progreso (entrenamiento y total de grabaciones) */
+.plbarra{display:flex;flex-direction:column;gap:6px}
+.plbarra .fila{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--tx2)}
+.plbarra .plb-p{font-family:var(--mono);font-weight:600;color:var(--a1);font-variant-numeric:tabular-nums}
+.plb{height:8px;border-radius:4px;background:rgba(0,212,255,.1);border:1px solid var(--line);overflow:hidden}
+.plb i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--a1),var(--a2));box-shadow:0 0 10px rgba(0,212,255,.5);transition:width .35s ease-out}
+.plbarra.grande .fila{font-size:15px;color:var(--tx)}
+.plbarra.grande .plb-p{font-size:22px}
+.plbarra.grande .plb{height:12px;border-radius:6px}
+
+/* ---------- vista de grabación ---------- */
+.plgrupos li[data-t=negativo][data-e=actual]{border-color:var(--err);box-shadow:inset 0 -2px 0 var(--err);background:rgba(232,184,74,.1)}
+.plcol{display:flex;flex-direction:column;gap:14px}
+.plcab{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#pl-paso{font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--a1);text-transform:uppercase;white-space:nowrap}
+.plpasos{display:flex;gap:5px;flex:1;min-width:80px}
+.plpasos i{flex:1;max-width:44px;height:6px;border-radius:3px;background:rgba(0,212,255,.12);border:1px solid var(--line)}
+.plpasos i.hecha{background:var(--a2);border-color:var(--a2);box-shadow:0 0 6px rgba(0,229,176,.5)}
+.plpasos i.actual{border-color:var(--a1);background:rgba(0,212,255,.35)}
+.plrep{font-family:var(--head);font-size:20px;font-weight:600;letter-spacing:.04em;color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
+.plaviso{margin:0;padding:10px 14px;border:1px solid rgba(232,184,74,.55);border-radius:8px;background:rgba(232,184,74,.1);font-size:15px;font-weight:600;color:var(--err)}
+.pltexto:not(.largo):not(.libre){font-size:clamp(34px,4.2vw,48px);font-family:var(--head);letter-spacing:.03em;text-align:center;border-left:0;border-radius:8px;
+ padding:22px 18px;border:1px solid rgba(0,212,255,.25)}
+.pltexto.largo,.pltexto.libre{border-left-color:var(--err);background:rgba(232,184,74,.05);text-shadow:none}
+.plconsejo{display:flex;gap:9px;align-items:flex-start;margin:0;padding:9px 12px;border-radius:8px;background:rgba(0,212,255,.07);font-size:14px;line-height:1.45;color:var(--tx)}
+.plconsejo svg{width:18px;height:18px;flex:none;color:var(--a1)}
+.plconsejo b{color:var(--a1)}
+#pl-t{font-family:var(--mono);font-size:20px;font-weight:600;color:#FFB3BB;font-variant-numeric:tabular-nums}
+#pl-tmin{font-size:12px;color:var(--tx2)}
+.vtiempo[data-ok=true] #pl-t,.vtiempo[data-ok=true] #pl-tmin{color:var(--a2)}
+.pltotal{display:flex;align-items:center;gap:12px}
+.pltotal .plb{flex:1}
+#pl-prog-t{font-family:var(--mono);font-size:12px;color:var(--tx2);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* ---------- entrenamiento y resultado ---------- */
+.plent{display:flex;flex-direction:column;gap:16px;padding:8px 0 4px}
+.plent h2,.plfin h2,.plres h2{margin:0;font-family:var(--head);font-size:17px;letter-spacing:.08em;font-weight:600;color:var(--a1)}
+.plfin h2,.plres h2{color:var(--a2)}
+.plres[data-ok=false] h2{color:var(--err)}
+.plres[data-ok=false] .sello{border-color:var(--err);color:var(--err);box-shadow:0 0 30px rgba(232,184,74,.3)}
+.plres .plsw{width:100%;max-width:520px;text-align:left;padding:12px 14px;border:1px solid rgba(0,229,176,.35);border-radius:8px;background:rgba(0,229,176,.06)}
+.plres #pl-res-sub{max-width:520px}
+.plfin .vinst{max-width:440px}
+@media (prefers-reduced-motion:reduce){.plb i{transition:none}}
+.plfin,.plres{display:flex;flex-direction:column;align-items:center;gap:14px;padding-bottom:4px}
+.plres .sello svg.no{display:none}.plres[data-ok=false] .sello svg.si{display:none}.plres[data-ok=false] .sello svg.no{display:block}
+.vpal-sec[data-e=mal] .vpal-met b{color:var(--err)}

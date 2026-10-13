@@ -471,6 +471,14 @@ async function autotest() {
     if (ms < 0) return setTimeout(autotest, 250);
     pasos.shift(); return setTimeout(autotest, ms);
   }
+  // v1.11: «!pal:<acción>[:arg]» (grabar, mic, rep[:ms], listo, paso:n, tipo:positivo|negativo, grabado, entrenar, entrenando[:p],
+  // resultado, activar[:0], perfil, borrar, borrar-sintetico, borrar-si, cancelar, scroll[:fin|px]) en el panel «Mi voz»
+  if (p.startsWith('!pal:')) {
+    const [accion, ...resto] = p.slice(5).split(':');
+    const ms = voz.palabra.prueba(accion, resto.join(':'));
+    if (ms < 0) return setTimeout(autotest, 250);
+    pasos.shift(); return setTimeout(autotest, ms);
+  }
   if (p === '!aten') { if (!atencionAtendida) return setTimeout(autotest, 250); pasos.shift(); return setTimeout(autotest, 300); }
   if (p === '!desarrollo') { pasos.shift(); deleg.abrir(); return setTimeout(autotest, 600); }
   if (p === '!cerrardesarrollo') { pasos.shift(); deleg.cerrar(); return setTimeout(autotest, 200); }
@@ -500,7 +508,8 @@ const ERRORES = {ocupado: 'Jarvis está ocupado; espera a que termine o pulsa De
   desconectado: 'Jarvis no está en ejecución.', timeout: 'Jarvis no respondió a tiempo.', desconocido: 'Esta versión de Jarvis no admite esa acción.'};
 function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim(); return ERRORES[cod] || s; }
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
-const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
+const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
 grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => [...(deleg?.obstaculos() || []), ...(reunion?.obstaculos() || []), ...(estudio?.obstaculos() || []), ...(flujos?.obstaculos() || [])]});
 deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
@@ -637,7 +646,7 @@ if (T) {
       if (env.length > 200) env.splice(0, env.length - 200);
       ultEnv = monoAhora();
     } else if (n.startsWith('turno.')) onTurno(n, d);
-    else if (n.startsWith('enrolamiento.')) voz.evento(n, d);
+    else if (n.startsWith('enrolamiento.') || n.startsWith('palabra.')) voz.evento(n, d);   // v1.11: palabra.* en «Mi voz»
     else if (n.startsWith('memoria.')) grafo.evento(n, d);
     else if (n.startsWith('delegacion.')) deleg.evento(n, d);
     else if (n.startsWith('archivos.')) archivos.evento(n, d);

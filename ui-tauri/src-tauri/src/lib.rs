@@ -14,6 +14,9 @@ use std::time::Duration;
 /// v1.10: carpetas del estudio y flujos de trabajo (contrato app-v1 §v1.10 A y B).
 pub mod v110;
 pub use v110::*;
+/// v1.11: palabra «Jarvis» entrenada con la voz del usuario (contrato app-v1 §v1.11).
+pub mod v111;
+pub use v111::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -160,6 +163,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("estudio.") => { EstudioEv::validar(n, &s.datos)?; }
             // v1.10 — flujos de trabajo
             n if n.starts_with("flujo.") => { FlujoEv::validar(n, &s.datos)?; }
+            // v1.11 — palabra «Jarvis» propia (grabación guiada, entrenamiento y modelo)
+            n if n.starts_with("palabra.") => { PalabraEv::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -1256,7 +1261,7 @@ pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
-                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*"]}}).to_string()
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }

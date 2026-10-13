@@ -1,7 +1,9 @@
 // Panel «Mi voz» (contrato app-v1 §v1.1 y §v1.3): estado del perfil de voz (con seguridad/FAR/FRR si está calibrado),
 // interruptor «Solo responder a mi voz», borrar el perfil y grabación guiada (enrolamiento.* + escucha.ptt): v1.3 en 8 pasos
 // y 3 fases (frases cortas, lectura de párrafos, habla libre); con un backend v1.1 (`frases`), 5 frases cortas.
+// v1.11: sección y vista «Palabra Jarvis» (palabra.js: palabra.* y despertar.set/estado).
 // No toca audio: el backend graba.
+import {iniciarPalabra} from './palabra.js';
 const $ = (id) => document.getElementById(id);
 const num = (x, d = 2) => Number(x).toLocaleString('es', {minimumFractionDigits: d, maximumFractionDigits: d});
 const pct = (x) => Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100) + ' %';
@@ -61,6 +63,7 @@ export function iniciarVoz(opts) {
   let perfil = null, cargando = false, ocupadoCmd = false;
   // enrolamiento en curso: {sesion, total, pasos[{indice,fase,texto,min_voz_s}], v2, indice, fase: 'listo'|'grabando'|'analizando', hechas:Set}
   let enr = null, tGrab = 0, iGrab = 0, tRes = 0, ultimoFoco = null;
+  let pal = null;   // v1.11 (se crea al final, cuando el panel ya está listo)
 
   const btn = $('voz'), dlg = $('pvoz'), velo = $('velo');
 
@@ -72,6 +75,7 @@ export function iniciarVoz(opts) {
     else if (perfil.existe && perfil.activo) { e = 'on'; txt = 'Activa'; larga = 'verificación de voz activa'; }
     else if (perfil.existe) { e = 'off'; txt = 'Desactivada'; larga = 'verificación de voz desactivada'; }
     if (enr) { e = 'rec'; txt = 'Grabando perfil'; larga = 'grabando tu perfil de voz'; }
+    else if (pal && pal.grabando()) { e = 'rec'; txt = 'Grabando «Jarvis»'; larga = 'grabando la palabra Jarvis'; }
     btn.dataset.e = e;
     btn.querySelector('.vest').textContent = txt;
     btn.setAttribute('aria-label', `Mi voz: ${larga}`);
@@ -114,7 +118,7 @@ export function iniciarVoz(opts) {
     sw.disabled = !usable || !p.existe || ocupadoCmd;
     $('vp-sw-d').textContent = p && p.existe ? 'Los mensajes escritos nunca se verifican.' : 'Disponible cuando grabes tu voz.';
     const g = $('vp-grabar');
-    g.disabled = !usable || ocupadoCmd || opts.ocupado();
+    g.disabled = !usable || ocupadoCmd || opts.ocupado() || (pal && pal.grabando());
     g.querySelector('span').textContent = !(p && p.existe) ? 'Grabar mi voz' : p.recomendado_reenrolar ? 'Regrabar con el método nuevo' : 'Volver a grabar mi voz';
     g.title = opts.ocupado() ? 'Espera a que Jarvis termine el turno en curso' : '';
     $('vp-borrar').hidden = !(conectado && p && p.existe) || !$('vp-conf').hidden;
@@ -160,7 +164,7 @@ export function iniciarVoz(opts) {
 
   // ---------- grabación guiada ----------
   async function iniciarEnrolamiento() {
-    if (enr || ocupadoCmd || !perfil || perfil.no_soportado || !perfil.modelo_ok) return;
+    if (enr || ocupadoCmd || !perfil || perfil.no_soportado || !perfil.modelo_ok || pal.grabando()) return;
     ocupadoCmd = true; msgPerfil(''); pintar();
     try {
       const r = await cmd('enrolamiento.iniciar');
@@ -361,24 +365,28 @@ export function iniciarVoz(opts) {
     $('vperfil').hidden = vista !== 'perfil';
     $('venrol').hidden = vista !== 'enrol';
     $('vfin').hidden = vista !== 'fin';
-    $('pvoz-t').textContent = vista === 'enrol' ? 'GRABAR MI VOZ' : 'MI VOZ';
+    $('vpal').hidden = vista !== 'palabra';
+    $('pvoz-t').textContent = vista === 'enrol' ? 'GRABAR MI VOZ' : vista === 'palabra' ? 'PALABRA JARVIS' : 'MI VOZ';
     dlg.dataset.vista = vista;
     pintarPerfil(); pintarEnrol();
+    if (pal) pal.pintar();
   }
   function abrir() {
     if (abierto) return;
     abierto = true; ultimoFoco = document.activeElement;
-    if (vista === 'fin') vista = 'perfil';
+    if (vista === 'fin' || (vista === 'palabra' && pal.volverSiVacia())) vista = 'perfil';
     msgPerfil(''); $('vp-conf').hidden = true;
     dlg.hidden = false; velo.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
-    pintar(); refrescar();
-    (enr ? $('ve-mic') : $('pvoz-x')).focus();
+    pintar(); refrescar(); pal.refrescar();
+    (enr ? $('ve-mic') : pal.grabando() ? $('pl-mic') : $('pvoz-x')).focus();
     alCambiar();
   }
   async function cerrar() {
     if (!abierto) return;
     if (enr) await cancelarEnrolamiento(false);
+    if (pal.grabando()) await pal.cancelar(false);   // el entrenamiento sigue en segundo plano
+    pal.cerrado();
     abierto = false; vista = 'perfil';
     dlg.hidden = true; velo.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
@@ -390,14 +398,14 @@ export function iniciarVoz(opts) {
   dlg.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
-      if (!$('vp-conf').hidden) noBorrar(); else cerrar();
+      if (!$('vp-conf').hidden) noBorrar(); else if (pal.confAbierta()) pal.noBorrar(); else cerrar();
     } else if (e.key === 'Tab') {
       const f = focusables(); if (!f.length) return;
       const i = f.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
       else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
     } else if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) {
-      e.preventDefault(); e.stopPropagation(); if (enr) alternarFrase();
+      e.preventDefault(); e.stopPropagation(); if (enr) alternarFrase(); else if (pal.grabando()) pal.alternar();
     }
   });
   // el foco no se escapa del diálogo modal
@@ -405,7 +413,7 @@ export function iniciarVoz(opts) {
 
   btn.addEventListener('click', () => (abierto ? cerrar() : abrir()));
   $('pvoz-x').addEventListener('click', cerrar);
-  velo.addEventListener('click', () => { if (!enr || enr.fase !== 'grabando') cerrar(); });
+  velo.addEventListener('click', () => { if ((!enr || enr.fase !== 'grabando') && !pal.micAbierto()) cerrar(); });
   $('vp-sw').addEventListener('click', () => activar($('vp-sw').getAttribute('aria-checked') !== 'true'));
   $('vp-grabar').addEventListener('click', iniciarEnrolamiento);
   $('vp-borrar').addEventListener('click', pedirBorrar);
@@ -415,22 +423,30 @@ export function iniciarVoz(opts) {
   $('ve-cancel').addEventListener('click', () => cancelarEnrolamiento(true));
   $('vf-ok').addEventListener('click', () => { vista = 'perfil'; pintar(); $('vp-grabar').focus(); });
 
+  // v1.11: palabra «Jarvis» propia (sección del perfil y vista «palabra» de este mismo panel)
+  pal = iniciarPalabra({cmd, errorLegible, alCambiar, ocupado: opts.ocupado, bloqueado: () => !!enr, log: opts.log,
+    abierto: () => abierto, vista: () => vista, irA: (v) => { vista = v; pintar(); }});
+
   pintar();
 
   return {
     abierto: () => abierto,
-    enrolando: () => !!enr,
-    analizando: () => !!enr && enr.fase === 'analizando',
+    // la grabación de la palabra también usa escucha.ptt sin turno: para la app cuenta como «enrolando»
+    enrolando: () => !!enr || pal.grabando(),
+    analizando: () => (!!enr && enr.fase === 'analizando') || pal.analizando(),
+    palabra: pal,
     abrir, cerrar, activar, alternarFrase, iniciarEnrolamiento, cancelarEnrolamiento,
     pedirBorrar,
     conexion(c) {
       conectado = c;
       if (!c && enr) { clearTimeout(tRes); clearInterval(iGrab); enr = null; vista = 'perfil'; msgPerfil('Se perdió la conexión con Jarvis; la grabación se canceló.', 'err'); }
+      pal.conexion(c);
       if (c) refrescar(); else { perfil = null; pintar(); }
     },
     evento(nombre, d) {
       if (nombre === 'enrolamiento.frase') onFrase(d);
       else if (nombre === 'enrolamiento.fin') onFin(d);
+      else if (nombre.startsWith('palabra.')) pal.evento(nombre, d);
     },
     /** La app avisa de un cambio de turno (para habilitar «Grabar mi voz»). */
     repintar: () => { if (abierto) pintar(); },
