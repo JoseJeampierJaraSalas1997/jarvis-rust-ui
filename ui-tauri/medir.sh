@@ -3,7 +3,7 @@
 cd "$(dirname "$0")"; mkdir -p results; E=$1; S=$2; shift 2
 B=src-tauri/target/release/ui-tauri
 nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits > results/$E.gpu_base 2>&1
-env JARVIS_UI_SIM=1 "$@" $B > results/$E.log 2>&1 & PID=$!
+env JARVIS_UI_SIM=ciclo JARVIS_UI_DEBUG=1 "$@" $B > results/$E.log 2>&1 & PID=$!
 sleep 4
 : > results/$E.gpu; : > results/$E.rss
 for i in $(seq 1 $S); do

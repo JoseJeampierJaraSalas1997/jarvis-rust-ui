@@ -18,7 +18,7 @@ fn main() {
         let Ok(mut c) = c else { continue };
         std::thread::spawn(move || {
             let modulos = std::env::var("SIM_MODO").as_deref() == Ok("modulos");
-            let mut sim = ui_core::Sim::new();
+            let mut sim = ui_core::Sim::ciclico();
             let mut simm = ui_core::SimModulos::new();
             let paso = Duration::from_millis(20);
             let mut prox = std::time::Instant::now();

@@ -1,6 +1,6 @@
-// gjs -m tests/limitador.test.mjs : prueba el limitador EXACTO extraído de dist/index.html (sin GPU)
+// gjs -m tests/limitador.test.mjs : prueba el limitador EXACTO extraído de dist/escena.js (sin GPU)
 import GLib from 'gi://GLib';
-const [, b] = GLib.file_get_contents('dist/index.html');
+const [, b] = GLib.file_get_contents('dist/escena.js');
 const src = new TextDecoder().decode(b).match(/\/\*LIMITADOR-INI\*\/([\s\S]*?)\/\*LIMITADOR-FIN\*\//)[1];
 const crearLimitador = new Function(src + '; return crearLimitador;')();
 let fallos = 0;

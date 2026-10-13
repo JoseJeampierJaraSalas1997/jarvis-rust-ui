@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
@@ -34,7 +37,7 @@ pub struct Sobre {
     #[serde(default)] pub datos: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrameEnv {
     /// Instante CLOCK_MONOTONIC en que el tramo suena (latencia_salida_ns ya sumada).
     pub t_mono_ns: u64,
@@ -65,10 +68,53 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
                     if !(0.0..=1.0).contains(&f.rms) { return Err(format!("rms fuera de rango {}", f.rms)); }
                 }
             }
+            "turno.inicio" => { txt_req(s, "turno_id")?; txt_req(s, "activacion")?; }
+            "turno.transcripcion" => { txt_req(s, "turno_id")?; txt_req(s, "texto")?; }
+            "turno.oracion" => {
+                txt_req(s, "turno_id")?; txt_req(s, "texto")?;
+                s.datos.get("idx").and_then(|v| v.as_u64()).ok_or("turno.oracion sin idx entero >= 0")?;
+            }
+            "turno.fin" => {
+                txt_req(s, "turno_id")?;
+                let r = txt_req(s, "resultado")?;
+                if !RESULTADOS_TURNO.contains(&r) { return Err(format!("resultado de turno inválido {r}")); }
+            }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1).
+pub const RESULTADOS_TURNO: &[&str] = &["ok", "vacio", "cancelado", "error"];
+
+fn txt_req<'a>(s: &'a Sobre, k: &str) -> Result<&'a str, String> {
+    s.datos.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("{} sin {k}", s.nombre))
+}
+
+/// Eventos `turno.*` de la conversación (contrato app-v1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Turno {
+    Inicio { turno_id: String, activacion: String },
+    Transcripcion { turno_id: String, texto: String },
+    Oracion { turno_id: String, idx: u64, texto: String },
+    Fin { turno_id: String, resultado: String, motivo: Option<String> },
+}
+impl Turno {
+    /// Interpreta un evento ya validado; `None` si no es un `turno.*` de conversación.
+    pub fn desde(s: &Sobre) -> Option<Turno> {
+        if s.tipo != "evento" { return None; }
+        let d = &s.datos;
+        let t = |k: &str| d.get(k).and_then(|v| v.as_str()).map(String::from);
+        let id = t("turno_id")?;
+        Some(match s.nombre.as_str() {
+            "turno.inicio" => Turno::Inicio { turno_id: id, activacion: t("activacion")? },
+            "turno.transcripcion" => Turno::Transcripcion { turno_id: id, texto: t("texto")? },
+            "turno.oracion" => Turno::Oracion { turno_id: id, idx: d.get("idx")?.as_u64()?, texto: t("texto")? },
+            "turno.fin" => Turno::Fin { turno_id: id, resultado: t("resultado")?, motivo: t("motivo") },
+            _ => return None,
+        })
+    }
 }
 
 pub fn parse_linea(l: &str) -> Result<Sobre, String> {
@@ -89,11 +135,78 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*"]}}).to_string()
 }
 
-pub fn cmd(nombre: &str, id: &str) -> String {
-    json!({"v":1,"tipo":"cmd","nombre":nombre,"id":id,"datos":{}}).to_string()
+pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
+
+pub fn cmd_datos(nombre: &str, id: &str, datos: Value) -> String {
+    let datos = if datos.is_object() { datos } else { json!({}) };
+    json!({"v":1,"tipo":"cmd","nombre":nombre,"id":id,"datos":datos}).to_string()
+}
+
+pub const TIMEOUT_CMD: Duration = Duration::from_secs(5);
+type Respuesta = Result<Value, String>;
+
+/// Lado escritor de la conexión al bus, compartido entre el hilo lector (`cliente_bus`) y los comandos
+/// de la webview. Casa cada `resp`/`error` con su `cmd` por `ref` == `id`.
+/// Los errores se devuelven como `"<codigo>: <mensaje>"` (`desconectado`, `timeout` o un código del bus).
+#[derive(Default)]
+pub struct Conexion {
+    escritor: Mutex<Option<UnixStream>>,
+    pendientes: Mutex<HashMap<String, mpsc::Sender<Respuesta>>>,
+    contador: AtomicU64,
+    listo: AtomicBool,
+}
+impl Conexion {
+    pub fn new() -> Self { Self::default() }
+    /// Nueva conexión: guarda el escritor (aún sin `hola` respondido).
+    pub fn abrir(&self, escritor: Option<UnixStream>) {
+        *self.escritor.lock().unwrap() = escritor;
+        self.listo.store(false, Ordering::SeqCst);
+    }
+    /// El servidor respondió a `hola`: ya se pueden mandar comandos.
+    pub fn marcar_listo(&self) { self.listo.store(true, Ordering::SeqCst); }
+    pub fn conectado(&self) -> bool { self.listo.load(Ordering::SeqCst) }
+    /// Conexión perdida: suelta el escritor y falla todos los comandos en vuelo.
+    pub fn cerrar(&self, motivo: &str) {
+        *self.escritor.lock().unwrap() = None;
+        self.listo.store(false, Ordering::SeqCst);
+        for (_, tx) in self.pendientes.lock().unwrap().drain() { let _ = tx.send(Err(format!("desconectado: {motivo}"))); }
+    }
+    pub fn n_pendientes(&self) -> usize { self.pendientes.lock().unwrap().len() }
+    /// Escribe un `cmd` con id único y espera su `resp`/`error` hasta `timeout`.
+    pub fn enviar(&self, nombre: &str, datos: Value, timeout: Duration) -> Respuesta {
+        if !self.conectado() { return Err("desconectado: Jarvis no está en ejecución".into()); }
+        let id = format!("ui-{}", self.contador.fetch_add(1, Ordering::SeqCst) + 1);
+        let (tx, rx) = mpsc::channel();
+        self.pendientes.lock().unwrap().insert(id.clone(), tx);
+        let linea = cmd_datos(nombre, &id, datos) + "\n";
+        let escrito = match self.escritor.lock().unwrap().as_mut() {
+            Some(w) => w.write_all(linea.as_bytes()).map_err(|e| format!("desconectado: {e}")),
+            None => Err("desconectado: Jarvis no está en ejecución".into()),
+        };
+        if let Err(e) = escrito { self.pendientes.lock().unwrap().remove(&id); return Err(e); }
+        match rx.recv_timeout(timeout) {
+            Ok(r) => r,
+            Err(_) => {
+                self.pendientes.lock().unwrap().remove(&id);
+                Err(format!("timeout: sin respuesta de Jarvis en {} s", timeout.as_secs_f32()))
+            }
+        }
+    }
+    /// Entrega una `resp`/`error` al comando que la espera. `true` si casó con un pendiente.
+    pub fn resolver(&self, s: &Sobre) -> bool {
+        if s.tipo != "resp" && s.tipo != "error" { return false; }
+        let Some(r) = s.ref_.as_deref() else { return false };
+        let Some(tx) = self.pendientes.lock().unwrap().remove(r) else { return false };
+        let res = if s.tipo == "resp" { Ok(s.datos.clone()) } else {
+            let t = |k: &str| s.datos.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            Err(format!("{}: {}", t("codigo"), t("mensaje")))
+        };
+        let _ = tx.send(res);
+        true
+    }
 }
 
 /// Lo que la UI debe hacer con cada mensaje de una conexión F1.
@@ -107,6 +220,7 @@ pub enum Aviso {
     Hueco { esperado: u64, recibido: u64, perdidos: u64 },
     Error { nombre: String, codigo: String, mensaje: String },
     Resp { nombre: String, datos: Value },
+    Turno(Turno),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -145,7 +259,7 @@ impl SesionF1 {
                         let o = txt("oracion_id").unwrap_or_default();
                         out.push(Aviso::Envelope { turno_id: txt("turno_id").unwrap_or_default(), sistema: o == ORACION_SISTEMA, oracion_id: o, frames });
                     }
-                    _ => {}
+                    _ => if let Some(t) = Turno::desde(s) { out.push(Aviso::Turno(t)) },
                 }
             }
             _ => {}
@@ -156,9 +270,14 @@ impl SesionF1 {
 
 /// Bucle cliente: conecta, envía `hola`, lee JSONL y entrega (sobre, t_recv_mono_ns). Backoff 250 ms → 5 s.
 /// Por conexión: `hola` inmediato; detecta saltos de seq y cambio de sesión (los registra en `log`).
-pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, mut on: F, mut log: impl FnMut(String)) -> ! {
+/// `con` comparte el escritor con los comandos de la webview; las `resp`/`error` que casan con un comando
+/// pendiente se entregan ahí y no se reenvían. `on_con(bool)` avisa de cambios de conexión (tras `hola`).
+pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, con: Arc<Conexion>, mut on: F,
+                                         mut on_con: impl FnMut(bool), mut log: impl FnMut(String)) -> ! {
     let mut espera = Duration::from_millis(250);
     let mut ses = SesionF1::default();
+    let mut avisado: Option<bool> = None;
+    let mut avisar = |c: bool, on_con: &mut dyn FnMut(bool)| if avisado != Some(c) { avisado = Some(c); on_con(c) };
     loop {
         ses.nueva_conexion();
         match UnixStream::connect(&ruta) {
@@ -166,6 +285,7 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, mut on: F, mut log: impl
                 espera = Duration::from_millis(250);
                 log(format!("conectado a {}", ruta.display()));
                 let _ = st.write_all((cmd_hola() + "\n").as_bytes());
+                con.abrir(st.try_clone().ok());
                 for linea in BufReader::new(st).lines() {
                     let Ok(l) = linea else { break };
                     let t = mono_ns();
@@ -174,58 +294,153 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, mut on: F, mut log: impl
                             for a in ses.procesar(&s) {
                                 match a {
                                     Aviso::Hueco { esperado, recibido, perdidos } => log(format!("hueco seq: esperaba {esperado}, llegó {recibido} ({perdidos} perdidos)")),
-                                    Aviso::Saludo { sesion, resync: true, .. } => log(format!("sesión nueva {sesion}: re-sincronizar")),
+                                    Aviso::Saludo { sesion, resync, .. } => {
+                                        if resync { log(format!("sesión nueva {sesion}: re-sincronizar")); }
+                                        con.marcar_listo();
+                                        avisar(true, &mut on_con);
+                                    }
                                     Aviso::Error { nombre, codigo, mensaje } => log(format!("error {nombre}: {codigo} {mensaje}")),
                                     _ => {}
                                 }
                             }
+                            if con.resolver(&s) { continue; }
                             on(s, t)
                         }
                         Err(e) => log(format!("descartado: {e}")),
                     }
                 }
+                con.cerrar("se cerró la conexión con Jarvis");
                 log("desconectado".into());
+                avisar(false, &mut on_con);
             }
-            Err(e) => log(format!("sin bus ({e}); reintento en {:?}", espera)),
+            Err(e) => { log(format!("sin bus ({e}); reintento en {:?}", espera)); avisar(false, &mut on_con); }
         }
         std::thread::sleep(espera);
         espera = (espera * 2).min(Duration::from_secs(5));
     }
 }
 
-/// Generador simulado: estado.cambio cíclico, turno.herramienta y tts.envelope a 50 Hz
-/// (1 frame por mensaje, t_mono_ns = ahora + latencia_salida). Pulso escalón cada 2 s para medir latencia.
-pub struct Sim { seq: u64, t0: u64, ultimo_estado: &'static str, n: u64 }
+/// Simulador de conversación (JARVIS_UI_SIM=1): una conversación de ejemplo al arrancar y, después,
+/// responde a `texto.enviar`, `escucha.ptt` y `turno.cancelar` como lo haría el backend (contrato app-v1).
+/// Mientras «habla» emite tts.envelope a 50 Hz (1 frame por mensaje, t_mono_ns = ahora) con un pulso
+/// escalón rms=1.0 en los primeros 60 ms de cada segundo par (marcador de latencia).
+pub struct Sim { seq: u64, t0: u64, n: u64, estado: String, grabando: bool, turno: Option<String>, n_ptt: u64,
+                 cola: VecDeque<(u64, &'static str, Value)>, ciclico: bool, ultimo: u64 }
+const MS: u64 = 1_000_000;
 impl Sim {
-    pub fn new() -> Self { Self { seq: 0, t0: mono_ns(), ultimo_estado: "", n: 0 } }
+    pub fn new() -> Self {
+        let mut s = Self { seq: 0, t0: mono_ns(), n: 0, estado: "inactivo".into(), grabando: false, turno: None, n_ptt: 0,
+                           cola: VecDeque::new(), ciclico: false, ultimo: 0 };
+        let t = s.t0 + 1500 * MS;
+        s.demo(t);
+        s
+    }
+    /// Variante para medir (sim-bus, JARVIS_UI_SIM=ciclo): repite el turno de ejemplo cada vez que queda inactivo 2 s.
+    pub fn ciclico() -> Self { let mut s = Self::new(); s.ciclico = true; s }
+    /// Conversación de ejemplo: un turno por voz.
+    fn demo(&mut self, mut t: u64) {
+        let s = self;
+        let id = s.nuevo_turno();
+        s.prog(t, "turno.inicio", json!({"turno_id":id,"activacion":"ptt"}));
+        s.prog(t, "estado.cambio", json!({"estado":"escuchando","modo":"ptt","motivo":"grabando"}));
+        t += 1800 * MS;
+        s.prog(t, "turno.transcripcion", json!({"turno_id":id,"texto":"Jarvis, ¿qué tengo pendiente para hoy?","stt_s":0.38}));
+        s.respuesta(t, &id, &["Tienes dos cosas pendientes para hoy.", "A las once, la revisión del prototipo de la interfaz.",
+                               "Y por la tarde, terminar el contrato del bus de la app."]);
+    }
+    fn prog(&mut self, t: u64, nombre: &'static str, datos: Value) { self.cola.push_back((t, nombre, datos)); }
     fn sobre(&mut self, nombre: &str, datos: Value) -> Value {
         self.seq += 1;
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
         json!({"v":1,"tipo":"evento","nombre":nombre,"ts":ts,"seq":self.seq,"datos":datos})
     }
+    /// Programa pensando → hablando (una oración cada ~1,4 s) → fin ok → inactivo, a partir de `t`.
+    fn respuesta(&mut self, mut t: u64, id: &str, oraciones: &[&str]) {
+        self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+        t += 900 * MS;
+        self.prog(t, "estado.cambio", json!({"estado":"hablando","modo":"ptt","motivo":"sim"}));
+        for (i, o) in oraciones.iter().enumerate() {
+            self.prog(t, "turno.oracion", json!({"turno_id":id,"idx":i,"texto":o}));
+            t += (600 + 28 * o.chars().count() as u64) * MS;
+        }
+        self.prog(t, "turno.fin", json!({"turno_id":id,"resultado":"ok"}));
+        self.prog(t, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
+    }
+    fn ocupado(&self) -> bool { !self.cola.is_empty() || (self.estado != "inactivo" && !self.grabando) }
+    fn nuevo_turno(&mut self) -> String { self.n += 1; let id = format!("t-{}", self.n); self.turno = Some(id.clone()); id }
+    /// Comandos de la webview en modo simulado. Errores como `"<codigo>: <mensaje>"`.
+    pub fn cmd(&mut self, nombre: &str, datos: &Value) -> Result<Value, String> {
+        let ahora = mono_ns();
+        match nombre {
+            "ping" => Ok(json!({})),
+            "estado.get" => Ok(json!({"estado": self.estado, "modo": "ptt"})),
+            "texto.enviar" => {
+                let texto = datos.get("texto").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let n = texto.chars().count();
+                if n == 0 || n > 2000 { return Err("invalido: el texto debe tener entre 1 y 2000 caracteres".into()); }
+                if self.ocupado() || self.grabando { return Err("ocupado: hay un turno en curso".into()); }
+                let id = self.nuevo_turno();
+                self.prog(ahora, "turno.inicio", json!({"turno_id":id,"activacion":"texto"}));
+                self.prog(ahora, "turno.transcripcion", json!({"turno_id":id,"texto":texto,"stt_s":0}));
+                let eco = format!("Recibido: «{}».", if n > 80 { format!("{}…", texto.chars().take(80).collect::<String>()) } else { texto.clone() });
+                self.respuesta(ahora + 150 * MS, &id, &[&eco, "Estoy en modo simulado, así que solo repito lo que escribes.",
+                                                       "Con el backend en marcha te responderé de verdad."]);
+                Ok(json!({"turno_id": id}))
+            }
+            "escucha.ptt" => {
+                if self.grabando {
+                    self.grabando = false;
+                    self.n_ptt += 1;
+                    let id = self.turno.clone().unwrap_or_else(|| self.nuevo_turno());
+                    if self.n_ptt % 3 == 0 {
+                        self.prog(ahora + 400 * MS, "turno.fin", json!({"turno_id":id,"resultado":"vacio","motivo":"sin_voz"}));
+                        self.prog(ahora + 400 * MS, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
+                    } else {
+                        self.prog(ahora + 350 * MS, "turno.transcripcion", json!({"turno_id":id,"texto":"¿Qué hora es?","stt_s":0.35}));
+                        self.respuesta(ahora + 350 * MS, &id, &["Son las diez y cuarto de la mañana.", "Esto es una respuesta simulada."]);
+                    }
+                    Ok(json!({"grabando": false}))
+                } else {
+                    if self.ocupado() { return Err("ocupado: Jarvis está pensando o hablando".into()); }
+                    self.grabando = true;
+                    let id = self.nuevo_turno();
+                    self.prog(ahora, "turno.inicio", json!({"turno_id":id,"activacion":"ptt"}));
+                    self.prog(ahora, "estado.cambio", json!({"estado":"escuchando","modo":"ptt","motivo":"grabando"}));
+                    Ok(json!({"grabando": true}))
+                }
+            }
+            "turno.cancelar" => {
+                let activo = self.ocupado() || self.grabando;
+                if activo {
+                    self.cola.clear(); self.grabando = false;
+                    if let Some(id) = self.turno.clone() { self.prog(ahora, "turno.fin", json!({"turno_id":id,"resultado":"cancelado"})); }
+                    self.prog(ahora, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"cancelado"}));
+                }
+                Ok(json!({"cancelado": activo}))
+            }
+            _ => Err("desconocido: comando no disponible en el simulador".into()),
+        }
+    }
     /// Llamar cada 20 ms. Devuelve los mensajes a emitir.
     pub fn tick(&mut self) -> Vec<Value> {
         let ahora = mono_ns();
         let t = (ahora - self.t0) as f64 / 1e9;
-        let ciclo = t % 12.0;
-        let estado = if ciclo < 3.0 { "escuchando" } else if ciclo < 5.0 { "pensando" } else if ciclo < 11.0 { "hablando" } else { "inactivo" };
         let mut out = vec![];
-        if estado != self.ultimo_estado {
-            self.ultimo_estado = estado;
-            out.push(self.sobre("estado.cambio", json!({"estado":estado,"modo":"ptt","motivo":"sim"})));
-            if estado == "pensando" {
-                let h = ["abrir_app","buscar_memoria","leer_archivo","clima"][(self.n as usize) % 4];
-                self.n += 1;
-                out.push(self.sobre("turno.herramienta", json!({"turno_id":format!("t-{}",self.n),"herramienta":h,"clase":"C1","fase":"ok",
-                    "args_hash":format!("sha256:{}", "ab".repeat(32)),"args_resumen":"sim"})));
-            }
+        while self.cola.front().is_some_and(|(tt, _, _)| *tt <= ahora) {
+            let (_, nombre, datos) = self.cola.pop_front().unwrap();
+            if nombre == "estado.cambio" { self.estado = datos["estado"].as_str().unwrap_or("inactivo").to_string(); }
+            out.push(self.sobre(nombre, datos));
+            self.ultimo = ahora;
         }
-        if estado == "hablando" {
-            // pulso escalón (rms=1.0) en los primeros 60 ms de cada segundo par -> marcador de latencia
+        if self.ciclico && self.cola.is_empty() && !self.grabando && self.estado == "inactivo" && ahora - self.ultimo > 2000 * MS {
+            self.demo(ahora);
+        }
+        if self.estado == "hablando" {
             let pulso = (t as u64) % 2 == 0 && t.fract() < 0.06;
             let rms = if pulso { 1.0 } else { (0.25 + 0.2 * (t * 7.0).sin() * (t * 2.3).sin()).clamp(0.0, 1.0) };
             let b = [ (0.5 + 0.4 * (t * 3.0).sin()).abs().min(1.0), (0.3 + 0.3 * (t * 5.0).cos()).abs().min(1.0), (0.1 + 0.1 * (t * 11.0).sin()).abs().min(1.0) ];
-            out.push(self.sobre("tts.envelope", json!({"turno_id":format!("t-{}",self.n),"oracion_id":format!("t-{}.o0",self.n),
+            let id = self.turno.clone().unwrap_or_else(|| "t-0".into());
+            out.push(self.sobre("tts.envelope", json!({"turno_id":id,"oracion_id":format!("{id}.o0"),
                 "hz":50,"latencia_salida_ns":0,"frames":[{"t_mono_ns":ahora,"rms":rms,"bandas":b}],"sim_pulso":pulso})));
         }
         out
@@ -261,6 +476,128 @@ mod tests {
     fn sim_modulos_valido() {
         let mut s = SimModulos::new();
         for _ in 0..10 { for m in s.tick() { parse_linea(&m.to_string()).unwrap(); } }
+    }
+    fn ev(nombre: &str, datos: Value) -> String { json!({"v":1,"tipo":"evento","nombre":nombre,"seq":1,"datos":datos}).to_string() }
+    #[test]
+    fn turno_eventos_parsean() {
+        let casos = [
+            (ev("turno.inicio", json!({"turno_id":"t-1","activacion":"texto"})), Turno::Inicio { turno_id: "t-1".into(), activacion: "texto".into() }),
+            (ev("turno.transcripcion", json!({"turno_id":"t-1","texto":"hola","stt_s":0})), Turno::Transcripcion { turno_id: "t-1".into(), texto: "hola".into() }),
+            (ev("turno.oracion", json!({"turno_id":"t-1","idx":2,"texto":"Hecho."})), Turno::Oracion { turno_id: "t-1".into(), idx: 2, texto: "Hecho.".into() }),
+            (ev("turno.fin", json!({"turno_id":"t-1","resultado":"vacio","motivo":"sin_voz"})), Turno::Fin { turno_id: "t-1".into(), resultado: "vacio".into(), motivo: Some("sin_voz".into()) }),
+            (ev("turno.fin", json!({"turno_id":"t-1","resultado":"ok"})), Turno::Fin { turno_id: "t-1".into(), resultado: "ok".into(), motivo: None }),
+        ];
+        let mut ses = SesionF1::default();
+        for (l, esperado) in casos {
+            let s = parse_linea(&l).unwrap_or_else(|e| panic!("{l}: {e}"));
+            assert_eq!(Turno::desde(&s), Some(esperado.clone()));
+            assert!(ses.procesar(&s).contains(&Aviso::Turno(esperado)));
+        }
+        // los fixtures del backend también
+        for f in ["evento.turno.inicio.json", "evento.turno.transcripcion.json", "evento.turno.oracion.json", "evento.turno.fin.json"] {
+            let Ok(txt) = std::fs::read_to_string(dir().join("validos").join(f)) else { continue };
+            let v: Value = serde_json::from_str(&txt).unwrap();
+            let s = parse_linea(&v.to_string()).unwrap();
+            assert!(Turno::desde(&s).is_some(), "{f}");
+        }
+    }
+    #[test]
+    fn turno_eventos_invalidos() {
+        for l in [ev("turno.oracion", json!({"turno_id":"t-1","texto":"x"})),            // sin idx
+                  ev("turno.oracion", json!({"turno_id":"t-1","idx":-1,"texto":"x"})),   // idx negativo
+                  ev("turno.transcripcion", json!({"turno_id":"t-1"})),                  // sin texto
+                  ev("turno.fin", json!({"turno_id":"t-1","resultado":"raro"})),         // resultado fuera del enum
+                  ev("turno.inicio", json!({"activacion":"ptt"}))] {                     // sin turno_id
+            assert!(parse_linea(&l).is_err(), "{l} debió rechazarse");
+        }
+        // otros turno.* siguen pasando sin validación estricta
+        assert!(parse_linea(&ev("turno.parcial", json!({"turno_id":"t-1","texto":"ho"}))).is_ok());
+    }
+    #[test]
+    fn hola_suscribe_turno() {
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        assert!(v["datos"]["suscribir"].as_array().unwrap().iter().any(|x| x == "turno.*"));
+    }
+    /// Servidor de pruebas sobre un par de sockets: responde a cada cmd según `f` (None = no responde).
+    fn par_con_servidor(f: impl Fn(&Value) -> Option<Value> + Send + 'static, lote: usize) -> Arc<Conexion> {
+        let (a, b) = UnixStream::pair().unwrap();
+        let con = Arc::new(Conexion::new());
+        con.abrir(Some(a.try_clone().unwrap()));
+        con.marcar_listo();
+        let c2 = con.clone();
+        std::thread::spawn(move || for l in BufReader::new(a).lines() {
+            let Ok(l) = l else { break };
+            if let Ok(s) = parse_linea(&l) { c2.resolver(&s); }
+        });
+        std::thread::spawn(move || {
+            let mut w = b.try_clone().unwrap();
+            let mut buf = vec![];
+            for l in BufReader::new(b).lines() {
+                let Ok(l) = l else { break };
+                buf.push(serde_json::from_str::<Value>(&l).unwrap());
+                if buf.len() < lote { continue; }
+                // responde en orden inverso para comprobar el casado por ref
+                for c in buf.drain(..).rev() {
+                    if let Some(r) = f(&c) { w.write_all((r.to_string() + "\n").as_bytes()).unwrap(); }
+                }
+            }
+        });
+        con
+    }
+    #[test]
+    fn casado_de_respuestas_por_ref() {
+        let con = par_con_servidor(|c| {
+            let id = c["id"].as_str().unwrap();
+            Some(match c["nombre"].as_str().unwrap() {
+                "texto.enviar" => json!({"v":1,"tipo":"resp","nombre":"texto.enviar","ref":id,"datos":{"turno_id": format!("t-{}", c["datos"]["texto"].as_str().unwrap())}}),
+                _ => json!({"v":1,"tipo":"error","nombre":c["nombre"],"ref":id,"datos":{"codigo":"ocupado","mensaje":"hay un turno en curso"}}),
+            })
+        }, 3);
+        let hilos: Vec<_> = ["a", "b"].into_iter().map(|t| { let c = con.clone();
+            std::thread::spawn(move || c.enviar("texto.enviar", json!({"texto": t}), TIMEOUT_CMD)) }).collect();
+        std::thread::sleep(Duration::from_millis(50));
+        let err = con.enviar("escucha.ptt", json!({}), TIMEOUT_CMD);
+        let r: Vec<_> = hilos.into_iter().map(|h| h.join().unwrap().unwrap()).collect();
+        assert_eq!(r[0]["turno_id"], "t-a");
+        assert_eq!(r[1]["turno_id"], "t-b");
+        assert_eq!(err, Err("ocupado: hay un turno en curso".into()));
+        assert_eq!(con.n_pendientes(), 0);
+    }
+    #[test]
+    fn timeout_y_desconexion() {
+        let con = par_con_servidor(|_| None, 1);
+        let r = con.enviar("ping", json!({}), Duration::from_millis(100));
+        assert!(r.unwrap_err().starts_with("timeout"));
+        assert_eq!(con.n_pendientes(), 0);
+        let c2 = con.clone();
+        let h = std::thread::spawn(move || c2.enviar("ping", json!({}), TIMEOUT_CMD));
+        std::thread::sleep(Duration::from_millis(50));
+        con.cerrar("prueba");
+        assert!(h.join().unwrap().unwrap_err().starts_with("desconectado"));
+        assert!(con.enviar("ping", json!({}), TIMEOUT_CMD).unwrap_err().starts_with("desconectado"));
+    }
+    #[test]
+    fn sim_conversacion() {
+        let mut s = Sim::new();
+        s.cola.clear(); s.estado = "inactivo".into();
+        assert!(s.cmd("texto.enviar", &json!({"texto":"   "})).unwrap_err().starts_with("invalido"));
+        let r = s.cmd("texto.enviar", &json!({"texto":"hola Jarvis"})).unwrap();
+        let id = r["turno_id"].as_str().unwrap().to_string();
+        assert!(s.cmd("texto.enviar", &json!({"texto":"otra"})).unwrap_err().starts_with("ocupado"));
+        // adelanta el reloj: todo lo programado sale en orden y valida
+        for e in s.cola.iter_mut() { e.0 = 0; }
+        let msgs = s.tick();
+        let nombres: Vec<String> = msgs.iter().map(|m| { parse_linea(&m.to_string()).unwrap(); m["nombre"].as_str().unwrap().to_string() }).collect();
+        assert_eq!(nombres.first().map(String::as_str), Some("turno.inicio"));
+        assert_eq!(nombres.iter().filter(|n| *n == "turno.oracion").count(), 3);
+        assert!(msgs.iter().any(|m| m["nombre"] == "turno.transcripcion" && m["datos"]["texto"] == "hola Jarvis" && m["datos"]["turno_id"] == id.as_str()));
+        assert!(msgs.iter().any(|m| m["nombre"] == "turno.fin" && m["datos"]["resultado"] == "ok"));
+        // ptt: abre, cierra y procesa; cancelar corta
+        assert_eq!(s.cmd("escucha.ptt", &json!({})).unwrap()["grabando"], true);
+        assert_eq!(s.cmd("escucha.ptt", &json!({})).unwrap()["grabando"], false);
+        assert_eq!(s.cmd("turno.cancelar", &json!({})).unwrap()["cancelado"], true);
+        let fin: Vec<Value> = s.tick();
+        assert!(fin.iter().any(|m| m["nombre"] == "turno.fin" && m["datos"]["resultado"] == "cancelado"));
     }
     #[test]
     fn sim_valido() {

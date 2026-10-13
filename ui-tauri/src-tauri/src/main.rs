@@ -1,21 +1,63 @@
-//! ui-tauri: núcleo Rust lee bus-v1 (Unix socket JSONL) o el simulador interno y reenvía a la webview.
-//! Variables: JARVIS_UI_SIM=1 (emisor interno 50 Hz), JARVIS_BUS_SOCK=<ruta>.
+//! Jarvis (app de escritorio): el núcleo Rust habla bus-v1 (Unix socket JSONL) o el simulador interno
+//! y reenvía a la webview; la webview manda comandos con `enviar_cmd`.
+//! Variables: JARVIS_BUS_SOCK=<ruta>, JARVIS_UI_SIM=1 (conversación simulada) | ciclo (turnos en bucle, para medir)
+//! | modulos, JARVIS_UI_DEBUG=1 (HUD de fps/latencia), JARVIS_UI_CAPTURA=<ruta.ppm> (captura de la ventana tras
+//! el primer turno, o a los JARVIS_UI_CAPTURA_MS ms; solo pruebas), JARVIS_UI_AUTOTEST=<texto> (la UI envía ese texto al conectar, solo pruebas).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, State};
 use ui_core::*;
 
 #[derive(Clone, serde::Serialize)]
 struct Evento { sobre: Sobre, t_recv_ns: u64, t_emit_ns: u64 }
 
+enum Modo { Bus(Arc<Conexion>), Sim(Arc<Mutex<Sim>>), Modulos }
+struct App { modo: Modo }
+
+fn env_si(k: &str) -> bool { matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("si") | Ok("sí")) }
+
 #[tauri::command]
 fn qs() -> String { std::env::var("JARVIS_UI_QS").unwrap_or_default() }
+
+#[tauri::command]
+fn config(app: State<'_, App>) -> Value {
+    let modo = match app.modo { Modo::Bus(_) => "bus", Modo::Sim(_) => "sim", Modo::Modulos => "modulos" };
+    json!({"modo": modo, "debug": env_si("JARVIS_UI_DEBUG"), "version": env!("CARGO_PKG_VERSION"),
+           "autotest": std::env::var("JARVIS_UI_AUTOTEST").ok(), "debug_text": env_si("JARVIS_DEBUG_TEXT"), "captura": std::env::var("JARVIS_UI_CAPTURA").is_ok(),
+           "captura_ms": std::env::var("JARVIS_UI_CAPTURA_MS").ok().and_then(|v| v.parse::<u64>().ok())})
+}
+
+#[tauri::command]
+fn estado_conexion(app: State<'_, App>) -> bool {
+    match &app.modo { Modo::Bus(c) => c.conectado(), _ => true }
+}
+
+/// Manda un comando al backend (o al simulador) y espera su `resp`/`error` (timeout 5 s).
+/// Error: `"<codigo>: <mensaje>"` (`desconectado`, `timeout`, `ocupado`, `invalido`, `desconocido`…).
+#[tauri::command]
+async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result<Value, String> {
+    match &app.modo {
+        Modo::Bus(c) => {
+            let c = c.clone();
+            tauri::async_runtime::spawn_blocking(move || c.enviar(&nombre, datos, TIMEOUT_CMD))
+                .await.map_err(|e| format!("interno: {e}"))?
+        }
+        Modo::Sim(s) => s.lock().unwrap().cmd(&nombre, &datos),
+        Modo::Modulos => Err("desconocido: sin comandos en el simulador de módulos".into()),
+    }
+}
 
 #[tauri::command]
 fn mono_ns_cmd() -> u64 { mono_ns() }
 
 #[tauri::command]
 fn fps(v: f64, estado: String) { eprintln!("FPS {:.1} t_mono_ns={} estado={}", v, mono_ns(), estado); }
+
+/// Solo JARVIS_UI_DEBUG: resumen de la conversación que ve la UI (para verificar de punta a punta).
+#[tauri::command]
+fn log_ui(linea: String) { if env_si("JARVIS_UI_DEBUG") { eprintln!("UI {linea}"); } }
 
 #[tauri::command]
 fn latencia(muestras: Vec<f64>) {
@@ -26,40 +68,90 @@ fn latencia(muestras: Vec<f64>) {
     eprintln!("LATENCIA n={} p50={:.2}ms p95={:.2}ms max={:.2}ms", m.len(), p(0.5), p(0.95), m[m.len()-1]);
 }
 
+/// Captura la parte visible de la webview en JARVIS_UI_CAPTURA (PPM). Solo si la variable existe.
+#[tauri::command]
+fn captura(win: tauri::WebviewWindow) -> Result<(), String> {
+    let ruta = std::env::var("JARVIS_UI_CAPTURA").map_err(|_| "captura desactivada".to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        win.with_webview(move |pw| {
+            use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+            let wv = pw.inner();
+            wv.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&webkit2gtk::gio::Cancellable>, move |r| {
+                let res = r.map_err(|e| e.to_string()).and_then(|s| guardar_ppm(s, &ruta));
+                match res { Ok(()) => eprintln!("CAPTURA ok {ruta}"), Err(e) => eprintln!("CAPTURA error {e}") }
+            });
+        }).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = (win, ruta); Err("captura solo en Linux".into()) }
+}
+
+#[cfg(target_os = "linux")]
+fn guardar_ppm(s: cairo::Surface, ruta: &str) -> Result<(), String> {
+    let mut img = cairo::ImageSurface::try_from(s).map_err(|_| "superficie no es imagen".to_string())?;
+    let (w, h, st) = (img.width() as usize, img.height() as usize, img.stride() as usize);
+    let d = img.data().map_err(|e| e.to_string())?;
+    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+    for y in 0..h { for x in 0..w { let p = &d[y * st + x * 4..y * st + x * 4 + 4]; out.extend_from_slice(&[p[2], p[1], p[0]]); } }
+    std::fs::write(ruta, out).map_err(|e| e.to_string())
+}
+
 fn main() {
+    let sim = std::env::var("JARVIS_UI_SIM").unwrap_or_default();
+    let modo = match sim.as_str() {
+        "modulos" => Modo::Modulos,
+        "1" => Modo::Sim(Arc::new(Mutex::new(Sim::new()))),
+        "ciclo" => Modo::Sim(Arc::new(Mutex::new(Sim::ciclico()))),
+        _ => Modo::Bus(Arc::new(Conexion::new())),
+    };
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs])
+        .manage(App { modo })
+        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura])
         .setup(|app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };
-            if std::env::var("JARVIS_UI_SIM").as_deref() == Ok("modulos") {
-                eprintln!("modo simulado módulos 50 Hz");
-                std::thread::spawn(move || {
-                    let mut sim = SimModulos::new();
-                    let mut prox = Instant::now();
-                    loop {
-                        for m in sim.tick() { let t = mono_ns(); if let Ok(s) = parse_linea(&m.to_string()) { enviar(s, t); } }
-                        prox += Duration::from_millis(20);
-                        std::thread::sleep(prox.saturating_duration_since(Instant::now()));
-                    }
-                });
-            } else if std::env::var("JARVIS_UI_SIM").as_deref() == Ok("1") {
-                eprintln!("modo simulado 50 Hz");
-                std::thread::spawn(move || {
-                    let mut sim = Sim::new();
-                    let mut prox = Instant::now();
-                    loop {
-                        for m in sim.tick() {
-                            let t = mono_ns();
-                            if let Ok(s) = parse_linea(&m.to_string()) { enviar(s, t); }
+            let estado: State<'_, App> = app.state();
+            match &estado.modo {
+                Modo::Modulos => {
+                    eprintln!("modo simulado módulos 50 Hz");
+                    std::thread::spawn(move || {
+                        let mut sim = SimModulos::new();
+                        let mut prox = Instant::now();
+                        loop {
+                            for m in sim.tick() { let t = mono_ns(); if let Ok(s) = parse_linea(&m.to_string()) { enviar(s, t); } }
+                            prox += Duration::from_millis(20);
+                            std::thread::sleep(prox.saturating_duration_since(Instant::now()));
                         }
-                        prox += Duration::from_millis(20);
-                        std::thread::sleep(prox.saturating_duration_since(Instant::now()));
-                    }
-                });
-            } else {
-                let ruta = ruta_socket();
-                std::thread::spawn(move || cliente_bus(ruta, enviar, |l| eprintln!("[bus] {l}")));
+                    });
+                }
+                Modo::Sim(sim) => {
+                    eprintln!("modo simulado: conversación de ejemplo + respuestas simuladas");
+                    let sim = sim.clone();
+                    std::thread::spawn(move || {
+                        let mut prox = Instant::now();
+                        loop {
+                            let msgs = sim.lock().unwrap().tick();
+                            for m in msgs {
+                                let t = mono_ns();
+                                if let Ok(s) = parse_linea(&m.to_string()) { enviar(s, t); }
+                            }
+                            prox += Duration::from_millis(20);
+                            std::thread::sleep(prox.saturating_duration_since(Instant::now()));
+                        }
+                    });
+                }
+                Modo::Bus(con) => {
+                    let Some(ruta) = ruta_socket() else {
+                        eprintln!("[bus] sin XDG_RUNTIME_DIR ni JARVIS_BUS_SOCK: no hay ruta de socket");
+                        return Ok(());
+                    };
+                    let con = con.clone();
+                    let h2 = app.handle().clone();
+                    std::thread::spawn(move || cliente_bus(ruta, con, enviar,
+                        move |c| { let _ = h2.emit("conexion", json!({"conectado": c})); },
+                        |l| eprintln!("[bus] {l}")));
+                }
             }
             let _ = app.get_webview_window("main");
             Ok(())
