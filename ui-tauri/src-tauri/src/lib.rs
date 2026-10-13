@@ -86,6 +86,7 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
                 bool_req(s, "verificado")?;
                 num_req(s, "similitud", -1.0, 1.0)?;
                 num_req(s, "umbral", 0.0, 1.0)?;
+                opt_num(s, "confianza", 0.0, 1.0)?;   // v1.3
             }
             "enrolamiento.frase" => {
                 txt_req(s, "sesion_id")?;
@@ -94,14 +95,23 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
                 if i < 1 || i > total { return Err(format!("enrolamiento.frase indice {i} fuera de 1..{total}")); }
                 bool_req(s, "ok")?;
                 num_req(s, "calidad", 0.0, 1.0)?;
-                if let Some(m) = opt_txt(s, "motivo")? {
-                    if !MOTIVOS_FRASE.contains(&m) { return Err(format!("enrolamiento.frase motivo inválido {m}")); }
+                // el motivo solo se exige como texto: la UI explica los conocidos (MOTIVOS_FRASE) y uno genérico para el
+                // resto (v1.3 puede añadir motivos para las grabaciones largas; descartar el evento dejaría el paso colgado)
+                if opt_txt(s, "motivo")?.is_some_and(|m| m.is_empty()) { return Err("enrolamiento.frase motivo vacío".into()); }
+                // v1.3: fase del paso y nº de ventanas (embeddings) que salieron de la grabación
+                if let Some(f) = opt_txt(s, "fase")? {
+                    if !FASES_ENROL.contains(&f) { return Err(format!("enrolamiento.frase fase inválida {f}")); }
                 }
+                opt_u64(s, "segmentos")?;
             }
             "enrolamiento.fin" => {
                 txt_req(s, "sesion_id")?;
                 // con ok:true el umbral es obligatorio; con ok:false puede faltar
                 if bool_req(s, "ok")? || s.datos.get("umbral").is_some_and(|v| !v.is_null()) { num_req(s, "umbral", 0.0, 1.0)?; }
+                // v1.3: calibración contra el banco de impostores (opcionales: un backend v1.1 no los manda)
+                opt_num(s, "far_estimado", 0.0, 1.0)?;
+                opt_num(s, "frr_estimado", 0.0, 1.0)?;
+                opt_u64(s, "impostores")?;
             }
             // v1.2 — cerebro
             "turno.intencion" => {
@@ -189,6 +199,8 @@ impl Grafo {
 pub const RESULTADOS_TURNO: &[&str] = &["ok", "vacio", "cancelado", "error", "rechazado"];
 /// Motivos de repetición de `enrolamiento.frase` (contrato app-v1 §v1.1).
 pub const MOTIVOS_FRASE: &[&str] = &["sin_voz", "muy_corta", "inconsistente"];
+/// Fases del enrolamiento v2 (contrato app-v1 §v1.3): frases cortas, párrafos de lectura y habla libre.
+pub const FASES_ENROL: &[&str] = &["frase", "parrafo", "libre"];
 
 fn txt_req<'a>(s: &'a Sobre, k: &str) -> Result<&'a str, String> {
     s.datos.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("{} sin {k}", s.nombre))
@@ -202,6 +214,20 @@ fn opt_txt<'a>(s: &'a Sobre, k: &str) -> Result<Option<&'a str>, String> {
 }
 fn bool_req(s: &Sobre, k: &str) -> Result<bool, String> {
     s.datos.get(k).and_then(|v| v.as_bool()).ok_or_else(|| format!("{} sin {k} booleano", s.nombre))
+}
+/// Número opcional: ausente o `null` → `None`; de otro tipo o fuera de rango → error.
+fn opt_num(s: &Sobre, k: &str, min: f64, max: f64) -> Result<Option<f64>, String> {
+    match s.datos.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => num_req(s, k, min, max).map(Some),
+    }
+}
+/// Entero ≥ 0 opcional: ausente o `null` → `None`; de otro tipo → error.
+fn opt_u64(s: &Sobre, k: &str) -> Result<Option<u64>, String> {
+    match s.datos.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().map(Some).ok_or_else(|| format!("{} {k} no es un entero >= 0", s.nombre)),
+    }
 }
 fn num_req(s: &Sobre, k: &str, min: f64, max: f64) -> Result<f64, String> {
     let x = s.datos.get(k).and_then(|v| v.as_f64()).ok_or_else(|| format!("{} sin {k} numérico", s.nombre))?;
@@ -217,7 +243,8 @@ pub enum Turno {
     Oracion { turno_id: String, idx: u64, texto: String },
     Fin { turno_id: String, resultado: String, motivo: Option<String> },
     /// v1.1: veredicto de la verificación de hablante (turnos de voz con perfil activo).
-    Hablante { turno_id: String, verificado: bool, similitud: f64, umbral: f64 },
+    /// v1.3: `confianza` (0–1, probabilidad calibrada de que sea la voz del perfil); `None` con un backend v1.1.
+    Hablante { turno_id: String, verificado: bool, similitud: f64, umbral: f64, confianza: Option<f64> },
     /// v1.2: vía elegida por el router.
     Intencion { turno_id: String, via: String },
     /// v1.2: progreso del agente (Hermes).
@@ -238,7 +265,8 @@ impl Turno {
             "turno.oracion" => Turno::Oracion { turno_id: id, idx: d.get("idx")?.as_u64()?, texto: t("texto")? },
             "turno.fin" => Turno::Fin { turno_id: id, resultado: t("resultado")?, motivo: t("motivo") },
             "turno.hablante" => Turno::Hablante { turno_id: id, verificado: d.get("verificado")?.as_bool()?,
-                                                  similitud: d.get("similitud")?.as_f64()?, umbral: d.get("umbral")?.as_f64()? },
+                                                  similitud: d.get("similitud")?.as_f64()?, umbral: d.get("umbral")?.as_f64()?,
+                                                  confianza: d.get("confianza").and_then(|v| v.as_f64()) },
             "turno.intencion" => Turno::Intencion { turno_id: id, via: t("via")? },
             "turno.agente" => Turno::Agente { turno_id: id, fase: t("fase")?, herramienta: t("herramienta"), detalle: t("detalle") },
             "turno.respuesta" => Turno::Respuesta { turno_id: id, texto_completo: t("texto_completo")?, hablado: t("hablado") },
@@ -251,9 +279,12 @@ impl Turno {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Enrolamiento {
     /// Resultado de una frase; con `ok:false` se repite el mismo `indice` (`motivo`: sin_voz|muy_corta|inconsistente).
-    Frase { sesion_id: String, indice: u64, total: u64, ok: bool, calidad: f64, motivo: Option<String> },
-    /// Fin: con `ok` el perfil quedó guardado y activado con ese umbral.
-    Fin { sesion_id: String, ok: bool, umbral: Option<f64> },
+    /// v1.3: `fase` (frase|parrafo|libre) y `segmentos` (ventanas de 3 s aprovechadas); `None` con un backend v1.1.
+    Frase { sesion_id: String, indice: u64, total: u64, ok: bool, calidad: f64, motivo: Option<String>,
+            fase: Option<String>, segmentos: Option<u64> },
+    /// Fin: con `ok` el perfil quedó guardado y activado con ese umbral. v1.3: calibración (FAR/FRR estimados y nº de
+    /// hablantes impostores del banco).
+    Fin { sesion_id: String, ok: bool, umbral: Option<f64>, calibracion: Option<Calibracion> },
 }
 impl Enrolamiento {
     /// Interpreta un evento ya validado; `None` si no es un `enrolamiento.*` del contrato.
@@ -263,11 +294,84 @@ impl Enrolamiento {
         let ses = d.get("sesion_id")?.as_str()?.to_string();
         Some(match s.nombre.as_str() {
             "enrolamiento.frase" => Enrolamiento::Frase { sesion_id: ses, indice: d.get("indice")?.as_u64()?, total: d.get("total")?.as_u64()?,
-                ok: d.get("ok")?.as_bool()?, calidad: d.get("calidad")?.as_f64()?, motivo: d.get("motivo").and_then(|v| v.as_str()).map(String::from) },
-            "enrolamiento.fin" => Enrolamiento::Fin { sesion_id: ses, ok: d.get("ok")?.as_bool()?, umbral: d.get("umbral").and_then(|v| v.as_f64()) },
+                ok: d.get("ok")?.as_bool()?, calidad: d.get("calidad")?.as_f64()?, motivo: d.get("motivo").and_then(|v| v.as_str()).map(String::from),
+                fase: d.get("fase").and_then(|v| v.as_str()).map(String::from), segmentos: d.get("segmentos").and_then(|v| v.as_u64()) },
+            "enrolamiento.fin" => Enrolamiento::Fin { sesion_id: ses, ok: d.get("ok")?.as_bool()?, umbral: d.get("umbral").and_then(|v| v.as_f64()),
+                calibracion: Calibracion::desde(d) },
             _ => return None,
         })
     }
+}
+
+/// Calibración del perfil v2 (contrato app-v1 §v1.3), en `enrolamiento.fin` y `perfil.estado`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Calibracion { pub far_estimado: f64, pub frr_estimado: f64, pub impostores: Option<u64> }
+impl Calibracion {
+    /// `Some` solo si vienen `far_estimado` y `frr_estimado` en 0..1.
+    pub fn desde(d: &Value) -> Option<Calibracion> {
+        let p = |k: &str| d.get(k).and_then(|v| v.as_f64()).filter(|x| (0.0..=1.0).contains(x));
+        Some(Calibracion { far_estimado: p("far_estimado")?, frr_estimado: p("frr_estimado")?, impostores: d.get("impostores").and_then(|v| v.as_u64()) })
+    }
+    /// Seguridad mostrada en la UI: `(1 − FAR)·100`.
+    pub fn seguridad_pct(&self) -> f64 { (1.0 - self.far_estimado) * 100.0 }
+}
+
+/// Un paso de la grabación guiada (v1.3; los v1.1 se convierten en pasos `frase`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PasoEnrol { pub indice: u64, pub fase: String, pub texto: String, pub min_voz_s: f64 }
+/// `resp.datos` de `enrolamiento.iniciar` normalizada para la UI: siempre `pasos` (de `pasos` v1.3 o de `frases` v1.1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InicioEnrol { pub sesion_id: String, pub total: u64, pub pasos: Vec<PasoEnrol>, pub version: u8 }
+/// Mínimo de voz por defecto si un paso no trae `min_voz_s` (contrato: frase ≥ 1 s, párrafo/libre ≥ 15 s).
+pub fn min_voz_defecto(fase: &str) -> f64 { if fase == "frase" { 1.0 } else { 15.0 } }
+impl InicioEnrol {
+    pub fn desde(d: &Value) -> Result<InicioEnrol, String> {
+        let sesion_id = d.get("sesion_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).ok_or("enrolamiento.iniciar sin sesion_id")?.to_string();
+        // v1.3: pasos [{indice, fase, texto, min_voz_s}]
+        if let Some(arr) = d.get("pasos").filter(|v| !v.is_null()) {
+            let arr = arr.as_array().filter(|a| !a.is_empty() && a.len() <= 50).ok_or("enrolamiento.iniciar pasos no es una lista de 1..50")?;
+            let mut pasos = Vec::with_capacity(arr.len());
+            for (k, p) in arr.iter().enumerate() {
+                let indice = p.get("indice").and_then(|v| v.as_u64()).unwrap_or(k as u64 + 1);
+                if indice != k as u64 + 1 { return Err(format!("enrolamiento.iniciar paso {} con indice {indice}", k + 1)); }
+                let fase = p.get("fase").and_then(|v| v.as_str()).ok_or_else(|| format!("paso {indice} sin fase"))?;
+                if !FASES_ENROL.contains(&fase) { return Err(format!("paso {indice} con fase inválida {fase}")); }
+                let texto = p.get("texto").and_then(|v| v.as_str()).ok_or_else(|| format!("paso {indice} sin texto"))?;
+                if texto.chars().count() > 4000 { return Err(format!("paso {indice} con texto > 4000 caracteres")); }
+                let min_voz_s = match p.get("min_voz_s") {
+                    None | Some(Value::Null) => min_voz_defecto(fase),
+                    Some(v) => v.as_f64().filter(|x| (0.0..=600.0).contains(x)).ok_or_else(|| format!("paso {indice} con min_voz_s inválido"))?,
+                };
+                pasos.push(PasoEnrol { indice, fase: fase.into(), texto: texto.trim().into(), min_voz_s });
+            }
+            let total = d.get("total").and_then(|v| v.as_u64()).unwrap_or(pasos.len() as u64);
+            if total != pasos.len() as u64 { return Err(format!("enrolamiento.iniciar total {total} != {} pasos", pasos.len())); }
+            return Ok(InicioEnrol { sesion_id, total, pasos, version: 2 });
+        }
+        // v1.1: frases [str]; si faltan, la UI pide «una frase cualquiera» (total pasos sin texto)
+        let frases: Vec<String> = d.get("frases").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).collect()).unwrap_or_default();
+        let total = d.get("total").and_then(|v| v.as_u64()).filter(|t| (1..=50).contains(t)).unwrap_or(if frases.is_empty() { 5 } else { frases.len() as u64 });
+        let pasos = (0..total).map(|k| PasoEnrol { indice: k + 1, fase: "frase".into(), texto: frases.get(k as usize).cloned().unwrap_or_default(),
+                                                    min_voz_s: min_voz_defecto("frase") }).collect();
+        Ok(InicioEnrol { sesion_id, total, pasos, version: 1 })
+    }
+}
+
+/// `perfil.estado` normalizado: los campos v1.3 (`far_estimado`, `frr_estimado` en 0..1, `version_enrolamiento` entero,
+/// `recomendado_reenrolar` bool) se quedan solo si son válidos (si no → `null`/`false`); el resto pasa igual.
+/// Un perfil v1.1 (sin esos campos) sigue valiendo.
+pub fn normalizar_perfil(d: &Value) -> Result<Value, String> {
+    let mut o = d.as_object().cloned().ok_or("perfil.estado no es un objeto")?;
+    for k in ["far_estimado", "frr_estimado"] {
+        let ok = o.get(k).and_then(|v| v.as_f64()).filter(|x| (0.0..=1.0).contains(x));
+        o.insert(k.into(), ok.map_or(Value::Null, |x| json!(x)));
+    }
+    let ver = o.get("version_enrolamiento").and_then(|v| v.as_u64());
+    o.insert("version_enrolamiento".into(), ver.map_or(Value::Null, |x| json!(x)));
+    let reen = o.get("recomendado_reenrolar").and_then(|v| v.as_bool()).unwrap_or(false);
+    o.insert("recomendado_reenrolar".into(), json!(reen));
+    Ok(Value::Object(o))
 }
 
 pub fn parse_linea(l: &str) -> Result<Sobre, String> {
@@ -513,7 +617,22 @@ pub const RESPUESTA_CODIGO: &str = "Aquí tienes una función en **Python** que 
 /// Perfil de voz simulado (v1.1).
 #[derive(Default)]
 struct PerfilSim { existe: bool, activo: bool, umbral: Option<f64>, n_voz: u64, n_ses: u64,
-                   enrol: Option<(String, u64)>, fallo3: bool }
+                   enrol: Option<(String, u64)>, fallo3: bool, fallo7: bool }
+/// Párrafos de lectura del enrolamiento v2 del simulador y del bus falso (~25–30 s cada uno).
+pub const PARRAFOS_ENROL: [&str; 2] = [
+    "Esta mañana salí temprano de casa porque tenía una reunión en San Isidro. Pasé por la panadería de la esquina, compré unos panes con chicharrón y un jugo de papaya, y tomé un taxi por la Vía Expresa. El chofer me contó que su hija acababa de ingresar a la universidad y que estaba feliz, aunque algo preocupado por las pensiones. Llegué justo a tiempo, con el celular casi sin batería.",
+    "Para el fin de semana quiero organizar un almuerzo con la familia en Chorrillos. La idea es preparar un cebiche de pescado fresco, un arroz con mariscos y, de postre, una mazamorra morada con arroz con leche. Hay que avisarle a mi hermano con tiempo, porque siempre llega tarde, y buscar una mesa grande por si viene la tía Rosa con los chicos. Después podríamos caminar por el malecón al atardecer.",
+];
+/// Consigna de la fase de habla libre (contrato app-v1 §v1.3).
+pub const CONSIGNA_LIBRE: &str = "Cuéntame qué hiciste hoy o en qué estás trabajando.";
+/// Los 8 pasos del enrolamiento v2 (`resp.datos.pasos` de `enrolamiento.iniciar`) que usa el simulador.
+pub fn pasos_enrol_v2() -> Vec<Value> {
+    let mut v: Vec<Value> = FRASES_ENROL.iter().map(|f| json!({"fase":"frase","texto":f,"min_voz_s":1.0})).collect();
+    v.extend(PARRAFOS_ENROL.iter().map(|p| json!({"fase":"parrafo","texto":p,"min_voz_s":15.0})));
+    v.push(json!({"fase":"libre","texto":CONSIGNA_LIBRE,"min_voz_s":15.0}));
+    for (k, p) in v.iter_mut().enumerate() { p["indice"] = json!(k + 1); }
+    v
+}
 /// Frases de enrolamiento del simulador (el backend manda las suyas en `enrolamiento.iniciar`).
 pub const FRASES_ENROL: [&str; 5] = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
     "Recuérdame llamar a mamá cuando salga del trabajo.", "¿Cuánto tardo en llegar a la oficina con este tráfico?",
@@ -635,7 +754,9 @@ impl Sim {
             }
             "perfil.estado" => {
                 let p = &self.perfil;
-                Ok(json!({"existe": p.existe, "activo": p.activo, "frases": if p.existe { 5 } else { 0 }, "umbral": p.umbral, "modelo_ok": true}))
+                let (far, frr, ver) = if p.existe { (json!(0.004), json!(0.031), json!(2)) } else { (Value::Null, Value::Null, Value::Null) };
+                Ok(json!({"existe": p.existe, "activo": p.activo, "frases": if p.existe { 8 } else { 0 }, "umbral": p.umbral, "modelo_ok": true,
+                          "far_estimado": far, "frr_estimado": frr, "version_enrolamiento": ver, "recomendado_reenrolar": false}))
             }
             "perfil.activar" => {
                 let activo = datos.get("activo").and_then(|v| v.as_bool()).ok_or("invalido: falta activo (bool)")?;
@@ -654,7 +775,8 @@ impl Sim {
                 let ses = format!("enr-{}", self.perfil.n_ses);
                 self.perfil.enrol = Some((ses.clone(), 1));
                 self.perfil.fallo3 = false;
-                Ok(json!({"sesion_id": ses, "total": 5, "frases": FRASES_ENROL}))
+                self.perfil.fallo7 = false;
+                Ok(json!({"sesion_id": ses, "total": 8, "pasos": pasos_enrol_v2()}))
             }
             "enrolamiento.cancelar" => {
                 if self.perfil.enrol.take().is_some() && self.grabando {
@@ -672,15 +794,20 @@ impl Sim {
                     return Ok(json!({"grabando": true}));
                 }
                 self.grabando = false;
-                let t = ahora + 450 * MS;
+                let fase = if i <= 5 { "frase" } else if i <= 7 { "parrafo" } else { "libre" };
+                let t = ahora + if fase == "frase" { 450 } else { 900 } * MS;
                 if i == 3 && !self.perfil.fallo3 {
                     self.perfil.fallo3 = true;
-                    self.prog(t, "enrolamiento.frase", json!({"sesion_id":ses,"indice":i,"total":5,"ok":false,"calidad":0.12,"motivo":"sin_voz"}));
+                    self.prog(t, "enrolamiento.frase", json!({"sesion_id":ses,"indice":i,"total":8,"fase":fase,"ok":false,"calidad":0.12,"motivo":"sin_voz","segmentos":0}));
+                } else if i == 7 && !self.perfil.fallo7 {
+                    self.perfil.fallo7 = true;
+                    self.prog(t, "enrolamiento.frase", json!({"sesion_id":ses,"indice":i,"total":8,"fase":fase,"ok":false,"calidad":0.41,"motivo":"muy_corta","segmentos":5}));
                 } else {
-                    self.prog(t, "enrolamiento.frase", json!({"sesion_id":ses,"indice":i,"total":5,"ok":true,"calidad":0.74 + 0.03 * i as f64}));
-                    if i >= 5 {
-                        self.perfil = PerfilSim { existe: true, activo: true, umbral: Some(0.58), n_ses: self.perfil.n_ses, ..Default::default() };
-                        self.prog(t, "enrolamiento.fin", json!({"sesion_id":ses,"ok":true,"umbral":0.58}));
+                    let seg = match fase { "frase" => 1, "parrafo" => 15 + i, _ => 19 };
+                    self.prog(t, "enrolamiento.frase", json!({"sesion_id":ses,"indice":i,"total":8,"fase":fase,"ok":true,"calidad":0.74 + 0.02 * i as f64,"segmentos":seg}));
+                    if i >= 8 {
+                        self.perfil = PerfilSim { existe: true, activo: true, umbral: Some(0.52), n_ses: self.perfil.n_ses, ..Default::default() };
+                        self.prog(t, "enrolamiento.fin", json!({"sesion_id":ses,"ok":true,"umbral":0.52,"far_estimado":0.004,"frr_estimado":0.031,"impostores":99}));
                     } else { self.perfil.enrol = Some((ses, i + 1)); }
                 }
                 self.prog(t, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
@@ -696,12 +823,12 @@ impl Sim {
                         self.prog(ahora + 400 * MS, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
                     } else if self.perfil.activo && { self.perfil.n_voz += 1; self.perfil.n_voz % 2 == 0 } {
                         let t = ahora + 350 * MS;
-                        self.prog(t, "turno.hablante", json!({"turno_id":id,"verificado":false,"similitud":0.24,"umbral":self.perfil.umbral}));
+                        self.prog(t, "turno.hablante", json!({"turno_id":id,"verificado":false,"similitud":0.24,"umbral":self.perfil.umbral,"confianza":0.01}));
                         self.prog(t, "turno.fin", json!({"turno_id":id,"resultado":"rechazado","motivo":"voz_no_reconocida"}));
                         self.prog(t, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
                     } else {
                         if self.perfil.activo {
-                            self.prog(ahora + 300 * MS, "turno.hablante", json!({"turno_id":id,"verificado":true,"similitud":0.81,"umbral":self.perfil.umbral}));
+                            self.prog(ahora + 300 * MS, "turno.hablante", json!({"turno_id":id,"verificado":true,"similitud":0.81,"umbral":self.perfil.umbral,"confianza":0.993}));
                         }
                         self.prog(ahora + 350 * MS, "turno.transcripcion", json!({"turno_id":id,"texto":"¿Qué hora es?","stt_s":0.35}));
                         self.prog(ahora + 350 * MS, "turno.intencion", json!({"turno_id":id,"via":"conversar"}));
@@ -833,22 +960,30 @@ mod tests {
         let mut ses = SesionF1::default();
         // turno.hablante
         let s = parse_linea(&ev("turno.hablante", json!({"turno_id":"t-4","verificado":true,"similitud":0.81,"umbral":0.55}))).unwrap();
-        let h = Turno::Hablante { turno_id: "t-4".into(), verificado: true, similitud: 0.81, umbral: 0.55 };
+        let h = Turno::Hablante { turno_id: "t-4".into(), verificado: true, similitud: 0.81, umbral: 0.55, confianza: None };
         assert_eq!(Turno::desde(&s), Some(h.clone()));
         assert!(ses.procesar(&s).contains(&Aviso::Turno(h)));
         let s = parse_linea(&ev("turno.hablante", json!({"turno_id":"t-5","verificado":false,"similitud":-0.02,"umbral":0.55}))).unwrap();
         assert!(matches!(Turno::desde(&s), Some(Turno::Hablante { verificado: false, .. })));
+        // v1.3: confianza calibrada
+        let s = parse_linea(&ev("turno.hablante", json!({"turno_id":"t-6","verificado":true,"similitud":0.71,"umbral":0.52,"confianza":0.994}))).unwrap();
+        assert!(matches!(Turno::desde(&s), Some(Turno::Hablante { confianza: Some(c), .. }) if (c - 0.994).abs() < 1e-9));
         // turno.fin rechazado
         let s = parse_linea(&ev("turno.fin", json!({"turno_id":"t-5","resultado":"rechazado","motivo":"voz_no_reconocida"}))).unwrap();
         assert_eq!(Turno::desde(&s), Some(Turno::Fin { turno_id: "t-5".into(), resultado: "rechazado".into(), motivo: Some("voz_no_reconocida".into()) }));
         // enrolamiento.frase: aceptada (sin motivo o con motivo null) y repetida
         let casos = [
             (json!({"sesion_id":"e1","indice":1,"total":5,"ok":true,"calidad":0.82}),
-             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 1, total: 5, ok: true, calidad: 0.82, motivo: None }),
+             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 1, total: 5, ok: true, calidad: 0.82, motivo: None, fase: None, segmentos: None }),
             (json!({"sesion_id":"e1","indice":2,"total":5,"ok":true,"calidad":1,"motivo":null}),
-             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 2, total: 5, ok: true, calidad: 1.0, motivo: None }),
+             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 2, total: 5, ok: true, calidad: 1.0, motivo: None, fase: None, segmentos: None }),
             (json!({"sesion_id":"e1","indice":3,"total":5,"ok":false,"calidad":0.1,"motivo":"inconsistente"}),
-             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 3, total: 5, ok: false, calidad: 0.1, motivo: Some("inconsistente".into()) }),
+             Enrolamiento::Frase { sesion_id: "e1".into(), indice: 3, total: 5, ok: false, calidad: 0.1, motivo: Some("inconsistente".into()), fase: None, segmentos: None }),
+            // v1.3: fase y segmentos; un motivo nuevo del backend no tumba el evento
+            (json!({"sesion_id":"e2","indice":6,"total":8,"fase":"parrafo","ok":true,"calidad":0.8,"segmentos":17}),
+             Enrolamiento::Frase { sesion_id: "e2".into(), indice: 6, total: 8, ok: true, calidad: 0.8, motivo: None, fase: Some("parrafo".into()), segmentos: Some(17) }),
+            (json!({"sesion_id":"e2","indice":8,"total":8,"fase":"libre","ok":false,"calidad":0.3,"motivo":"poca_voz","segmentos":4}),
+             Enrolamiento::Frase { sesion_id: "e2".into(), indice: 8, total: 8, ok: false, calidad: 0.3, motivo: Some("poca_voz".into()), fase: Some("libre".into()), segmentos: Some(4) }),
         ];
         for (d, esperado) in casos {
             let s = parse_linea(&ev("enrolamiento.frase", d)).unwrap();
@@ -860,9 +995,14 @@ mod tests {
         }
         // enrolamiento.fin
         let s = parse_linea(&ev("enrolamiento.fin", json!({"sesion_id":"e1","ok":true,"umbral":0.62}))).unwrap();
-        assert_eq!(Enrolamiento::desde(&s), Some(Enrolamiento::Fin { sesion_id: "e1".into(), ok: true, umbral: Some(0.62) }));
+        assert_eq!(Enrolamiento::desde(&s), Some(Enrolamiento::Fin { sesion_id: "e1".into(), ok: true, umbral: Some(0.62), calibracion: None }));
         let s = parse_linea(&ev("enrolamiento.fin", json!({"sesion_id":"e1","ok":false}))).unwrap();
-        assert_eq!(Enrolamiento::desde(&s), Some(Enrolamiento::Fin { sesion_id: "e1".into(), ok: false, umbral: None }));
+        assert_eq!(Enrolamiento::desde(&s), Some(Enrolamiento::Fin { sesion_id: "e1".into(), ok: false, umbral: None, calibracion: None }));
+        // v1.3: calibración → seguridad (1 − FAR)·100
+        let s = parse_linea(&ev("enrolamiento.fin", json!({"sesion_id":"e2","ok":true,"umbral":0.52,"far_estimado":0.004,"frr_estimado":0.031,"impostores":99}))).unwrap();
+        let Some(Enrolamiento::Fin { calibracion: Some(c), .. }) = Enrolamiento::desde(&s) else { panic!("sin calibración") };
+        assert_eq!((c.far_estimado, c.frr_estimado, c.impostores), (0.004, 0.031, Some(99)));
+        assert!((c.seguridad_pct() - 99.6).abs() < 1e-9);
     }
     #[test]
     fn voz_eventos_invalidos() {
@@ -873,7 +1013,13 @@ mod tests {
                   f(json!({"sesion_id":"e","indice":1,"total":5,"ok":"si","calidad":0.8})),               // ok no booleano
                   f(json!({"sesion_id":"e","indice":1,"total":5,"ok":true,"calidad":1.5})),               // calidad > 1
                   f(json!({"sesion_id":"e","indice":1,"total":5,"ok":true})),                             // sin calidad
-                  f(json!({"sesion_id":"e","indice":1,"total":5,"ok":false,"calidad":0.2,"motivo":"tos"})), // motivo fuera del enum
+                  f(json!({"sesion_id":"e","indice":1,"total":5,"ok":false,"calidad":0.2,"motivo":7})),    // motivo no texto
+                  f(json!({"sesion_id":"e","indice":1,"total":8,"fase":"canto","ok":true,"calidad":0.8})), // fase fuera del enum
+                  f(json!({"sesion_id":"e","indice":6,"total":8,"fase":"parrafo","ok":true,"calidad":0.8,"segmentos":-3})),
+                  ev("enrolamiento.fin", json!({"sesion_id":"e","ok":true,"umbral":0.5,"far_estimado":1.5})),
+                  ev("enrolamiento.fin", json!({"sesion_id":"e","ok":true,"umbral":0.5,"frr_estimado":"bajo"})),
+                  ev("enrolamiento.fin", json!({"sesion_id":"e","ok":true,"umbral":0.5,"impostores":2.5})),
+                  ev("turno.hablante", json!({"turno_id":"t-1","verificado":true,"similitud":0.9,"umbral":0.5,"confianza":1.2})),
                   ev("enrolamiento.fin", json!({"sesion_id":"e","ok":true})),                             // ok sin umbral
                   ev("enrolamiento.fin", json!({"sesion_id":"e","umbral":0.5})),                          // sin ok
                   ev("turno.hablante", json!({"turno_id":"t-1","similitud":0.5,"umbral":0.5})),           // sin verificado
@@ -894,15 +1040,17 @@ mod tests {
     fn sim_enrolamiento_y_verificacion() {
         let mut s = Sim::new();
         s.cola.clear(); s.estado = "inactivo".into();
-        assert_eq!(s.cmd("perfil.estado", &json!({})).unwrap(), json!({"existe":false,"activo":false,"frases":0,"umbral":null,"modelo_ok":true}));
+        let e = s.cmd("perfil.estado", &json!({})).unwrap();
+        assert_eq!((e["existe"].as_bool(), e["far_estimado"].is_null(), e["recomendado_reenrolar"].as_bool()), (Some(false), true, Some(false)));
         assert!(s.cmd("perfil.activar", &json!({"activo":true})).unwrap_err().starts_with("invalido"));
         let r = s.cmd("enrolamiento.iniciar", &json!({})).unwrap();
-        assert_eq!(r["total"], 5);
-        assert_eq!(r["frases"].as_array().unwrap().len(), 5);
+        let ini = InicioEnrol::desde(&r).unwrap();
+        assert_eq!((ini.total, ini.version), (8, 2));
+        assert_eq!(ini.pasos.iter().map(|p| p.fase.as_str()).collect::<Vec<_>>(), ["frase", "frase", "frase", "frase", "frase", "parrafo", "parrafo", "libre"]);
         let ses = r["sesion_id"].as_str().unwrap().to_string();
         let mut frases = vec![];
         let mut fin = None;
-        for _ in 0..6 {
+        for _ in 0..10 {
             assert_eq!(s.cmd("escucha.ptt", &json!({})).unwrap()["grabando"], true);
             assert_eq!(s.cmd("escucha.ptt", &json!({})).unwrap()["grabando"], false);
             for m in vaciar(&mut s) {
@@ -915,10 +1063,13 @@ mod tests {
                 }
             }
         }
-        assert_eq!(frases, vec![(1, true, None), (2, true, None), (3, false, Some("sin_voz".into())), (3, true, None), (4, true, None), (5, true, None)]);
-        assert_eq!(fin, Some(Enrolamiento::Fin { sesion_id: ses, ok: true, umbral: Some(0.58) }));
-        let e = s.cmd("perfil.estado", &json!({})).unwrap();
-        assert_eq!((e["existe"].as_bool(), e["activo"].as_bool(), e["frases"].as_u64()), (Some(true), Some(true), Some(5)));
+        assert_eq!(frases, vec![(1, true, None), (2, true, None), (3, false, Some("sin_voz".into())), (3, true, None), (4, true, None), (5, true, None),
+                                (6, true, None), (7, false, Some("muy_corta".into())), (7, true, None), (8, true, None)]);
+        assert_eq!(fin, Some(Enrolamiento::Fin { sesion_id: ses, ok: true, umbral: Some(0.52),
+                                                 calibracion: Some(Calibracion { far_estimado: 0.004, frr_estimado: 0.031, impostores: Some(99) }) }));
+        let e = normalizar_perfil(&s.cmd("perfil.estado", &json!({})).unwrap()).unwrap();
+        assert_eq!((e["existe"].as_bool(), e["activo"].as_bool(), e["version_enrolamiento"].as_u64(), e["far_estimado"].as_f64(), e["recomendado_reenrolar"].as_bool()),
+                   (Some(true), Some(true), Some(2), Some(0.004), Some(false)));
         // con el perfil activo: el 1.er turno de voz se verifica, el 2.º se rechaza (sin transcripción)
         let mut veredictos = vec![];
         for _ in 0..2 {
@@ -930,6 +1081,7 @@ mod tests {
             let pos = |n: &str| m.iter().position(|x| x["nombre"] == n);
             if h["datos"]["verificado"] == true { assert!(pos("turno.hablante") < pos("turno.transcripcion")); }
             else { assert!(pos("turno.transcripcion").is_none()); assert_eq!(fin["datos"]["resultado"], "rechazado"); assert_eq!(fin["datos"]["motivo"], "voz_no_reconocida"); }
+            assert!(h["datos"]["confianza"].is_f64(), "v1.3: confianza en turno.hablante");
             veredictos.push(h["datos"]["verificado"].as_bool().unwrap());
         }
         assert_eq!(veredictos, vec![true, false]);
@@ -942,6 +1094,46 @@ mod tests {
         assert_eq!(s.cmd("perfil.borrar", &json!({})).unwrap()["borrado"], true);
         assert_eq!(s.cmd("perfil.borrar", &json!({})).unwrap()["borrado"], false);
         assert_eq!(s.cmd("perfil.estado", &json!({})).unwrap()["existe"], false);
+    }
+    #[test]
+    fn enrolamiento_iniciar_v2_y_v1() {
+        // v1.3: pasos
+        let r = json!({"sesion_id":"e","total":3,"pasos":[{"indice":1,"fase":"frase","texto":" Hola ","min_voz_s":1.0},
+                       {"indice":2,"fase":"parrafo","texto":"Párrafo largo."},{"indice":3,"fase":"libre","texto":"Cuéntame…","min_voz_s":15}]});
+        let i = InicioEnrol::desde(&r).unwrap();
+        assert_eq!(i.version, 2);
+        assert_eq!(i.pasos[0], PasoEnrol { indice: 1, fase: "frase".into(), texto: "Hola".into(), min_voz_s: 1.0 });
+        assert_eq!(i.pasos[1].min_voz_s, 15.0, "min_voz_s por defecto según la fase");
+        // v1.1: frases → pasos «frase»
+        let i = InicioEnrol::desde(&json!({"sesion_id":"e","total":5,"frases":FRASES_ENROL})).unwrap();
+        assert_eq!((i.version, i.total, i.pasos.len()), (1, 5, 5));
+        assert!(i.pasos.iter().all(|p| p.fase == "frase" && p.min_voz_s == 1.0 && !p.texto.is_empty()));
+        let i = InicioEnrol::desde(&json!({"sesion_id":"e","total":5})).unwrap();
+        assert_eq!(i.pasos.len(), 5);
+        // inválidos
+        for r in [json!({"total":1,"pasos":[{"indice":1,"fase":"frase","texto":"x"}]}),                         // sin sesion_id
+                  json!({"sesion_id":"e","pasos":[]}),                                                          // vacía
+                  json!({"sesion_id":"e","pasos":[{"indice":1,"fase":"cantar","texto":"x"}]}),                 // fase
+                  json!({"sesion_id":"e","pasos":[{"indice":2,"fase":"frase","texto":"x"}]}),                  // indice
+                  json!({"sesion_id":"e","pasos":[{"indice":1,"fase":"frase"}]}),                              // sin texto
+                  json!({"sesion_id":"e","pasos":[{"indice":1,"fase":"frase","texto":"x","min_voz_s":-1}]}),  // min_voz_s
+                  json!({"sesion_id":"e","total":2,"pasos":[{"indice":1,"fase":"frase","texto":"x"}]})] {      // total
+            assert!(InicioEnrol::desde(&r).is_err(), "{r} debió rechazarse");
+        }
+    }
+    #[test]
+    fn perfil_estado_normalizado() {
+        // perfil v1.1 (sin campos nuevos) sigue valiendo
+        let v1 = json!({"existe":true,"activo":true,"frases":5,"umbral":0.6,"modelo_ok":true});
+        let n = normalizar_perfil(&v1).unwrap();
+        assert_eq!((n["frases"].as_u64(), n["far_estimado"].is_null(), n["version_enrolamiento"].is_null(), n["recomendado_reenrolar"].as_bool()),
+                   (Some(5), true, true, Some(false)));
+        // v1.3 con perfil v1 → recomendar reenrolar; valores fuera de rango se anulan
+        let n = normalizar_perfil(&json!({"existe":true,"activo":true,"frases":5,"umbral":0.6,"modelo_ok":true,"far_estimado":7,
+                                          "frr_estimado":0.05,"version_enrolamiento":1,"recomendado_reenrolar":true})).unwrap();
+        assert_eq!((n["far_estimado"].is_null(), n["frr_estimado"].as_f64(), n["version_enrolamiento"].as_u64(), n["recomendado_reenrolar"].as_bool()),
+                   (true, Some(0.05), Some(1), Some(true)));
+        assert!(normalizar_perfil(&json!([1])).is_err());
     }
     /// Servidor de pruebas sobre un par de sockets: responde a cada cmd según `f` (None = no responde).
     fn par_con_servidor(f: impl Fn(&Value) -> Option<Value> + Send + 'static, lote: usize) -> Arc<Conexion> {

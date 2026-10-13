@@ -139,7 +139,6 @@ body.sin-bus #panel{opacity:.75}
 .vmic[data-fase=grabando] .bola{background:var(--a4);color:#fff}
 .vmic[data-fase=analizando] .bola{background:transparent;border:2px solid var(--a1);border-right-color:transparent;animation:giro 1s linear infinite}
 .vmic[data-fase=analizando] .bola svg{display:none}
-#ve-t{font-family:var(--mono);font-size:13px;color:#FFB3BB}
 .vres{margin:0;min-height:44px;font-size:15px;font-weight:600}
 .vres small{display:block;margin-top:2px;font-size:13px;font-weight:400;color:var(--tx2)}
 .vres.ok{color:var(--a2)}.vres.rep{color:var(--err)}.vres.err{color:var(--err)}
@@ -150,6 +149,42 @@ body.sin-bus #panel{opacity:.75}
 .vfin h2{margin:0;font-family:var(--head);font-size:17px;letter-spacing:.08em;font-weight:600;color:var(--a2)}
 .vfin[data-ok=false] h2{color:var(--err)}
 .vfin p{margin:0;max-width:400px;font-size:14px;line-height:1.55;color:var(--tx2)}
+/* ---------- v1.3: enrolamiento largo calibrado ---------- */
+#pvoz[data-vista=enrol]{width:min(680px,calc(100vw - var(--pw) - 72px))}
+.vfases{display:flex;gap:6px;margin:0;padding:0;list-style:none;counter-reset:none}
+.vfases li{flex:1;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:rgba(0,0,0,.25);font-size:12.5px;font-weight:600;
+ letter-spacing:.03em;color:#6F8C99;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vfases li[data-e=actual]{border-color:var(--a1);color:var(--tx);background:rgba(0,212,255,.12);box-shadow:inset 0 -2px 0 var(--a1)}
+.vfases li[data-e=hecha]{border-color:rgba(0,229,176,.45);color:var(--a2)}
+.vfases li[data-e=hecha]::before{content:"✓ "}
+.vfrase.largo{font-size:clamp(17px,1.55vw,19.5px);line-height:1.75;font-weight:400;max-height:min(38vh,320px);overflow-y:auto;padding:16px 20px;
+ text-shadow:none;letter-spacing:.005em;overscroll-behavior:contain}
+.vfrase.libre{font-size:clamp(20px,2vw,24px);font-style:italic}
+.vfrase.libre small{display:block;margin-top:10px;font-size:14px;font-style:normal;line-height:1.5;color:var(--tx2)}
+.vtiempo{flex:1;min-width:150px;display:flex;flex-direction:column;gap:5px}
+.vtiempo .fila{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+#ve-t{font-family:var(--mono);font-size:20px;font-weight:600;color:#FFB3BB;font-variant-numeric:tabular-nums}
+#ve-tmin{font-size:12px;color:var(--tx2)}
+.vtbar{height:6px;border-radius:3px;background:rgba(255,77,94,.15);border:1px solid rgba(255,77,94,.35);overflow:hidden}
+.vtbar i{display:block;height:100%;width:0;background:var(--a4);transition:width .1s linear}
+.vtiempo[data-ok=true] #ve-t{color:var(--a2)}.vtiempo[data-ok=true] #ve-tmin{color:var(--a2)}
+.vtiempo[data-ok=true] .vtbar{border-color:rgba(0,229,176,.5);background:rgba(0,229,176,.12)}
+.vtiempo[data-ok=true] .vtbar i{background:var(--a2);box-shadow:0 0 8px rgba(0,229,176,.6)}
+.vseg{display:flex;flex-direction:column;align-items:center;gap:4px;margin:2px 0}
+.vseg .big{font-family:var(--head);font-size:clamp(26px,3vw,34px);font-weight:600;letter-spacing:.04em;color:var(--a2);text-shadow:0 0 22px rgba(0,229,176,.45)}
+.vseg .lin{font-size:14.5px;color:var(--tx)}
+.vseg .lin2{font-size:13px;color:var(--tx2)}
+.vexpl{margin:4px 0 0;max-width:470px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);
+ font-size:12.5px!important;line-height:1.55!important;color:var(--tx2);text-align:left}
+.vcal{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.vcal div{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);min-width:0}
+.vcal b{display:block;font-family:var(--mono);font-size:19px;font-weight:600;color:var(--tx);font-variant-numeric:tabular-nums}
+.vcal div:first-child b{color:var(--a2)}
+.vcal small{display:block;margin-top:2px;font-size:11.5px;line-height:1.35;color:var(--tx2)}
+.vreen{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid rgba(232,184,74,.55);border-radius:8px;background:rgba(232,184,74,.08)}
+.vreen svg{width:20px;height:20px;flex:none;margin-top:1px;color:var(--err)}
+.vreen b{display:block;font-size:14px;color:var(--err);margin-bottom:2px}
+.vreen span{font-size:13px;line-height:1.5;color:var(--tx2)}
 /* marca de voz verificada en la conversación */
 .vozok{margin-left:8px;padding:0 5px;border:1px solid rgba(0,229,176,.45);border-radius:4px;color:var(--a2);letter-spacing:.06em;font-size:9.5px}
 .aviso.voz{color:#FF9AA4;border-color:rgba(255,77,94,.4);background:rgba(255,77,94,.07)}
@@ -263,6 +298,13 @@ body.sobre-nodo #escena canvas{cursor:pointer}
  <div class="phead"><span id="pvoz-t">MI VOZ</span><button type="button" id="pvoz-x" class="x" aria-label="Cerrar el panel Mi voz (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
  <div id="vperfil" class="vcuerpo">
   <div id="vp-est" class="vest-b"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 16h3M9 10v12M14 5v22M19 10v12M24 13v6M29 16h-2"/></svg><div><b id="vp-tit">Consultando tu perfil…</b><span id="vp-sub"></span></div></div>
+  <div id="vp-cal" class="vcal" role="group" aria-label="Calibración de tu perfil" hidden>
+   <div title="(1 − FAR) · 100: cuántas voces ajenas NO pasarían el filtro"><b id="vc-seg">—</b><small>Seguridad</small></div>
+   <div title="FAR: tasa de aceptación falsa estimada con voces ajenas"><b id="vc-far">—</b><small>Voces ajenas que pasarían (FAR)</small></div>
+   <div title="FRR: tasa de rechazo falso estimada con tus propias grabaciones"><b id="vc-frr">—</b><small>Veces que te rechazaría (FRR)</small></div>
+  </div>
+  <div id="vp-reen" class="vreen" role="note" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4.5M12 17.5v.5"/></svg>
+   <div><b>Vuelve a grabar tu voz con el método nuevo</b><span>Tu perfil es del método anterior (5 frases cortas) y no está calibrado. El nuevo usa frases, lectura y habla libre (unos 2 minutos) y mide la seguridad contra voces ajenas.</span></div></div>
   <div class="vfila"><div><b id="vp-sw-l">Solo responder a mi voz</b><small id="vp-sw-d"></small></div><button type="button" id="vp-sw" class="sw" role="switch" aria-checked="false" aria-labelledby="vp-sw-l" aria-describedby="vp-sw-d"><i></i></button></div>
   <div class="vacc">
    <button type="button" id="vp-grabar" class="btn prim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span>Grabar mi voz</span></button>
@@ -273,19 +315,24 @@ body.sobre-nodo #escena canvas{cursor:pointer}
   <p id="vp-msg" class="vmsg" role="status" aria-live="polite"></p>
  </div>
  <div id="venrol" class="vcuerpo" hidden>
-  <div class="vprog"><span id="ve-n">Frase 1 de 5</span><div id="ve-prog" class="vbarra" role="progressbar" aria-label="Frases aceptadas" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"></div></div>
-  <p class="vinst">Pulsa el micrófono, lee la frase en voz alta con tu tono normal y vuelve a pulsar al terminar.</p>
+  <ol id="ve-fases" class="vfases" aria-label="Fases de la grabación" hidden><li data-f="frase">1 · Frases cortas</li><li data-f="parrafo">2 · Lectura</li><li data-f="libre">3 · Habla libre</li></ol>
+  <div class="vprog"><span id="ve-n">Frase 1 de 5</span><div id="ve-prog" class="vbarra" role="progressbar" aria-label="Grabaciones aceptadas" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"></div></div>
+  <p id="ve-inst" class="vinst">Pulsa el micrófono, lee la frase en voz alta con tu tono normal y vuelve a pulsar al terminar.</p>
   <blockquote id="ve-frase" class="vfrase"></blockquote>
-  <div class="vmicfila"><button type="button" id="ve-mic" class="vmic" data-fase="listo" aria-pressed="false"><span class="bola"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span id="ve-mic-l">Grabar esta frase</span></button><span id="ve-t" aria-hidden="true"></span></div>
+  <div class="vmicfila"><button type="button" id="ve-mic" class="vmic" data-fase="listo" aria-pressed="false"><span class="bola"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span id="ve-mic-l">Grabar esta frase</span></button>
+   <div id="ve-tiempo" class="vtiempo" data-ok="false" hidden><div class="fila"><span id="ve-t" role="timer" aria-live="off"></span><small id="ve-tmin"></small></div><div class="vtbar" aria-hidden="true"><i id="ve-tb"></i></div></div></div>
   <p id="ve-res" class="vres" role="status" aria-live="polite" aria-atomic="true"></p>
   <div class="vacc"><button type="button" id="ve-cancel" class="btn sec">Cancelar</button></div>
  </div>
  <div id="vfin" class="vcuerpo vfin" hidden>
   <div class="sello" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-  <h2 id="vf-tit" tabindex="-1"></h2><p id="vf-sub"></p>
+  <h2 id="vf-tit" tabindex="-1"></h2>
+  <div id="vf-seg" class="vseg" hidden><span id="vf-big" class="big"></span><span id="vf-frr" class="lin"></span><span id="vf-imp" class="lin2"></span></div>
+  <p id="vf-sub"></p>
+  <p id="vf-expl" class="vexpl" hidden>La similitud con tu propia voz nunca llega a 0,95, ni siendo tú: la voz cambia con el tono, el cansancio o el micrófono. Por eso la seguridad no se mide por cercanía, sino por cuántas voces ajenas lograrían pasar el filtro.</p>
   <button type="button" id="vf-ok" class="btn prim">Hecho</button>
  </div>
- <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span>Tu huella de voz se guarda solo en esta PC y nunca se guarda audio. Es un filtro para que Jarvis te atienda a ti, no un sistema de seguridad.</span></p>
+ <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span>Tu huella de voz se guarda solo en esta PC y nunca se guarda audio. Es un filtro para que Jarvis te atienda a ti, no una contraseña.</span></p>
 </section>
 <div id="lector-velo" class="velo" hidden></div>
 <section id="lector" role="dialog" aria-modal="true" aria-labelledby="lector-t" hidden>

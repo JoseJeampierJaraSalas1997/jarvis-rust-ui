@@ -45,6 +45,13 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         if g.descartadas > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI memoria.grafo: {} aristas descartadas", g.descartadas); }
         return serde_json::to_value(g).map_err(|e| format!("interno: {e}"));
     }
+    // v1.3: la grabación guiada siempre llega como `pasos` (también si el backend aún manda `frases` v1.1)
+    if nombre == "enrolamiento.iniciar" {
+        let i = InicioEnrol::desde(&r).map_err(|e| format!("invalido: {e}"))?;
+        return serde_json::to_value(i).map_err(|e| format!("interno: {e}"));
+    }
+    // v1.3: seguridad/FAR/FRR del perfil y aviso de reenrolar, validados (un perfil v1.1 sigue valiendo)
+    if nombre == "perfil.estado" { return normalizar_perfil(&r).map_err(|e| format!("invalido: {e}")); }
     Ok(r)
 }
 

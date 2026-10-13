@@ -13,10 +13,16 @@ v1.2 (cerebro): memoria.grafo (--grafo vacio|ejemplo|grande: solo «yo», 8 nodo
 texto.enviar pasa por un router falso que publica turno.intencion: «recuerda que …» → recordar (añade un dato al grafo y
 emite memoria.cambio), «busca …»/«web» → buscar_web (turno.agente inicio/herramienta/fin durante ~4 s), «código» → respuesta
 con un bloque de código; el resto → conversar (eco). Todos los turnos acaban con turno.respuesta (texto_completo + hablado).
+v1.3 (enrolamiento largo calibrado): enrolamiento.iniciar devuelve 8 pasos en 3 fases (5 «frase», 2 «parrafo», 1 «libre»)
+con min_voz_s; enrolamiento.frase añade fase y segmentos; en «parrafo»/«libre» (escala de pruebas) < 0,4 s → sin_voz y
+< 2,0 s → muy_corta (equivale a los 15 s de voz del backend). enrolamiento.fin añade far_estimado 0,004, frr_estimado 0,031
+e impostores 99; turno.hablante añade confianza; perfil.estado añade far_estimado, frr_estimado, version_enrolamiento y
+recomendado_reenrolar. --perfil-v1 arranca con un perfil antiguo (5 frases, recomendado_reenrolar:true) y --enrol-v1 imita un
+backend v1.1 (frases en vez de pasos, sin calibración ni confianza).
 No reproduce audio ni abre el micrófono.
 
 Uso:
-  python3 tests/bus_falso.py [--sock RUTA] [--con-perfil] [--sin-modelo] [--grafo vacio|ejemplo|grande]   # servidor
+  python3 tests/bus_falso.py [--sock RUTA] [--con-perfil | --perfil-v1] [--enrol-v1] [--sin-modelo] [--grafo vacio|ejemplo|grande]
   python3 tests/bus_falso.py --probar           # autoprueba: arranca el servidor y lo ejercita con un cliente
   JARVIS_BUS_SOCK=RUTA ./src-tauri/target/release/ui-tauri
 """
@@ -137,15 +143,53 @@ class Jarvis:
               "Recuérdame llamar a mamá cuando salga del trabajo.", "¿Cuánto tardo en llegar a la oficina con este tráfico?",
               "Apaga las luces del salón y baja un poco la música."]
 
-    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo"):
+    PARRAFOS = [
+        "Esta mañana salí temprano de casa porque tenía una reunión en San Isidro. Pasé por la panadería de la esquina, compré "
+        "unos panes con chicharrón y un jugo de papaya, y tomé un taxi por la Vía Expresa. El chofer me contó que su hija acababa "
+        "de ingresar a la universidad y que estaba feliz, aunque algo preocupado por las pensiones. Llegué justo a tiempo, con el "
+        "celular casi sin batería.",
+        "Para el fin de semana quiero organizar un almuerzo con la familia en Chorrillos. La idea es preparar un cebiche de "
+        "pescado fresco, un arroz con mariscos y, de postre, una mazamorra morada con arroz con leche. Hay que avisarle a mi "
+        "hermano con tiempo, porque siempre llega tarde, y buscar una mesa grande por si viene la tía Rosa con los chicos. "
+        "Después podríamos caminar por el malecón al atardecer.",
+    ]
+    CONSIGNA_LIBRE = "Cuéntame qué hiciste hoy o en qué estás trabajando."
+    CALIBRACION = {"far_estimado": 0.004, "frr_estimado": 0.031, "impostores": 99}
+
+    def pasos(self):
+        p = [{"fase": "frase", "texto": f, "min_voz_s": 1.0} for f in self.FRASES]
+        p += [{"fase": "parrafo", "texto": t, "min_voz_s": 15.0} for t in self.PARRAFOS]
+        p.append({"fase": "libre", "texto": self.CONSIGNA_LIBRE, "min_voz_s": 15.0})
+        return [dict(x, indice=k + 1) for k, x in enumerate(p)]
+
+    def perfil_v2(self):
+        return {"existe": True, "activo": True, "frases": 8, "umbral": 0.52, "version_enrolamiento": 2,
+                "far_estimado": self.CALIBRACION["far_estimado"], "frr_estimado": self.CALIBRACION["frr_estimado"],
+                "recomendado_reenrolar": False}
+
+    def perfil_vacio(self):
+        if self.enrol_v1:
+            return {"existe": False, "activo": False, "frases": 0, "umbral": None}
+        return {"existe": False, "activo": False, "frases": 0, "umbral": None, "version_enrolamiento": None,
+                "far_estimado": None, "frr_estimado": None, "recomendado_reenrolar": False}
+
+    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
         self.modelo_ok, self.enr, self.n_enr, self.n_voz = modelo_ok, None, 0, 0
-        self.t_vacio, self.t_sin_voz, self.t_corta = 0.6, 0.4, 1.0
+        self.t_vacio, self.t_sin_voz, self.t_corta, self.t_largo = 0.6, 0.4, 1.0, 2.0
+        self.enrol_v1 = enrol_v1
         self.nodos, self.aristas = grafo_inicial(grafo)
         self.t_agente = 1.0   # escala de los tiempos del agente (la autoprueba la acorta)
-        self.perfil = {"existe": con_perfil, "activo": con_perfil, "frases": 5 if con_perfil else 0, "umbral": 0.6 if con_perfil else None}
+        if perfil_v1:   # perfil del método anterior: sin calibración, el backend v1.3 recomienda reenrolar
+            self.perfil = {"existe": True, "activo": True, "frases": 5, "umbral": 0.6}
+            if not enrol_v1:
+                self.perfil.update(version_enrolamiento=1, far_estimado=None, frr_estimado=None, recomendado_reenrolar=True)
+        elif con_perfil:
+            self.perfil = {"existe": True, "activo": True, "frases": 5, "umbral": 0.6} if enrol_v1 else self.perfil_v2()
+        else:
+            self.perfil = self.perfil_vacio()
 
     def estado_perfil(self):
         return dict(self.perfil, modelo_ok=self.modelo_ok)
@@ -167,28 +211,46 @@ class Jarvis:
             self.set_estado("escuchando", "grabando")
             return True, {"grabando": True}
         dur, self.grabando_desde = time.monotonic() - self.grabando_desde, None
-        i = e["indice"]
-        base = {"sesion_id": e["sesion"], "indice": i, "total": 5}
+        i, total = e["indice"], e["total"]
+        fase = "frase" if i <= 5 else "parrafo" if i <= 7 else "libre"
+        base = {"sesion_id": e["sesion"], "indice": i, "total": total}
+        if not self.enrol_v1:
+            base["fase"] = fase
+        largo = fase != "frase"
+        # ventanas de 3 s con salto de 1,5 s (en escala de pruebas: 1 s de grabación ≈ 7,5 s de voz)
+        seg = 1 if not largo else max(0, int((dur * 7.5 - 3) / 1.5) + 1)
         if dur < self.t_sin_voz:
             fr = dict(base, ok=False, calidad=0.05, motivo="sin_voz")
-        elif dur < self.t_corta:
+        elif dur < (self.t_largo if largo else self.t_corta):
             fr = dict(base, ok=False, calidad=0.31, motivo="muy_corta")
         elif i == 4 and not e["fallo4"]:
             e["fallo4"] = True
             fr = dict(base, ok=False, calidad=0.58, motivo="inconsistente")
         else:
-            fr = dict(base, ok=True, calidad=round(0.76 + 0.03 * i, 2))
+            fr = dict(base, ok=True, calidad=round(min(0.98, 0.72 + 0.03 * i), 2))
+        if not self.enrol_v1:
+            fr["segmentos"] = seg if fr.get("motivo") != "sin_voz" else 0
         evs = [("enrolamiento.frase", fr)]
         if fr["ok"]:
             e["indice"] += 1
-            if i == 5:
-                self.perfil = {"existe": True, "activo": True, "frases": 5, "umbral": 0.6}
+            if i == total:
                 self.enr = None
-                evs.append(("enrolamiento.fin", {"sesion_id": e["sesion"], "ok": True, "umbral": 0.6}))
-        self.log(f"enrolamiento frase {i} ({dur:.1f} s) -> {'ok' if fr['ok'] else fr['motivo']}")
+                if self.enrol_v1:
+                    self.perfil = {"existe": True, "activo": True, "frases": 5, "umbral": 0.6}
+                    evs.append(("enrolamiento.fin", {"sesion_id": e["sesion"], "ok": True, "umbral": 0.6}))
+                else:
+                    self.perfil = self.perfil_v2()
+                    evs.append(("enrolamiento.fin", dict({"sesion_id": e["sesion"], "ok": True, "umbral": 0.52}, **self.CALIBRACION)))
+        self.log(f"enrolamiento paso {i} {fase} ({dur:.1f} s) -> {'ok' if fr['ok'] else fr['motivo']}")
         self.set_estado("pensando", "enrolamiento")
-        self.tarea = asyncio.ensure_future(self.luego(0.35, *evs, ("estado.cambio", {"estado": "inactivo", "motivo": "enrolamiento"})))
+        self.tarea = asyncio.ensure_future(self.luego(0.8 if largo else 0.35, *evs, ("estado.cambio", {"estado": "inactivo", "motivo": "enrolamiento"})))
         return True, {"grabando": False}
+
+    def hablante(self, tid, ok, sim, umbral, confianza):
+        d = {"turno_id": tid, "verificado": ok, "similitud": sim, "umbral": umbral}
+        if not self.enrol_v1:
+            d["confianza"] = confianza
+        return d
 
     def pub(self, nombre, datos):
         for c in list(self.clientes):
@@ -297,7 +359,7 @@ class Jarvis:
             return True, {"activo": d["activo"]}
         if nombre == "perfil.borrar":
             borrado = self.perfil["existe"]
-            self.perfil = {"existe": False, "activo": False, "frases": 0, "umbral": None}
+            self.perfil = self.perfil_vacio()
             return True, {"borrado": borrado}
         if nombre == "enrolamiento.iniciar":
             if not self.modelo_ok:
@@ -305,9 +367,12 @@ class Jarvis:
             if self.ocupado() or self.grabando_desde is not None:
                 return False, ("ocupado", "hay un turno en curso")
             self.n_enr += 1
-            self.enr = {"sesion": f"enr-{self.n_enr}", "indice": 1, "fallo4": False}
-            self.log(f"enrolamiento.iniciar {self.enr['sesion']}")
-            return True, {"sesion_id": self.enr["sesion"], "total": 5, "frases": self.FRASES}
+            total = 5 if self.enrol_v1 else 8
+            self.enr = {"sesion": f"enr-{self.n_enr}", "indice": 1, "fallo4": False, "total": total}
+            self.log(f"enrolamiento.iniciar {self.enr['sesion']} ({'v1' if self.enrol_v1 else 'v2'})")
+            if self.enrol_v1:
+                return True, {"sesion_id": self.enr["sesion"], "total": 5, "frases": self.FRASES}
+            return True, {"sesion_id": self.enr["sesion"], "total": 8, "pasos": self.pasos()}
         if nombre == "enrolamiento.cancelar":
             if self.enr:
                 self.log(f"enrolamiento.cancelar {self.enr['sesion']}")
@@ -353,12 +418,12 @@ class Jarvis:
             elif verifica and self.n_voz % 2 == 0:
                 u = self.perfil["umbral"]
                 self.log(f"voz no reconocida en {tid}")
-                self.pub("turno.hablante", {"turno_id": tid, "verificado": False, "similitud": 0.23, "umbral": u})
+                self.pub("turno.hablante", self.hablante(tid, False, 0.23, u, 0.01))
                 self.pub("turno.fin", {"turno_id": tid, "resultado": "rechazado", "motivo": "voz_no_reconocida"})
                 self.set_estado("inactivo")
             else:
                 if verifica:
-                    self.pub("turno.hablante", {"turno_id": tid, "verificado": True, "similitud": 0.82, "umbral": self.perfil["umbral"]})
+                    self.pub("turno.hablante", self.hablante(tid, True, 0.82, self.perfil["umbral"], 0.996))
                 self.set_estado("pensando", "transcribiendo")
                 self.pub("turno.transcripcion", {"turno_id": tid, "texto": f"(audio de prueba de {dur:.1f} s)", "stt_s": 0.3})
                 self.tarea = asyncio.ensure_future(self.responder(tid, ["Recibí tu audio de prueba.", "Esta respuesta viene del bus falso."]))
@@ -460,7 +525,7 @@ async def probar(ruta):
     listo = asyncio.get_running_loop().create_future()
     srv = asyncio.ensure_future(servir(ruta, lambda m: None, listo))
     j = await listo
-    j.t_vacio, j.t_sin_voz, j.t_corta = 0.15, 0.05, 0.15   # autoprueba rápida: sin esperas de segundos
+    j.t_vacio, j.t_sin_voz, j.t_corta, j.t_largo = 0.15, 0.05, 0.15, 0.3   # autoprueba rápida: sin esperas de segundos
     r, w = await asyncio.open_unix_connection(ruta)
     n = 0
 
@@ -541,10 +606,12 @@ async def probar(ruta):
 
     # v1.1 — voz del usuario
     eventos.clear()
-    assert (await cmd("perfil.estado"))["datos"] == {"existe": False, "activo": False, "frases": 0, "umbral": None, "modelo_ok": True}
+    p0 = (await cmd("perfil.estado"))["datos"]
+    assert (p0["existe"], p0["far_estimado"], p0["recomendado_reenrolar"], p0["modelo_ok"]) == (False, None, False, True), p0
     assert (await cmd("perfil.activar", {"activo": True}))["datos"]["codigo"] == "invalido"
     e = (await cmd("enrolamiento.iniciar"))["datos"]
-    assert e["total"] == 5 and len(e["frases"]) == 5, e
+    assert e["total"] == 8 and [x["fase"] for x in e["pasos"]] == ["frase"] * 5 + ["parrafo"] * 2 + ["libre"], e
+    assert [x["indice"] for x in e["pasos"]] == list(range(1, 9)) and all(x["texto"] and x["min_voz_s"] > 0 for x in e["pasos"])
     ses = e["sesion_id"]
     assert (await cmd("texto.enviar", {"texto": "hola"}))["datos"]["codigo"] == "ocupado"
 
@@ -553,7 +620,7 @@ async def probar(ruta):
         await asyncio.sleep(seg)
         assert (await cmd("escucha.ptt"))["datos"]["grabando"] is False
         f = (await hasta("enrolamiento.frase"))["datos"]
-        assert f["sesion_id"] == ses, f
+        assert f["sesion_id"] == ses and f["total"] == 8 and "fase" in f and "segmentos" in f, f
         await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
         return f["indice"], f["ok"], f.get("motivo")
 
@@ -561,10 +628,13 @@ async def probar(ruta):
     assert await frase(0.08) == (1, False, "muy_corta")
     res = [await frase(0.2) for _ in range(6)]
     assert res == [(1, True, None), (2, True, None), (3, True, None), (4, False, "inconsistente"), (4, True, None), (5, True, None)], res
+    assert await frase(0.2) == (6, False, "muy_corta"), "un párrafo necesita más voz que una frase"
+    res = [await frase(0.35) for _ in range(3)]
+    assert res == [(6, True, None), (7, True, None), (8, True, None)], res
     fin = (await hasta("enrolamiento.fin"))["datos"]
-    assert fin == {"sesion_id": ses, "ok": True, "umbral": 0.6}, fin
+    assert fin == {"sesion_id": ses, "ok": True, "umbral": 0.52, "far_estimado": 0.004, "frr_estimado": 0.031, "impostores": 99}, fin
     p = (await cmd("perfil.estado"))["datos"]
-    assert p["existe"] and p["activo"] and p["frases"] == 5, p
+    assert p["existe"] and p["activo"] and p["version_enrolamiento"] == 2 and p["far_estimado"] == 0.004 and not p["recomendado_reenrolar"], p
     assert not any(m["nombre"].startswith("turno.") for m in eventos), "el enrolamiento no debe abrir turnos"
     # verificación: 1.er turno de voz verificado (hablante antes de la transcripción), 2.º rechazado sin transcripción
     for esperado in (True, False):
@@ -572,7 +642,7 @@ async def probar(ruta):
         await asyncio.sleep(0.2)
         await cmd("escucha.ptt")
         hb = (await hasta("turno.hablante"))["datos"]
-        assert hb["verificado"] is esperado and hb["umbral"] == 0.6, hb
+        assert hb["verificado"] is esperado and hb["umbral"] == 0.52 and 0 <= hb["confianza"] <= 1, hb
         if esperado:
             tr = (await hasta("turno.transcripcion"))["datos"]
             assert tr["turno_id"] == hb["turno_id"]
@@ -592,6 +662,23 @@ async def probar(ruta):
     assert seqs == sorted(seqs), "seq debe crecer"
     w.close()
     srv.cancel()
+    # compatibilidad: backend v1.1 (frases, sin calibración) y perfil antiguo con aviso de reenrolar
+    for opciones, esperado in (({"enrol_v1": True}, "v1"), ({"perfil_v1": True}, "reenrolar")):
+        listo = asyncio.get_running_loop().create_future()
+        ruta2 = ruta + "." + esperado
+        srv = asyncio.ensure_future(servir(ruta2, lambda m: None, listo, **opciones))
+        await listo
+        r, w = await asyncio.open_unix_connection(ruta2)
+        await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["enrolamiento.*"]})
+        if esperado == "v1":
+            e = (await cmd("enrolamiento.iniciar"))["datos"]
+            assert e["total"] == 5 and len(e["frases"]) == 5 and "pasos" not in e, e
+            assert "far_estimado" not in (await cmd("perfil.estado"))["datos"]
+        else:
+            p = (await cmd("perfil.estado"))["datos"]
+            assert p["existe"] and p["version_enrolamiento"] == 1 and p["recomendado_reenrolar"] is True and p["far_estimado"] is None, p
+        w.close()
+        srv.cancel()
     print("bus_falso: autoprueba OK")
 
 
@@ -600,6 +687,8 @@ def main():
     ap.add_argument("--sock", default=None, help="ruta del socket (por defecto $XDG_RUNTIME_DIR/jarvis/bus-app-test.sock)")
     ap.add_argument("--probar", action="store_true", help="autoprueba del servidor y salir")
     ap.add_argument("--con-perfil", action="store_true", help="arranca con un perfil de voz guardado y activo")
+    ap.add_argument("--perfil-v1", action="store_true", help="arranca con un perfil antiguo de 5 frases (recomendado_reenrolar)")
+    ap.add_argument("--enrol-v1", action="store_true", help="imita un backend v1.1: frases en vez de pasos, sin calibración")
     ap.add_argument("--sin-modelo", action="store_true", help="perfil.estado con modelo_ok:false (reconocimiento no disponible)")
     ap.add_argument("--grafo", choices=["vacio", "ejemplo", "grande"], default="ejemplo", help="memoria.grafo inicial (solo «yo», 8 o 60 nodos)")
     a = ap.parse_args()
@@ -607,7 +696,8 @@ def main():
     log = lambda m: print(f"[bus_falso] {m}", file=sys.stderr, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # para que se borre el socket al terminar
     try:
-        asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo, grafo=a.grafo))
+        asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo, grafo=a.grafo,
+                                                                          perfil_v1=a.perfil_v1, enrol_v1=a.enrol_v1))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

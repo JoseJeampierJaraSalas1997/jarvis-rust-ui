@@ -85,11 +85,16 @@ function aviso(texto, clase = '', ico = ICO_AVISO) {
   return agregar(el);
 }
 const num2 = (x) => Number(x).toLocaleString('es', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-// «✓ tu voz» discreto en la burbuja del usuario de un turno de voz verificado
+// «✓ tu voz» discreto en la burbuja del usuario de un turno de voz verificado; v1.3: «✓ tu voz · 99 %» con la confianza
+// calibrada (sin redondear hacia arriba: 0,996 → 99 %)
 function marcarVoz(tr) {
   if (!tr.usuario || !tr.hablante?.verificado || tr.usuario.querySelector('.vozok')) return;
   const m = document.createElement('span');
-  m.className = 'vozok'; m.textContent = '✓ tu voz'; m.title = 'Jarvis reconoció tu voz';
+  const c = Number(tr.hablante.confianza);
+  const conf = tr.hablante.confianza != null && Number.isFinite(c) && c >= 0 && c <= 1 ? Math.floor(c * 100) : null;
+  m.className = 'vozok';
+  m.textContent = conf == null ? '✓ tu voz' : `✓ tu voz · ${conf} %`;
+  m.title = conf == null ? 'Jarvis reconoció tu voz' : `Jarvis reconoció tu voz (confianza ${conf} %)`;
   tr.usuario.querySelector('.quien').appendChild(m);
 }
 // Turno de voz rechazado: sin transcripción, solo el aviso (la similitud únicamente con JARVIS_UI_DEBUG=1)
@@ -102,7 +107,8 @@ function rechazarVoz(tr) {
   el.title = 'Este turno de voz no se atendió porque no coincide con tu perfil (panel Mi voz).';
   if (cfg.debug && tr.hablante) {
     const d = document.createElement('span'); d.className = 'dbgv';
-    d.textContent = `similitud ${num2(tr.hablante.similitud)} < umbral ${num2(tr.hablante.umbral)}`;
+    d.textContent = `similitud ${num2(tr.hablante.similitud)} < umbral ${num2(tr.hablante.umbral)}`
+      + (tr.hablante.confianza != null ? ` · confianza ${num2(tr.hablante.confianza)}` : '');
     el.appendChild(d);
   }
 }

@@ -27,6 +27,18 @@ Esc cierra el panel (y cancela una grabación en curso), Tab no sale del panel, 
 En la conversación: «✓ tu voz» en los turnos de voz verificados (`turno.hablante`) y el aviso «No reconocí tu voz» en los
 rechazados (`turno.fin` `rechazado`, sin transcripción); la similitud/umbral solo se muestran con `JARVIS_UI_DEBUG=1`.
 
+**Mi voz v2** (contrato app-v1 §v1.3, enrolamiento largo calibrado): `enrolamiento.iniciar` devuelve `pasos` (8 en 3 fases)
+y la grabación guiada los muestra con cabecera de fase («1 · Frases cortas», «2 · Lectura», «3 · Habla libre», ✓ al completar
+cada una), «Párrafo 1 de 2 · paso 6/8» y barra de 8 pasos; la frase en grande, el párrafo con interlineado amplio y scroll
+(enfocable si no cabe) y la consigna de habla libre. Mientras graba: contador (`0:04`) y barra hacia `min_voz_s` (se pone
+verde al llegar: «✓ suficiente · termina cuando quieras»; es tiempo de grabación, el backend mide solo la voz). Resultado por
+paso: «✓ Párrafo 1 aceptado · 17 segmentos · calidad 82 %» o «Repite: …» con ayuda (motivos desconocidos → mensaje genérico).
+Pantalla final: «Seguridad: 99,6 %» = `(1 − far_estimado)·100` (sin redondear hacia arriba; FAR < 0,1 % → «≥ 99,9 %»),
+«Te rechazaría ~3 % de las veces» (`frr_estimado`), «Calibrado con N voces ajenas» y una nota de por qué la similitud nunca
+llega a 0,95. El panel muestra Seguridad / FAR / FRR del perfil y, con `recomendado_reenrolar`, un aviso y el botón «Regrabar
+con el método nuevo». En la conversación: «✓ tu voz · 99 %» con `turno.hablante.confianza` (truncada). Compatibilidad: un
+backend v1.1 (`frases`, sin calibración ni confianza) sigue funcionando con el flujo de 5 frases y las marcas de antes.
+
 **Cerebro** (contrato app-v1 §v1.2): ya no hay nodos decorativos. Al conectar y en cada `memoria.cambio` la UI pide
 `memoria.grafo` (validado/normalizado en Rust: tipo de nodo conocido, aristas colgantes descartadas, máx. 400 nodos) y dibuja
 solo esos nodos: «yo» en el núcleo y, en sectores fijos alrededor (proyectos arriba, skills a la derecha, sesiones abajo,
@@ -57,6 +69,12 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.3: `enviar_cmd` normaliza la `resp` de `enrolamiento.iniciar` (`InicioEnrol`: siempre `pasos` validados —fase
+  frase|parrafo|libre, índices 1..n, texto, `min_voz_s` 0–600 o el de la fase—, también desde `frases` v1.1) y la de
+  `perfil.estado` (`normalizar_perfil`: `far_estimado`/`frr_estimado` en 0..1 o `null`, `version_enrolamiento`,
+  `recomendado_reenrolar` por defecto `false`). Eventos: `enrolamiento.frase` `fase`/`segmentos`, `enrolamiento.fin`
+  `far_estimado`/`frr_estimado`/`impostores` (tipo `Calibracion`), `turno.hablante` `confianza`; todos opcionales (un backend
+  v1.1 no los manda) y, si vienen, validados. El `motivo` de `enrolamiento.frase` ya solo se exige como texto.
 - Cliente bus-v1: `hola` (suscribe `estado.* tts.* turno.* enrolamiento.* memoria.*`), reconexión, validación ligera (incl. `turno.inicio/transcripcion/oracion/fin`,
   `turno.fin` `rechazado`, `turno.hablante`, `enrolamiento.frase/fin`, v1.2 `turno.intencion/agente/respuesta`, `memoria.cambio`;
   tipos `Turno`, `Enrolamiento`, `Aviso::MemoriaCambio` y `Grafo` — la `resp` de `memoria.grafo` se valida en `enviar_cmd`),
@@ -64,7 +82,8 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 - `Conexion`: escritor compartido (`try_clone`) + mapa de pendientes por `id`; comando Tauri `enviar_cmd(nombre, datos)` → `resp.datos`
   o error `"<codigo>: <mensaje>"` (`desconectado`, `timeout` 5 s, `ocupado`, `invalido`, `desconocido`).
 - `Sim`: simulador de conversación (también responde a `texto.enviar`, `escucha.ptt`, `turno.cancelar`). v1.1: `perfil.*` y
-  `enrolamiento.*` (arranca sin perfil; la 3.ª frase falla una vez con `sin_voz`); con el perfil activo los turnos de voz
+  `enrolamiento.*` (v1.3: 8 pasos; arranca sin perfil; el paso 3 falla una vez con `sin_voz` y el 7 con `muy_corta`; al
+  terminar, calibración FAR 0,4 % / FRR 3,1 % / 99 voces ajenas; `turno.hablante` con `confianza`); con el perfil activo los turnos de voz
   alternan verificado / rechazado. v1.2: `memoria.grafo` (8 nodos de ejemplo) y router por palabras en `texto.enviar`:
   «recuerda que…» → recordar (nodo nuevo + `memoria.cambio`), «busca…»/«web» → buscar_web con progreso del agente,
   «código» → respuesta con bloque de código; todos los turnos emiten `turno.intencion` y `turno.respuesta`.
@@ -74,8 +93,11 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   inválidos), validación/normalización de `memoria.grafo`, casado de respuestas por `ref`, timeout/desconexión, simulador
   (conversación, enrolamiento, verificación y router v1.2).
 - `python3 tests/bus_falso.py --probar`: autoprueba del bus falso (incluye enrolamiento y verificación). Opciones del servidor:
-  `--con-perfil` (arranca con perfil activo), `--sin-modelo` (`modelo_ok:false`). En el enrolamiento: grabación < 0,4 s →
+  `--con-perfil` (arranca con perfil activo y calibrado), `--perfil-v1` (perfil antiguo con `recomendado_reenrolar`),
+  `--enrol-v1` (imita un backend v1.1: `frases`, sin calibración ni confianza), `--sin-modelo` (`modelo_ok:false`).
+  v1.3: enrolamiento de 8 pasos; en párrafo/habla libre (escala de pruebas) < 2,0 s de grabación → `muy_corta`. En el enrolamiento: grabación < 0,4 s →
   `sin_voz`, < 1,0 s → `muy_corta`, la 4.ª frase falla una vez con `inconsistente`; con perfil activo los turnos de voz
   alternan verificado / rechazado. v1.2: `--grafo vacio|ejemplo|grande` (solo «yo», 8 o 60 nodos) y el mismo router que el
   simulador (recordar / búsqueda web ~4 s con `turno.agente` / respuesta con código). `gjs -m tests/limitador.test.mjs`: limitador de 30 fps.
+- `node tests/voz.test.mjs`: formato de la seguridad / FAR / FRR (sin calibración → no se muestra nada).
 - `node tests/md.test.mjs`: markdown seguro (estructura, código, tablas, HTML crudo que queda como texto).
