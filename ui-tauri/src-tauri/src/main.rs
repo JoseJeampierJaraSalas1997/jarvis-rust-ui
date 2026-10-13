@@ -45,6 +45,9 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "delegacion.listar" | "proyectos.listar" => json!({}),
         // v1.7: a la eliminación solo salen solicitud_id, nonce y aprobado explícito (nunca rutas)
         "archivos.eliminar.responder" => validar_responder_eliminar(&datos).map_err(|e| format!("invalido: {e}"))?,
+        // v1.8: a la reunión solo sale el título (opcional); terminar / estado / notas van vacíos
+        "reunion.iniciar" => validar_iniciar_reunion(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "reunion.terminar" | "reunion.estado" | "reunion.notas" => json!({}),
         _ => datos,
     };
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
@@ -53,6 +56,14 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
     if nombre == "proyectos.listar" { return normalizar_proyectos(&r).map_err(|e| format!("invalido: {e}")); }
     // v1.7: eliminados / fallidos validados
     if nombre == "archivos.eliminar.responder" { return normalizar_resultado_eliminar(&r).map_err(|e| format!("invalido: {e}")); }
+    // v1.8: respuestas de la reunión validadas (id, ruta del acta, estado y notas)
+    match nombre.as_str() {
+        "reunion.iniciar" => return normalizar_inicio_reunion(&r).map_err(|e| format!("invalido: {e}")),
+        "reunion.terminar" => return normalizar_terminar_reunion(&r).map_err(|e| format!("invalido: {e}")),
+        "reunion.estado" => return EstadoReunion::desde(&r).and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())).map_err(|e| format!("invalido: {e}")),
+        "reunion.notas" => return NotasReunion::desde(&r).and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())).map_err(|e| format!("invalido: {e}")),
+        _ => {}
+    }
     // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)
     if nombre == "memoria.grafo" {
         let g = Grafo::desde(&r).map_err(|e| format!("invalido: {e}"))?;

@@ -497,6 +497,121 @@ body.sobre-nodo #escena canvas{cursor:pointer}
 .ar-ok li svg,.ar-mal li svg{width:13px;height:13px;flex:none;align-self:center;color:#FFC24A}
 .ar-ok code,.ar-mal code{font:11.5px var(--mono);color:#D7F4FF;overflow-wrap:anywhere}
 .ar-mal li span{flex-basis:100%;padding-left:20px;font-size:12px;color:#FF8A95}
+/* ---------- v1.8: acompañante de reuniones ---------- */
+:root{--rec:#FF4D5E;--tu:#7FB8FF;--otros:#3EE6BA}
+#reu{--rc:var(--tx2);color:var(--tx2);border-color:var(--line);cursor:pointer;font-size:12px;font-weight:600;background:var(--panel)}
+#reu:hover:not(:disabled){border-color:var(--a1);color:var(--tx)}
+#reu:disabled{opacity:.5;cursor:not-allowed}
+#reu[aria-expanded="true"]{border-color:var(--a1);color:var(--tx);background:rgba(0,212,255,.12)}
+#reu .rn-punto{width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.55;flex:none}
+#reu .rn-bt{font:500 11.5px var(--mono);font-variant-numeric:tabular-nums;color:#FFB3BA}
+#reu[data-e=si],#reu[data-e=cerrando]{color:var(--tx);border-color:rgba(255,77,94,.65);background:linear-gradient(rgba(255,77,94,.16),rgba(255,77,94,.06))}
+#reu[data-e=si] .rn-punto{background:var(--rec);opacity:1;box-shadow:0 0 8px var(--rec);animation:latido 1.6s ease-in-out infinite}
+#reu[data-e=cerrando] .rn-punto{background:var(--err);opacity:1}
+#rn-pop{position:fixed;z-index:9;top:58px;width:340px;display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line2);border-radius:10px;
+ background:var(--panel2);box-shadow:0 0 0 1px rgba(0,0,0,.5),0 10px 40px rgba(0,0,0,.55),0 0 26px rgba(0,136,255,.18);animation:entra .15s ease-out}
+#rn-pop h2{margin:0;font:600 11px var(--mono);letter-spacing:.2em;color:var(--a1)}
+#rn-pop label{font-size:12.5px;color:var(--tx2)}
+#rn-tit-in{width:100%;height:38px;margin-top:5px;padding:0 10px;border:1px solid var(--line2);border-radius:7px;background:rgba(0,0,0,.35);color:var(--tx);font:14px var(--ui);outline:none}
+#rn-tit-in:focus{border-color:var(--a1);box-shadow:0 0 0 1px var(--a1)}
+#rn-pop p{margin:0;font-size:12.5px;line-height:1.45;color:var(--tx2)}
+#rn-pop .acc{display:flex;justify-content:flex-end;gap:8px}
+#rn-pop .btn{height:34px}
+#rn-pop[data-v=iniciar] .v-terminar,#rn-pop[data-v=terminar] .v-iniciar{display:none}
+#rn-pop-msg:empty{display:none}
+#rn-pop-msg{color:var(--err)!important}
+.btn.rec{background:var(--rec);border-color:var(--rec);color:#fff;font-weight:700;padding:0 14px}
+.btn.rec:hover:not(:disabled){background:#FF6B79}
+body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
+#reunion{position:fixed;z-index:4;left:16px;right:calc(var(--pw) + 32px);top:clamp(210px,31vh,290px);bottom:16px;display:flex;flex-direction:column;min-width:0;
+ background:var(--panel);border:1px solid rgba(255,77,94,.42);border-radius:10px;box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 34px rgba(255,77,94,.10),inset 0 0 30px rgba(0,212,255,.03);animation:entra .25s ease-out}
+#reunion::before{content:"";position:absolute;top:-1px;left:-1px;width:18px;height:18px;border:2px solid var(--rec);border-right:0;border-bottom:0;border-top-left-radius:10px;pointer-events:none}
+.rn-h{display:flex;align-items:center;gap:10px;padding:9px 10px 9px 14px;border-bottom:1px solid var(--line);min-width:0}
+.rn-rec{width:11px;height:11px;border-radius:50%;background:var(--rec);box-shadow:0 0 10px var(--rec);flex:none;animation:latido 1.6s ease-in-out infinite}
+#reunion[data-e=cerrando] .rn-rec{background:var(--err);box-shadow:none;animation:none}
+.rn-k{font:600 10.5px var(--mono);letter-spacing:.22em;color:#FF8A95;flex:none}
+#rn-tit{flex:1;min-width:60px;margin:0;font-size:15px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rn-crono{font:600 15px var(--mono);font-variant-numeric:tabular-nums;color:var(--tx);letter-spacing:.04em;flex:none}
+.rn-fs{display:flex;gap:5px;flex:none}
+.rn-f{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid rgba(0,229,176,.45);border-radius:999px;font:600 11px var(--ui);color:#B8F5E3;background:rgba(0,229,176,.06)}
+.rn-f svg{width:13px;height:13px}
+.rn-f[data-ok=false]{border-color:rgba(232,184,74,.6);color:var(--err);background:rgba(232,184,74,.08);text-decoration:line-through;text-decoration-thickness:1px}
+#rn-fin{flex:none}
+.rn-banda{display:flex;align-items:center;gap:9px;margin:8px 10px 0;padding:7px 8px 7px 11px;border-radius:7px;font-size:13px;line-height:1.4}
+.rn-banda svg{width:16px;height:16px;flex:none}
+.rn-banda span{flex:1}
+#rn-consent{border:1px solid rgba(0,212,255,.5);background:rgba(0,212,255,.08);color:#D2F5FF}
+#rn-consent b{color:#fff}
+#rn-aviso-sis{border:1px solid rgba(232,184,74,.55);background:rgba(232,184,74,.08);color:#F3DDA6}
+#rn-aviso-sis svg{color:var(--err)}
+#rn-cerrando{display:flex;align-items:center;gap:9px;margin:8px 10px 0;padding:8px 11px;border:1px solid var(--line2);border-radius:7px;font-size:13px;color:var(--tx2)}
+#rn-cerrando .giro{width:13px;height:13px;border:2px solid var(--a1);border-right-color:transparent;border-radius:50%;animation:giro 1s linear infinite}
+.rn-tabs{display:none;gap:4px;padding:8px 10px 0}
+.rn-tabs button{position:relative;flex:1;height:32px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--tx2);font:600 12px var(--ui);cursor:pointer}
+.rn-tabs button[aria-selected=true]{border-color:var(--a1);color:var(--tx);background:rgba(0,212,255,.12)}
+.rn-tabs i{position:absolute;top:-6px;right:6px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--rec);color:#fff;font:700 10px/17px var(--mono);font-style:normal}
+.rn-cols{flex:1;min-height:0;display:grid;grid-template-columns:1.25fr 1fr .95fr;gap:0}
+.rn-col{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--line);position:relative}
+.rn-col:first-child{border-left:0}
+.rn-col>h3{display:flex;align-items:center;gap:8px;margin:0;padding:9px 12px 7px;font:600 10px var(--mono);letter-spacing:.2em;color:var(--a1);min-height:36px}
+.rn-col>h3 small{margin-left:auto;font:500 10.5px var(--mono);letter-spacing:.02em;color:var(--tx2)}
+.rn-col>h3 .mini{height:22px;padding:0 8px;font-size:11px;letter-spacing:0}
+#rn-cons-n{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:rgba(0,212,255,.18);color:var(--tx);font:700 10.5px/18px var(--mono);letter-spacing:0;text-align:center}
+#reunion[data-modo=pestanas] .rn-tabs{display:flex}
+#reunion[data-modo=pestanas] .rn-cols{grid-template-columns:1fr}
+#reunion[data-modo=pestanas] .rn-col{border-left:0;display:none}
+#reunion[data-modo=pestanas][data-tab=trans] #rn-c-trans,#reunion[data-modo=pestanas][data-tab=notas] #rn-c-notas,#reunion[data-modo=pestanas][data-tab=cons] #rn-c-cons{display:flex}
+#reunion[data-modo=pestanas] .rn-col>h3{display:none}
+.rn-scroll{flex:1;min-height:0;overflow-y:auto;padding:4px 12px 12px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;overscroll-behavior:contain}
+.rn-vacio{margin:14px 4px;font-size:13px;line-height:1.5;color:var(--tx2)}
+.rn-seg{padding:5px 0 5px 10px;border-left:2px solid var(--otros);margin-top:8px}
+.rn-seg.cont{margin-top:1px}
+.rn-seg.cont .rn-q b{display:none}
+.rn-seg[data-h=tu]{border-left-color:var(--tu);background:linear-gradient(90deg,rgba(0,136,255,.08),transparent 70%)}
+.rn-q{display:flex;align-items:baseline;gap:8px}
+.rn-q b{font:700 10.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--otros)}
+.rn-seg[data-h=tu] .rn-q b{color:var(--tu)}
+.rn-q time{font:500 10.5px var(--mono);color:#6F8C99;font-variant-numeric:tabular-nums}
+.rn-seg.cont .rn-q time{display:none}
+.rn-seg p{margin:1px 0 0;font-size:14px;line-height:1.5;color:var(--tx);overflow-wrap:anywhere}
+.rn-seg.cont p::before{content:"";}
+#rn-nuevos{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);height:28px;padding:0 12px;border:1px solid var(--a1);border-radius:999px;background:#05212E;color:var(--tx);
+ font:600 12px var(--ui);cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5);display:inline-flex;align-items:center;gap:6px}
+#rn-nuevos svg{width:12px;height:12px}
+#rn-trans.pausado{box-shadow:inset 0 -18px 16px -16px rgba(0,212,255,.35)}
+#rn-notas{font-size:13.5px;line-height:1.55}
+#rn-notas .md-h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--a1);margin:.9em 0 .3em}
+#rn-notas .md-h:first-child{margin-top:.3em}
+#rn-notas ul{padding-left:18px;margin:.2em 0}
+#rn-notas.destello{animation:destello 1.2s ease-out}
+@keyframes destello{0%{background:rgba(0,212,255,.10)}100%{background:transparent}}
+#rn-cons{display:flex;flex-direction:column;gap:7px;padding-top:6px}
+.rn-c{--cc:var(--a1);display:grid;grid-template-columns:auto 1fr;column-gap:9px;padding:7px 8px 8px 8px;border:1px solid rgba(255,255,255,.08);
+ border-left:3px solid var(--cc);border-radius:7px;background:rgba(0,0,0,.28);animation:entra .2s ease-out;transition:opacity .18s,transform .18s}
+.rn-c.sale{opacity:0;transform:translateX(12px)}
+.rn-c[data-tipo=pregunta]{--cc:#4DD2FF}.rn-c[data-tipo=riesgo]{--cc:#FF6B6B}.rn-c[data-tipo=aclarar]{--cc:#B58CFF}.rn-c[data-tipo=dato]{--cc:#FFC24A}.rn-c[data-tipo=compromiso]{--cc:#FF8A5B}
+.rn-c[data-p="1"]{border-color:var(--cc);border-left-width:3px;background:linear-gradient(90deg,color-mix(in srgb,var(--cc) 16%,transparent),rgba(0,0,0,.25) 70%);box-shadow:0 0 16px color-mix(in srgb,var(--cc) 22%,transparent)}
+.rn-c[data-p="3"]{opacity:.82}
+.rn-c-ico{width:26px;height:26px;display:grid;place-items:center;border-radius:50%;color:var(--cc);background:color-mix(in srgb,var(--cc) 14%,transparent)}
+.rn-c-ico svg{width:15px;height:15px}
+.rn-c-b{min-width:0}
+.rn-c-h{display:flex;align-items:center;gap:7px}
+.rn-c-h b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--cc)}
+.rn-c-p{margin-left:auto;flex:none;padding:0 6px;border:1px solid rgba(255,255,255,.2);border-radius:3px;font:600 9.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--tx2)}
+.rn-c[data-p="1"] .rn-c-p{border-color:var(--cc);color:#fff;background:color-mix(in srgb,var(--cc) 30%,transparent)}
+.rn-c p{margin:3px 0 0;font-size:13.5px;line-height:1.42;color:var(--tx);overflow-wrap:anywhere}
+.rn-c-pie{display:flex;justify-content:flex-end;margin-top:3px}
+.rn-c-ok{height:22px;padding:0 8px;font-size:11px;flex:none}
+.md-tarea{list-style:none;margin-left:-15px}
+.md-casilla{display:inline-block;width:16px;margin-right:4px;color:var(--a1)}
+.md-tarea.hecha{color:var(--tx2)}
+#rn-msg{margin:0;padding:0 12px 8px;font-size:12px;color:var(--err)}
+#rn-msg:empty{display:none}
+.rfin{border-color:rgba(255,77,94,.5)}
+.rfin[data-r=ok]{border-color:rgba(0,229,176,.6)}
+.rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
+.rf-sub{margin:0}
+@media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
 </style></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
@@ -510,6 +625,7 @@ body.sobre-nodo #escena canvas{cursor:pointer}
  <div id="conn" class="chip" role="status"><i></i><span>Conectando…</span></div>
  <button type="button" id="voz" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pvoz"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 8h1.5M5 5v6M8 2.5v11M11 5v6M14 8h-1"/></svg><span>Mi voz</span><span class="sep" aria-hidden="true"></span><i aria-hidden="true"></i><span class="vest">—</span></button>
  <button type="button" id="des" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pdes" title="Delegaciones de desarrollo a Claude Code"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11"/></svg><span>Desarrollo</span><span class="dest" hidden></span></button>
+ <button type="button" id="reu" class="chip" data-e="no" aria-haspopup="dialog" aria-expanded="false" aria-controls="rn-pop"><span class="rn-punto" aria-hidden="true"></span><span>Reunión</span><span class="rn-bt" hidden></span></button>
  <div class="atajo"><kbd>Ctrl</kbd>+<kbd>Espacio</kbd> micrófono · <kbd>Esc</kbd> detener</div>
 </header>
 <section id="dtira" aria-label="Delegación a Claude Code" data-r="curso" hidden>
@@ -520,6 +636,34 @@ body.sobre-nodo #escena canvas{cursor:pointer}
  <div class="dt-pie"><code id="dt-rama"></code><button type="button" id="dt-ver" class="mini" hidden>Ver resultado</button><button type="button" id="dt-stop" class="mini peligro"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Detener</button><button type="button" id="dt-x" class="x" aria-label="Ocultar" title="Ocultar" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
  <div id="dt-conf" role="alertdialog" aria-labelledby="dt-conf-t" hidden><span id="dt-conf-t">¿Detener a Claude Code? Lo que ya esté en commits se queda en la rama; el resto se descarta.</span><button type="button" id="dt-no" class="mini">Seguir</button><button type="button" id="dt-si" class="mini peligro">Sí, detener</button></div>
  <p id="dt-msg" role="status"></p>
+</section>
+<section id="rn-pop" role="dialog" aria-labelledby="rn-pop-t" data-v="iniciar" hidden>
+ <h2 id="rn-pop-t"><span class="v-iniciar">ACOMPAÑAR UNA REUNIÓN</span><span class="v-terminar">TERMINAR LA REUNIÓN</span></h2>
+ <label class="v-iniciar" for="rn-tit-in">Título (opcional)<input id="rn-tit-in" type="text" maxlength="120" placeholder="p. ej. Revisión del lanzamiento" autocomplete="off"></label>
+ <p class="v-iniciar">Jarvis transcribe tu micrófono y el audio del equipo, toma notas y te da consejos. Durante la reunión no habla: las respuestas salen solo en pantalla. No se guarda audio.</p>
+ <p class="v-terminar">Jarvis dejará de escuchar y guardará el acta (resumen, decisiones, tareas y transcripción) en <b>Documentos/Jarvis/Reuniones</b>.</p>
+ <p id="rn-pop-msg" role="status"></p>
+ <div class="acc v-iniciar"><button type="button" id="rn-cancelar" class="btn sec">Cancelar</button><button type="button" id="rn-empezar" class="btn rec">Empezar</button></div>
+ <div class="acc v-terminar"><button type="button" id="rn-no" class="btn sec">Seguir</button><button type="button" id="rn-si" class="btn peligro">Terminar y guardar</button></div>
+</section>
+<section id="reunion" aria-label="Reunión en curso" data-e="curso" data-modo="columnas" data-tab="trans" hidden>
+ <header class="rn-h"><span class="rn-rec" aria-hidden="true"></span><span class="rn-k">REUNIÓN</span><h2 id="rn-tit"></h2><span id="rn-crono" role="timer" aria-label="Duración de la reunión">00:00</span>
+  <span class="rn-fs" role="group" aria-label="Fuentes de audio"><span id="rn-f-mic" class="rn-f" data-ok="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1.8" width="4" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 7.5a4.5 4.5 0 009 0M8 12v2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>Micrófono</span><span id="rn-f-sis" class="rn-f" data-ok="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.6L8 3v10L4.6 10H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.5 5.5q1.6 2.5 0 5M12.4 3.8q3 4.2 0 8.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Sistema</span></span>
+  <button type="button" id="rn-fin" class="mini peligro"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Terminar</button></header>
+ <div id="rn-consent" class="rn-banda" role="note" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="5.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.5 13c.4-2.4 2-3.6 4-3.6s3.6 1.2 4 3.6M9.8 9.6c2 0 3.6.9 4 3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span><b>Avisa a los participantes de que Jarvis está tomando notas.</b> Es lo correcto y, en muchos sitios, obligatorio.</span><button type="button" id="rn-consent-x" class="mini">Entendido</button></div>
+ <div id="rn-aviso-sis" class="rn-banda" role="status" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l6.6 11.7H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2v3.4M8 11.6v.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span></span></div>
+ <div id="rn-cerrando" role="status" hidden><span class="giro" aria-hidden="true"></span>Terminando: Jarvis está escribiendo el acta…</div>
+ <div class="rn-tabs" role="tablist" aria-label="Secciones de la reunión"><button type="button" role="tab" data-tab="trans" aria-controls="rn-c-trans">Transcripción<i hidden></i></button><button type="button" role="tab" data-tab="notas" aria-controls="rn-c-notas">Notas<i hidden></i></button><button type="button" role="tab" data-tab="cons" aria-controls="rn-c-cons">Consejos<i hidden></i></button></div>
+ <div class="rn-cols">
+  <section id="rn-c-trans" class="rn-col" role="tabpanel" aria-label="Transcripción en vivo"><h3>TRANSCRIPCIÓN EN VIVO<small><span style="color:var(--tu)">■</span> Tú · <span style="color:var(--otros)">■</span> Otros</small></h3>
+   <div id="rn-trans" class="rn-scroll" role="log" aria-live="off" tabindex="0"></div>
+   <button type="button" id="rn-nuevos" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v10M3.5 8.5L8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>nuevos</span></button></section>
+  <section id="rn-c-notas" class="rn-col" role="tabpanel" aria-label="Notas"><h3>NOTAS<small id="rn-notas-ts"></small><button type="button" id="rn-pedir" class="mini" title="Pedir a Jarvis que actualice las notas ahora"><span>Actualizar</span></button></h3>
+   <div id="rn-notas" class="rn-scroll md" tabindex="0"></div></section>
+  <section id="rn-c-cons" class="rn-col" role="tabpanel" aria-label="Consejos"><h3>CONSEJOS<span id="rn-cons-n" hidden></span></h3>
+   <div id="rn-cons" class="rn-scroll" aria-live="polite" aria-relevant="additions"></div></section>
+ </div>
+ <p id="rn-msg" role="status"></p>
 </section>
 <div id="sinbus" role="alert" hidden><span class="giro" aria-hidden="true"></span><span>Jarvis no está en ejecución</span><small>reintentando…</small></div>
 <main id="panel" aria-label="Conversación con Jarvis">

@@ -6,12 +6,14 @@
 // v1.4: delegar desarrollo a Claude Code (deleg.js: delegacion.* — tarjeta de confirmación, tira en curso, historial).
 // v1.6: «¿qué estoy viendo?» (vía Pantalla, captura_pantalla/leer_ventana en la línea del agente, marca de turno.vision).
 // v1.7: archivos y navegador de Hermes en la línea del agente (agente.js) y eliminar solo con confirmación (archivos.js).
+// v1.8: acompañante de reuniones (reunion.js: reunion.* — modo reunión con transcripción, notas, consejos y acta).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
 import {renderMarkdown, copiarTexto} from './md.js';
 import {iniciarDeleg} from './deleg.js';
 import {iniciarArchivos} from './archivos.js';
+import {iniciarReunion} from './reunion.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -58,10 +60,12 @@ function bandasTTS(t, id) {
 let grafo = null;   // grafo.js (se crea cuando existe cmd)
 let deleg = null;   // deleg.js (v1.4)
 let archivos = null; // archivos.js (v1.7)
+let reunion = null;  // reunion.js (v1.8)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
   reservaArriba: () => deleg?.reservaArriba() || 0,
+  reservaAbajo: () => reunion?.reservaAbajo() || 0,   // v1.8: en modo reunión la esfera se encoge arriba
   alLayout: () => grafo?.colocar(),
   alFrame: cfg.debug ? frameDebug : null,
 });
@@ -143,6 +147,9 @@ const VIAS = {
   ver_pantalla: {etq: 'Pantalla', ico: '<rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.8h5M8 11v2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   // v1.7: eliminar con confirmación (a la Papelera)
   eliminar_archivos: {etq: 'Eliminar', ico: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'},
+  // v1.8: acompañante de reuniones
+  reunion_iniciar: {etq: 'Reunión', ico: '<circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.4" fill="currentColor"/>'},
+  reunion_terminar: {etq: 'Fin de reunión', ico: '<circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.8" y="5.8" width="4.4" height="4.4" rx=".8" fill="currentColor"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
 const VIAS_ALIAS = {chat: 'conversar', tool: 'tarea_agente', gramatica: ['Comando', 'tarea_agente'], aclarar: ['Aclaración', 'conversar']};
@@ -362,7 +369,7 @@ function setConexion(c) {
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
-  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); }
+  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -413,6 +420,14 @@ async function autotest() {
     if (ms < 0) return setTimeout(autotest, 250);
     pasos.shift(); return setTimeout(autotest, ms);
   }
+  // v1.8: «!reu:<acción>[:arg]» (abrir, titulo:<t>, iniciar, activa, segs:N, consejos:N, notas, arriba, abajo, hecho[:tipo],
+  // pestanas:0|1, pestana:trans|notas|cons, consent, descartar, pedirnotas, terminar, acta)
+  if (p.startsWith('!reu:')) {
+    const [, accion, ...resto] = p.split(':');
+    const ms = reunion.prueba(accion, resto.join(':'));
+    if (ms < 0) return setTimeout(autotest, 250);
+    pasos.shift(); return setTimeout(autotest, ms);
+  }
   if (p === '!desarrollo') { pasos.shift(); deleg.abrir(); return setTimeout(autotest, 600); }
   if (p === '!cerrardesarrollo') { pasos.shift(); deleg.cerrar(); return setTimeout(autotest, 200); }
   if (p === '!detener') { pasos.shift(); await detener(); return setTimeout(autotest, 150); }
@@ -443,12 +458,16 @@ function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
 const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
 grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
-  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => deleg?.obstaculos() || []});
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => [...(deleg?.obstaculos() || []), ...(reunion?.obstaculos() || [])]});
 deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
   alCambiarTira: () => requestAnimationFrame(() => escena.encuadre())});
 archivos = iniciarArchivos({cmd, errorLegible, agregar, logEl: log, prueba: !!cfg.autotest,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
+reunion = iniciarReunion({cmd, errorLegible, agregar, logEl: log, aviso, rm: RM, prueba: !!cfg.autotest,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
+  alCambiar: () => requestAnimationFrame(() => escena.encuadre())});
+new ResizeObserver(() => escena.encuadre()).observe($('reunion'));
 
 async function enviarTexto() {
   const texto = norm($('txt').value) && $('txt').value.trim();
@@ -487,6 +506,7 @@ $('stop').addEventListener('click', detener);
 addEventListener('keydown', (e) => {
   if (voz.abierto()) return;   // el panel Mi voz gestiona su teclado (Esc cierra, Ctrl+Espacio graba la frase)
   if (deleg.abierto()) return; // el panel Desarrollo gestiona su teclado (Esc cierra, Tab no sale)
+  if (reunion.popAbierto()) return; // el popover de la reunión gestiona su teclado (Esc cierra)
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -520,6 +540,7 @@ if (T) {
     else if (n.startsWith('memoria.')) grafo.evento(n, d);
     else if (n.startsWith('delegacion.')) deleg.evento(n, d);
     else if (n.startsWith('archivos.')) archivos.evento(n, d);
+    else if (n.startsWith('reunion.')) reunion.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);

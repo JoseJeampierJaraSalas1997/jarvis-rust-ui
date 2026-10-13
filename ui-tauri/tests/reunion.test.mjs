@@ -1,0 +1,42 @@
+// Pruebas de los auxiliares del acompañante de reuniones (dist/reunion.js, v1.8). Uso: node tests/reunion.test.mjs
+import assert from 'node:assert/strict';
+import {infoConsejo, etiquetaPrioridad, nombreHablante, tituloReunion, cronoReunion, marcaSegmento, avisoFuentes, resumenActa,
+  motivoFin, ponerConsejo, TIPOS_CONSEJO} from '../dist/reunion.js';
+
+assert.deepEqual(Object.keys(TIPOS_CONSEJO), ['pregunta', 'riesgo', 'aclarar', 'dato', 'compromiso']);
+assert.equal(infoConsejo('dato').etq, 'Dato que falta');
+assert.equal(infoConsejo('compromiso').etq, 'Compromiso sin dueño');
+assert.equal(infoConsejo('nuevo_tipo').etq, 'nuevo tipo');
+assert.equal(etiquetaPrioridad(1), 'Alta');
+assert.equal(etiquetaPrioridad(3), 'Baja');
+assert.equal(etiquetaPrioridad(9), 'Baja');
+assert.equal(nombreHablante('tu'), 'Tú');
+assert.equal(nombreHablante('otros'), 'Otros');
+assert.equal(tituloReunion('  Revisión   de pagos '), 'Revisión de pagos');
+assert.equal(tituloReunion(''), 'Reunión');
+assert.equal(tituloReunion(undefined), 'Reunión');
+assert.equal(cronoReunion(1000, 1000_000 + 192_700), '03:12');
+assert.equal(cronoReunion(1000, 1000_000 + 3_723_000), '1:02:03');
+assert.equal(cronoReunion(2000, 1000_000), '00:00', 'reloj del equipo atrasado: nunca negativo');
+assert.equal(marcaSegmento(75.4, 1760000000), '01:15');
+assert.equal(marcaSegmento(1760000075, 1760000000), '01:15', 't_ini absoluto (UNIX)');
+assert.equal(marcaSegmento(-1, 0), '');
+assert.equal(avisoFuentes({mic: true, sistema: true}), null);
+assert.equal(avisoFuentes(null), null);
+assert.match(avisoFuentes({mic: true, sistema: false}, 'sin_monitor'), /^No llega el audio del sistema \(no se encontró la salida de audio del equipo\): solo se transcribe tu micrófono/);
+assert.match(avisoFuentes({mic: true, sistema: false}, 'otro'), /^No llega el audio del sistema: solo/);
+assert.match(avisoFuentes({mic: false, sistema: true}), /micrófono/);
+assert.equal(resumenActa({duracion_s: 725.2, n_segmentos: 24}), '12 min 5 s · 24 segmentos');
+assert.equal(resumenActa({duracion_s: 40, n_segmentos: 1}), '40 s · 1 segmento');
+assert.equal(motivoFin('tope'), 'Se cerró sola al llegar al tiempo máximo de reunión.');
+assert.equal(motivoFin('usuario'), '');
+let l = [];
+l = ponerConsejo(l, {consejo_id: 'c-1', prioridad: 2});
+l = ponerConsejo(l, {consejo_id: 'c-2', prioridad: 1});
+assert.deepEqual(l.map((x) => x.consejo_id), ['c-2', 'c-1'], 'el más reciente arriba');
+const igual = ponerConsejo(l, {consejo_id: 'c-1'});
+assert.equal(igual, l, 'sin duplicados');
+for (let k = 3; k < 40; k++) l = ponerConsejo(l, {consejo_id: `c-${k}`});
+assert.equal(l.length, 30);
+assert.equal(l[0].consejo_id, 'c-39');
+console.log('reunion.test: OK');

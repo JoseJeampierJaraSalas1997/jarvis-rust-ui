@@ -1,6 +1,6 @@
 # Jarvis Isla — extensión GNOME Shell 50 (`jarvis-overlay@jarvis.local`)
 
-Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arriba al centro, justo bajo el panel superior, encima de cualquier app, cuando dices «Jarvis». Implementa el contrato `wt-app/docs/ipc/contrato-app-v1.md` §v1.5.
+Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arriba al centro, justo bajo el panel superior, encima de cualquier app, cuando dices «Jarvis». Implementa el contrato `wt-app/docs/ipc/contrato-app-v1.md` §v1.5 y el estado compacto de reunión de §v1.8.
 
 | Fase | Qué se ve | Cuándo |
 |---|---|---|
@@ -10,11 +10,19 @@ Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arr
 | hablando | la isla se expande (ancho y alto con un *ease-out-back* de 320 ms, con un rebote leve tipo spring) y muestra la respuesta hablada (`turno.oracion` con `hablada:true`, o sin el campo). El orbe se mueve con `tts.envelope`, sincronizado por `t_mono_ns` | `estado.cambio` → `hablando` |
 | fin | mantiene la respuesta unos 4 s (`ocultar-tras-ms`) y luego se contrae y se desvanece. Con `turno.fin` `vacio`: «No te escuché» durante 1,4 s | `turno.fin` / `estado.cambio` → `inactivo` |
 | rechazado | destello ámbar «No reconocí tu voz» durante 1,8 s | `despertar.rechazado` (`voz_no_reconocida`) o `turno.fin` `rechazado` |
+| reunión (v1.8) | píldora pequeña «● Reunión · mm:ss» (punto rojo fijo, sin orbe) mientras dure la reunión; es el reposo en vez de ocultarse | `reunion.estado` `activa:true` (o la `resp` de `reunion.estado`, que la isla pide al conectar) |
+| consejo (v1.8) | se expande ~6 s con «CONSEJO · RIESGO» y el texto (ámbar en riesgo / compromiso sin dueño), sin sonido, y vuelve a la píldora | `reunion.consejo` de prioridad 1 (las 2–3 no la tocan; nunca encima de un turno) |
+| acta (v1.8) | «Acta guardada · 42:10» unos 3,5 s y se oculta | `reunion.fin` |
 
 - **Clic** en la isla: abre la app Jarvis (`~/jarvis-personal/wt-app/scripts/jarvis-app`, se cambia con la clave `app-comando`).
 - **No se muestra** mientras la ventana enfocada sea la app Jarvis (`wm_class`/app-id `ui-tauri` o `local.jarvis.app`, o título «Jarvis»). Si cambias a otra ventana a mitad de un turno, la isla reaparece.
 - En manos libres o wake, el `escuchando` «de espera» (sin `motivo:"grabando"`) **no** abre la isla. Un `baja_confianza` tampoco.
 - **Reducir animaciones** (Accesibilidad → «Reducir animación», `enable-animations=false`): sin timeline; el orbe queda estático y los cambios de tamaño son instantáneos.
+- **Reunión** (v1.8): las preguntas durante la reunión se responden en silencio (`turno.oracion` con `hablada:false`); la isla las
+  muestra como texto («JARVIS · EN SILENCIO») y las deja ~9 s antes de volver a la píldora. Fuera de una reunión las oraciones no
+  habladas (código, tablas) se siguen ignorando. La transcripción y las notas de la reunión no se pintan en la isla. Consumo: la
+  píldora no tiene timeline (el orbe no anima); solo un temporizador de 1 Hz para el cronómetro, que existe únicamente con la píldora
+  visible. Si el bus cae, la píldora se quita (al reconectar se vuelve a pedir `reunion.estado`).
 - **Privacidad**: la transcripción y la respuesta solo se pintan; nunca van al log. La propiedad D-Bus `Diagnostico` no incluye textos. Como no declara `session-modes`, GNOME desactiva la extensión al bloquear la pantalla, así que la isla nunca aparece sobre la pantalla de bloqueo.
 
 ## Diseño técnico
@@ -22,7 +30,8 @@ Una «isla holográfica» al estilo de la Dynamic Island del iPhone. Aparece arr
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.
 - `orbe.js`: el orbe tiene 6 capas (halo, anillo punteado, arcos, partículas, onda y núcleo) pintadas con Cairo **una sola vez**. Por cuadro solo cambian el giro, la escala y la opacidad de las capas (transformaciones de Clutter en la GPU), así que no se rasteriza nada en cada frame.
 - `extension.js`: actor `St` en `Main.layoutManager.uiGroup` (por encima de las ventanas). Usa un `Clutter.Timeline` ligado al reloj de cuadros del compositor, que **solo existe mientras la isla está visible**, y `ease()` para las transiciones (respeta solo «reducir animaciones»).
-- **Bus**: cliente NDJSON de `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock` (`hola` con `suscribir: estado.*, tts.*, turno.*, despertar.*`).
+- **Bus**: cliente NDJSON de `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock` (`hola` con `suscribir: estado.*, tts.*, turno.*, despertar.*, reunion.*`;
+  tras la respuesta a `hola` manda `reunion.estado {}`; un backend sin v1.8 responde con error y se ignora).
   - Reconexión con *backoff* de 0,25 s a 30 s. El backoff vuelve a 0,25 s solo cuando llega la respuesta a `hola`, así que un servidor que acepta y cierra la conexión no provoca un bucle rápido de reconexiones.
   - Además vigila la ruta del socket con inotify (`Gio.FileMonitor`): en cuanto el backend crea el socket, reconecta en unos 0,15 s, sin sondear.
   - Si el bus cae a mitad de un turno, la isla se cierra con normalidad.
@@ -49,8 +58,10 @@ nested-test/probar-isla.sh [DIR_CAPTURAS]     # ISLA_TMP=dir para el estado temp
   - turno vacío;
   - clic (con un puntero virtual);
   - reducir animaciones;
+  - v1.8: una reunión de ~2 min (`--reunion-s`): transcripción alternada tú/otros, notas, consejos de los 5 tipos (prioridad 2 → sigue
+    la píldora; dos de prioridad 1 → se expande ~6 s y vuelve), una pregunta respondida en silencio y el fin con acta;
   - caída y vuelta del bus.
-- **Salida**: deja capturas `isla-NN-*.png` y `isla-montaje.png`, mide la CPU del shell anidado y comprueba que el log del shell no contiene textos del turno. Resultado actual: **15/15 comprobaciones OK**. Montaje de referencia: `nested-test/capturas/isla-montaje.png`.
+- **Salida**: deja capturas `isla-NN-*.png` y `isla-montaje.png`, mide la CPU del shell anidado y comprueba que el log del shell no contiene textos del turno. Resultado actual: **26/26 comprobaciones OK**. Montaje de referencia: `nested-test/capturas/isla-montaje.png`.
 - Para las capturas y el `Eval` se activa `unsafe_mode` con una extensión que **solo existe dentro del entorno temporal de la prueba**.
 
 ## Instalar o actualizar en tu sesión real (hazlo tú; Wayland exige cerrar sesión)
@@ -81,6 +92,7 @@ gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensio
 ## Limitaciones conocidas
 
 - Solo aparece en el **monitor principal**.
+- v1.8: un consejo de prioridad 1 que llega mientras hay un turno en pantalla (escuchando, pensando o la respuesta) no se muestra en la isla; sigue en el panel de la app. El cronómetro de la píldora usa `inicio_ts` (reloj de pared del backend).
 - En «escuchando» el orbe late con un pulso sintético: el bus no publica el nivel del micrófono (solo `tts.envelope` mientras habla).
 - La respuesta muestra como mucho unos 170 caracteres. Si es más larga, se ve el final, con «…» delante.
 - Con una app a pantalla completa la isla también aparece encima (como en el iPhone).
@@ -91,5 +103,6 @@ gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensio
   |---|---|
   | Reposo | ≈ 0,1–0,7 % de un núcleo, igual que sin la extensión |
   | Isla animada | ≈ 4–7 %, incluido el reloj de cuadros a 60 Hz del propio shell |
+  | Píldora de reunión (reloj de 1 Hz, sin timeline) | ≈ 0,4 %, igual que en reposo |
 
   En el hardware real (GPU dedicada) debería ser menor. Antes de pasar a capas cacheadas, el orbe con Cairo por cuadro costaba ≈ 11 %.

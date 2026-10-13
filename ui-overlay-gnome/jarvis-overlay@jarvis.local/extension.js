@@ -1,6 +1,8 @@
 // Jarvis Overlay — «isla holográfica» estilo Dynamic Island (GNOME Shell 50, ESM, Wayland).
 // Píldora negra arriba al centro (bajo el panel) con un orbe holográfico cian; se expande al hablar.
 // Datos: bus-v1 (Unix socket NDJSON, contrato app-v1 §v1.5) con fallback D-Bus local.jarvis.Overlay.
+// v1.8: durante una reunión, píldora pequeña «● Reunión · mm:ss» (sin timeline: solo un reloj de 1 Hz); un consejo de
+// prioridad 1 la expande ~6 s y las respuestas silenciosas se leen en la isla.
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -12,7 +14,7 @@ import Pango from 'gi://Pango';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
-import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION} from './isla.js';
+import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION, TIPOS_CONSEJO, mmss} from './isla.js';
 import {Orbe} from './orbe.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
@@ -27,6 +29,7 @@ const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
 
 // Geometría (px lógicos)
 const ALTO_COMPACTA = 44, ALTO_DOBLE = 60, ANCHO_DOBLE = 420, ANCHO_EXPANDIDA = 500, ALTO_MAX = 156;
+const ALTO_MINI = 30, PUNTO = 8, PAD_MINI = 12;   // v1.8: píldora de la reunión
 const ORBE_PEQ = 30, ORBE_GRANDE = 40, PAD_IZQ = 8, HUECO = 10, PAD_DER = 20, PAD_V = 12;
 const MARGEN_PANEL = 6, HOLGURA = 14;   // borde (2 px) + redondeo de la medida de Pango
 // Movimiento: «spring» = EASE_OUT_BACK (rebote leve) para crecer; contracción sin rebote
@@ -59,7 +62,7 @@ export default class JarvisOverlay extends Extension {
         if (this._focoSig) global.display.disconnect(this._focoSig); this._focoSig = 0;
         if (this._animSig) this._st.disconnect(this._animSig); this._animSig = 0;
         if (this._atajoActivo) Main.wm.removeKeybinding('atajo'); this._atajoActivo = false;
-        for (const k of ['_tSalida', '_tReco']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
+        for (const k of ['_tSalida', '_tReco', '_tReloj']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
         this._monitor?.cancel(); this._monitor = null;
         this._cerrarBus();
         if (this._dbus) { this._dbus.unexport(); this._dbus = null; }
@@ -79,13 +82,16 @@ export default class JarvisOverlay extends Extension {
             y_align: Clutter.ActorAlign.FILL, clip_to_allocation: true});
         this._orbeObj = new Orbe(ORBE_PEQ);
         this._orbe = this._orbeObj.actor;
+        // v1.8: punto rojo de «grabando» de la píldora de la reunión (estático: no consume)
+        this._punto = new St.Widget({style_class: 'jarvis-isla-punto', width: PUNTO, height: PUNTO, visible: false,
+            y_align: Clutter.ActorAlign.CENTER});
         const col = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
             y_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'jarvis-isla-col'});
         this._etqEstado = new St.Label({style_class: 'jarvis-isla-estado', y_align: Clutter.ActorAlign.CENTER});
         this._etqTexto = new St.Label({style_class: 'jarvis-isla-texto', visible: false});
         for (const l of [this._etqEstado, this._etqTexto]) l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         col.add_child(this._etqEstado); col.add_child(this._etqTexto);
-        fila.add_child(this._orbe); fila.add_child(col);
+        fila.add_child(this._punto); fila.add_child(this._orbe); fila.add_child(col);
         this._isla.add_child(fila);
 
         // clic (ratón o toque) → abrir la app. GNOME 50 ya no tiene Clutter.ClickAction.
@@ -124,20 +130,54 @@ export default class JarvisOverlay extends Extension {
         case 'escuchando':
             return tr ? {vista: 'doble', estado: 'TE ESCUCHO', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Te escucho…'};
         case 'pensando':
+            // v1.8: en reunión la respuesta no se habla; llega como texto mientras «piensa»
+            if (resp && md.reunion) return {vista: 'expandida', estado: 'JARVIS · EN SILENCIO', texto: colaTexto(resp)};
             return tr ? {vista: 'doble', estado: 'PENSANDO…', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Pensando…'};
         case 'hablando':
             if (resp) return {vista: 'expandida', estado: 'JARVIS', texto: colaTexto(resp)};
             return tr ? {vista: 'doble', estado: 'RESPONDIENDO…', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Respondiendo…'};
         case 'fin':
             if (md.vacio && !resp) return {vista: 'compacta', estado: 'No te escuché'};
-            if (resp) return {vista: 'expandida', estado: 'JARVIS', texto: colaTexto(resp)};
+            if (resp) return {vista: 'expandida', estado: md.reunion ? 'JARVIS · EN SILENCIO' : 'JARVIS', texto: colaTexto(resp)};
             return tr ? {vista: 'doble', estado: 'JARVIS', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Listo'};
         case 'rechazado':
             return {vista: 'compacta', estado: 'No reconocí tu voz', ambar: true};
         case 'aviso':
             return {vista: 'compacta', estado: 'Jarvis en espera'};
+        // v1.8 — reunión
+        case 'reunion':
+            return {vista: 'mini', estado: this._textoReunion()};
+        case 'consejo': {
+            const c = md.consejo || {};
+            return {vista: 'expandida', estado: `CONSEJO · ${TIPOS_CONSEJO[c.clase] || 'PREGUNTA'}`, texto: colaTexto(c.texto || ''),
+                ambar: c.clase === 'riesgo' || c.clase === 'compromiso'};
+        }
+        case 'acta': {
+            const a = md.actaFin || {};
+            return {vista: 'compacta', estado: a.acta ? `Acta guardada${a.duracion != null ? ` · ${mmss(a.duracion)}` : ''}` : 'Reunión terminada'};
+        }
         }
         return null;
+    }
+
+    _textoReunion() {
+        const md = this._modelo;
+        if (md.reunion && !md.reunion.inicioTs) md.reunion.inicioTs = GLib.get_real_time() / 1e6;
+        return `Reunión · ${mmss(md.segundosReunion(GLib.get_real_time() / 1e6))}`;
+    }
+
+    // Reloj de 1 Hz de la píldora: solo existe con la píldora visible (cambia el texto sin animar)
+    _sincronizarReloj() {
+        const quiere = this._mostrada && this._modelo?.fase === 'reunion';
+        if (quiere && !this._tReloj) {
+            this._tReloj = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                if (!this._modelo || this._modelo.fase !== 'reunion' || !this._mostrada) { this._tReloj = 0; return GLib.SOURCE_REMOVE; }
+                const t = this._textoReunion(), largo = this._etqEstado.text.length;
+                this._etqEstado.text = t;
+                if (t.length !== largo) this._render(false);   // 59:59 → 1:00:00: vuelve a medir
+                return GLib.SOURCE_CONTINUE;
+            });
+        } else if (!quiere && this._tReloj) { GLib.source_remove(this._tReloj); this._tReloj = 0; }
     }
 
     _ponerTexto(l, t) {
@@ -151,6 +191,10 @@ export default class JarvisOverlay extends Extension {
     _medir(c) {
         const m = this._monitorPrincipal(), maxW = Math.max(240, m.width - 32);
         const orbe = c.vista === 'expandida' ? ORBE_GRANDE : ORBE_PEQ;
+        if (c.vista === 'mini') {
+            const [, nat] = this._etqEstado.get_preferred_width(-1);
+            return {w: Math.min(maxW, Math.ceil(PAD_MINI + PUNTO + HUECO + nat + PAD_MINI + HOLGURA)), h: ALTO_MINI, orbe};
+        }
         const fijo = PAD_IZQ + orbe + HUECO + PAD_DER;
         if (c.vista === 'compacta') {
             const [, nat] = this._etqEstado.get_preferred_width(-1);
@@ -169,15 +213,18 @@ export default class JarvisOverlay extends Extension {
     _render(animar = true) {
         const c = this._contenido();
         if (!c || !this._mostrada) return;
-        const exp = c.vista === 'expandida';
-        this._isla.style_class = 'jarvis-isla' + (c.ambar ? ' ambar' : '') + (exp ? ' expandida' : '');
-        this._etqEstado.style_class = 'jarvis-isla-estado' + (c.vista === 'compacta' ? '' : ' pequena');
+        const exp = c.vista === 'expandida', mini = c.vista === 'mini';
+        this._isla.style_class = 'jarvis-isla' + (c.ambar ? ' ambar' : '') + (exp ? ' expandida' : '') + (mini ? ' mini' : '');
+        this._etqEstado.style_class = 'jarvis-isla-estado' + (c.vista === 'compacta' ? '' : mini ? ' mini' : ' pequena');
+        this._punto.visible = mini; this._orbe.visible = !mini;
         this._ponerTexto(this._etqEstado, c.estado);
         const ct = this._etqTexto.clutter_text;
         ct.line_wrap = exp; ct.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         ct.ellipsize = exp ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
         this._etqTexto.visible = !!c.texto;
         if (c.texto) this._ponerTexto(this._etqTexto, c.texto);
+        // con «reducir animaciones», los cambios de tamaño son instantáneos
+        if (!this._st.enable_animations) animar = false;
 
         const g = this._medir(c), m = this._monitorPrincipal();
         const x = Math.round(m.x + (m.width - g.w) / 2), y = this._yIsla();
@@ -185,9 +232,10 @@ export default class JarvisOverlay extends Extension {
         const d = animar ? T_MORPH : 0;
         const modo = crece ? Clutter.AnimationMode.EASE_OUT_BACK : Clutter.AnimationMode.EASE_OUT_CUBIC;
         this._isla.ease({x, y, width: g.w, height: g.h, duration: d, mode: modo});
-        this._orbe.ease({width: g.orbe, height: g.orbe, duration: d, mode: modo});
+        if (!mini) this._orbe.ease({width: g.orbe, height: g.orbe, duration: d, mode: modo});
         this._vista = c.vista;
         this._orbeObj.ambar = !!c.ambar;
+        this._sincronizarAnimacion(); this._sincronizarReloj();
     }
 
     _recolocar() { if (this._mostrada) this._render(false); }
@@ -233,7 +281,7 @@ export default class JarvisOverlay extends Extension {
         const fin = () => {
             if (this._mostrada || !this._isla) return;
             this._isla.hide();
-            this._sincronizarAnimacion();
+            this._sincronizarAnimacion(); this._sincronizarReloj();
         };
         if (!animar) { this._isla.opacity = 0; fin(); return; }
         this._isla.ease({x: Math.round(m.x + (m.width - w) / 2), width: w, height: 32, opacity: 0, scale_x: 0.92, scale_y: 0.92,
@@ -242,7 +290,8 @@ export default class JarvisOverlay extends Extension {
 
     // Timeline sincronizado con el reloj de cuadros del compositor; solo existe con la isla visible
     _sincronizarAnimacion() {
-        const activa = this._mostrada && this._st.enable_animations;
+        // v1.8: la píldora de la reunión y el «acta guardada» no animan el orbe (consumo bajo durante horas)
+        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta'].includes(this._modelo?.fase);
         if (activa && !this._tl) {
             this._tPrev = GLib.get_monotonic_time();
             this._tl = new Clutter.Timeline({actor: this._orbe, duration: 1000, repeat_count: -1});
@@ -278,10 +327,16 @@ export default class JarvisOverlay extends Extension {
             return;
         }
         if (ev.tipo === 'hola-error') { this._cerrarBus(); this._fuente = 'dbus'; this._reconectar(); return; }
-        if (ev.tipo === 'hola' || ev.inicial) { this._backoff = 250; return; }   // foto inicial: no abre la isla
+        if (ev.tipo === 'hola' || (ev.inicial && ev.tipo !== 'reunion')) {   // foto inicial: no abre la isla
+            this._backoff = 250;
+            // v1.8: pide el estado de la reunión para recuperar una en curso (un backend antiguo responde con error: se ignora)
+            if (ev.tipo === 'hola' || ev.tipo === 'estado') this._enviar({v: 1, tipo: 'cmd', nombre: 'reunion.estado', id: 'isla-reunion-1', datos: {}});
+            return;
+        }
         const antes = this._modelo.fase;
         if (!this._modelo.aplicar(ev)) return;
-        if (this._modelo.fase !== antes) this._programarSalida();
+        // un consejo nuevo reinicia sus 6 s aunque ya estuviera expandida con otro
+        if (this._modelo.fase !== antes || ev.tipo === 'consejo') this._programarSalida();
         this._actualizarVisibilidad();
     }
 
@@ -289,13 +344,17 @@ export default class JarvisOverlay extends Extension {
         if (this._tSalida) { GLib.source_remove(this._tSalida); this._tSalida = 0; }
         const f = this._modelo.fase;
         let ms = 0;
-        if (f === 'fin') ms = this._modelo.vacio ? DURACION.finVacio : (this._s.get_int('ocultar-tras-ms') || DURACION.fin);
+        const fin = this._s.get_int('ocultar-tras-ms') || DURACION.fin;
+        // v1.8: en reunión la respuesta (silenciosa, solo texto) se queda más para poder leerla
+        if (f === 'fin') ms = this._modelo.vacio ? DURACION.finVacio : (this._modelo.reunion ? Math.max(fin, DURACION.finReunion) : fin);
         else if (f === 'rechazado') ms = DURACION.rechazado;
         else if (f === 'aviso') ms = DURACION.aviso;
+        else if (f === 'consejo') ms = DURACION.consejo;
+        else if (f === 'acta') ms = DURACION.acta;
         if (!ms) return;
         this._tSalida = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._tSalida = 0;
-            this._modelo.fase = 'oculta'; this._modelo.reiniciar();
+            this._modelo.descansar();
             this._actualizarVisibilidad();
             return GLib.SOURCE_REMOVE;
         });
@@ -305,6 +364,8 @@ export default class JarvisOverlay extends Extension {
         if (this._mostrada) {
             if (this._tSalida) { GLib.source_remove(this._tSalida); this._tSalida = 0; }
             this._modelo.fase = 'oculta'; this._modelo.reiniciar();
+        } else if (this._modelo.fase === 'oculta' && this._modelo.reunion) {
+            this._modelo.fase = 'reunion';   // v1.8: el atajo vuelve a mostrar la píldora de la reunión
         } else if (this._modelo.fase === 'oculta') {
             this._modelo.fase = 'aviso'; this._programarSalida();
         }
@@ -387,12 +448,19 @@ export default class JarvisOverlay extends Extension {
             try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
             this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
             const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
-                version: '2', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*']}}) + '\n';
+                version: '2', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
             this._leer(cancel);
         });
+    }
+
+    _enviar(obj) {
+        if (!this._conn || !this._cancel) return;
+        const b = new GLib.Bytes(new TextEncoder().encode(JSON.stringify(obj) + '\n'));
+        this._conn.get_output_stream().write_bytes_async(b, GLib.PRIORITY_DEFAULT, this._cancel,
+            (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
     }
 
     _leer(cancel) {
@@ -411,6 +479,8 @@ export default class JarvisOverlay extends Extension {
         this._cerrarBus(); this._fuente = 'dbus';
         // el backend cayó a mitad de un turno: cerrar la isla con normalidad
         if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
+        // sin backend no hay reunión que mostrar (al reconectar se pide reunion.estado)
+        if (this._modelo?.reunion) this._aplicar({tipo: 'reunion', activa: false, id: null});
         this._reconectar();
     }
 
@@ -446,7 +516,8 @@ export default class JarvisOverlay extends Extension {
             // sin textos del usuario
             get Diagnostico() {
                 return JSON.stringify({fase: self._modelo?.fase, visible: !!self._isla?.visible, mostrada: self._mostrada,
-                    vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco'].filter(k => self[k]),
+                    vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco', '_tReloj'].filter(k => self[k]),
+                    reunion: !!self._modelo?.reunion, reloj: !!self._tReloj, consejo: self._modelo?.fase === 'consejo',
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
                     w: self._isla?.width, h: self._isla?.height});
             },

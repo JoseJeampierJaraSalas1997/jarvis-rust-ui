@@ -1,6 +1,6 @@
 // Markdown SEGURO para las respuestas de Jarvis (`turno.respuesta.texto_completo`, contrato app-v1 §v1.2).
 // Construye el DOM con createElement/textContent: el HTML crudo del texto se muestra como texto, nunca se interpreta.
-// Soporta: párrafos (los saltos de línea se respetan), # títulos, listas (- * + y 1.), anidadas por sangría,
+// Soporta: párrafos (los saltos de línea se respetan), # títulos, listas (- * + y 1.; «- [ ]» tareas), anidadas por sangría,
 // > citas, ``` bloques de código (con lenguaje, scroll horizontal y botón «Copiar»), tablas | a | b |, ---,
 // y en línea `código`, **negrita**, *cursiva*, ~~tachado~~, [enlace](url) y URLs sueltas.
 // Los enlaces NO navegan (la webview no debe salir de la app): se muestran con la URL en el title.
@@ -78,6 +78,14 @@ function lista(L, i, padre) {
       cont.push(l.trim()); i++;                           // continuación perezosa
     }
     const li = h('li');
+    // lista de tareas «- [ ] …» / «- [x] …» (notas de reunión, v1.8): casilla visual no editable
+    const t = /^\[([ xX])\]\s+/.exec(cont[0]);
+    if (t) {
+      cont[0] = cont[0].slice(t[0].length);
+      li.className = 'md-tarea' + (t[1] === ' ' ? '' : ' hecha');
+      const c = h('span', 'md-casilla'); c.textContent = t[1] === ' ' ? '☐' : '☑'; c.setAttribute('aria-label', t[1] === ' ' ? 'pendiente' : 'hecha');
+      li.appendChild(c);
+    }
     const resto = cont.slice(1);
     if (!resto.some((x) => !x.trim() || esInicio(x))) enLinea(cont.join('\n'), li);   // ítem simple (salto = <br>)
     else { enLinea(cont[0], li); bloques(resto, li); }                                 // ítem con bloques (sublista, código…)

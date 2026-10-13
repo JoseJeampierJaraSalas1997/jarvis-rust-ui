@@ -13,7 +13,8 @@ export const C={bg:'#02050A',a1:'#00D4FF',a2:'#00E5B0',a3:'#0088FF',a4:'#FF4D5E'
 
 /**
  * opts: { contenedor, rm (reducir movimiento), low (bajo consumo), bandas(t,id) -> [graves,medios,agudos] 0..1 | null,
- *         reservaDerecha() -> px ocupados por el panel a la derecha, reservaArriba() -> px ocupados arriba (v1.4), alFrame(dt), alLayout() (cambió el encuadre o el grafo) }
+ *         reservaDerecha() -> px ocupados por el panel a la derecha, reservaArriba() -> px ocupados arriba (v1.4),
+ *         reservaAbajo() -> px ocupados abajo (v1.8, modo reunión), alFrame(dt), alLayout() (cambió el encuadre o el grafo) }
  * Estados de escena: idle | listening | thinking | speaking | urgente | pausado | error.
  */
 export function iniciarEscena(opts){
@@ -160,11 +161,13 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   const visH=2*9*Math.tan(THREE.MathUtils.degToRad(22.5)),visW=visH*cam.aspect;
   const res=Math.min(innerWidth*.6,(opts.reservaDerecha&&opts.reservaDerecha())||0);const libre=innerWidth-res;
   // v1.4: franja ocupada arriba (tira de la delegación en curso): la escena se encoge y baja para no quedar debajo
-  const arr=Math.min(innerHeight*.4,(opts.reservaArriba&&opts.reservaArriba())||0);const fH=(innerHeight-arr)/innerHeight;
+  const arr=Math.min(innerHeight*.4,(opts.reservaArriba&&opts.reservaArriba())||0);
+  // v1.8: franja ocupada abajo (panel del modo reunión): la esfera se encoge y sube a la franja libre de arriba
+  const abj=Math.min(innerHeight*.8-arr,(opts.reservaAbajo&&opts.reservaAbajo())||0);const fH=Math.max(.12,(innerHeight-arr-abj)/innerHeight);
   // con grafo: anillos + margen para las etiquetas (≈1,4 u a cada lado); sin grafo, solo la esfera
   const ext=G.R?[2*G.R+2.9,2*G.R+1.2]:[8.2,7.4];
   const s=Math.min(1,(libre/innerWidth*visW)/ext[0],visH*fH/ext[1]);
-  root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s-(arr/2)/innerHeight*visH,0);root.updateMatrixWorld(true);
+  root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s-((arr-abj)/2)/innerHeight*visH,0);root.updateMatrixWorld(true);
   opts.alLayout&&opts.alLayout();}
  // posiciones en píxeles CSS de los nodos (para etiquetas, tooltip y hover en el DOM)
  const vtmp=new THREE.Vector3();

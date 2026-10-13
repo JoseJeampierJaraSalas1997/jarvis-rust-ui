@@ -1,7 +1,7 @@
 // node --test tests/isla.test.mjs — lógica pura de la isla (sin GNOME)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ModeloIsla, interpretar, colaTexto, rmsAhora} from '../jarvis-overlay@jarvis.local/isla.js';
+import {ModeloIsla, interpretar, colaTexto, rmsAhora, mmss} from '../jarvis-overlay@jarvis.local/isla.js';
 
 const ev = (nombre, datos) => interpretar({v: 1, tipo: 'evento', nombre, seq: 1, datos});
 
@@ -82,4 +82,84 @@ test('colaTexto conserva el final', () => {
     const c = colaTexto(t, 60);
     assert.ok(c.startsWith('…') && c.endsWith('fin.') && c.length <= 61);
     assert.equal(colaTexto('corto'), 'corto');
+});
+
+// ---------- v1.8: acompañante de reuniones ----------
+const EST = {reunion_id: 'r-a1b2c3', activa: true, titulo: 'Pagos', inicio_ts: 1000, fuentes: {mic: true, sistema: true}, aviso_consentimiento: true};
+
+test('reunión: la píldora queda en reposo y vuelve tras un turno silencioso', () => {
+    const m = new ModeloIsla();
+    assert.ok(m.aplicar(ev('reunion.estado', EST)));
+    assert.equal(m.fase, 'reunion');
+    assert.equal(m.segundosReunion(1192.5), 192.5);
+    // la transcripción y las notas no tocan la isla
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.transcripcion', datos: {reunion_id: 'r-a1b2c3', texto: 'hola'}}), null);
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.notas', datos: {reunion_id: 'r-a1b2c3', markdown: '#'}}), null);
+    // pregunta por voz durante la reunión: respuesta con hablada:false → se muestra
+    m.aplicar(ev('despertar.detectado', {turno_id: 't-9'}));
+    assert.equal(m.fase, 'escuchando');
+    m.aplicar(ev('turno.inicio', {turno_id: 't-9', activacion: 'oneshot'}));
+    m.aplicar(ev('estado.cambio', {estado: 'pensando'}));
+    m.aplicar(ev('turno.oracion', {turno_id: 't-9', idx: 0, texto: 'Quedasteis en el día 22.', hablada: false}));
+    assert.equal(m.respuesta, 'Quedasteis en el día 22.');
+    m.aplicar(ev('turno.fin', {turno_id: 't-9', resultado: 'ok'}));
+    assert.equal(m.fase, 'fin');
+    m.descansar();
+    assert.equal(m.fase, 'reunion');
+    assert.equal(m.respuesta, '');
+});
+
+test('fuera de reunión las oraciones no habladas siguen sin mostrarse', () => {
+    const m = new ModeloIsla();
+    m.aplicar(ev('despertar.detectado', {}));
+    m.aplicar(ev('turno.inicio', {turno_id: 't-1'}));
+    m.aplicar(ev('turno.oracion', {turno_id: 't-1', idx: 0, texto: '```tabla```', hablada: false}));
+    assert.equal(m.respuesta, '');
+});
+
+test('consejos: solo la prioridad 1 expande, y nunca encima de un turno', () => {
+    const m = new ModeloIsla();
+    m.aplicar(ev('reunion.estado', EST));
+    const c = (p, extra = {}) => ev('reunion.consejo', {reunion_id: 'r-a1b2c3', consejo_id: 'c-1', tipo: 'riesgo', texto: ' El 22  depende del banco. ', prioridad: p, ...extra});
+    assert.equal(m.aplicar(c(2)), false);
+    assert.equal(m.fase, 'reunion');
+    assert.ok(m.aplicar(c(1)));
+    assert.equal(m.fase, 'consejo');
+    assert.deepEqual(m.consejo, {clase: 'riesgo', texto: 'El 22 depende del banco.', id: 'c-1'});
+    m.descansar();
+    assert.equal(m.fase, 'reunion');
+    assert.equal(m.aplicar(c(1, {reunion_id: 'r-otra'})), false, 'consejo de otra reunión');
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.consejo', datos: {texto: 'x', prioridad: 7}}), null);
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.consejo', datos: {texto: '', prioridad: 1}}), null);
+    // tipo desconocido → se muestra como pregunta
+    assert.equal(c(1, {tipo: 'otro'}).clase, 'pregunta');
+    m.aplicar(ev('estado.cambio', {estado: 'escuchando', motivo: 'grabando'}));
+    assert.equal(m.fase, 'escuchando');
+    assert.equal(m.aplicar(c(1)), false);
+    assert.equal(m.fase, 'escuchando');
+});
+
+test('fin de la reunión: «acta guardada» y luego oculta; estado inactivo sin fin también cierra', () => {
+    const m = new ModeloIsla();
+    m.aplicar(ev('reunion.estado', EST));
+    assert.ok(m.aplicar(ev('reunion.fin', {reunion_id: 'r-a1b2c3', acta_ruta: '~/Documentos/Jarvis/Reuniones/a.md', duracion_s: 125.4, n_segmentos: 24})));
+    assert.equal(m.fase, 'acta');
+    assert.deepEqual(m.actaFin, {duracion: 125.4, acta: true});
+    m.descansar();
+    assert.equal(m.fase, 'oculta');
+    assert.equal(m.reunion, null);
+    const n = new ModeloIsla();
+    n.aplicar(ev('reunion.estado', EST));
+    assert.ok(n.aplicar(ev('reunion.estado', {activa: false})));
+    assert.equal(n.fase, 'oculta');
+    // la resp de reunion.estado (al conectar) se interpreta como un estado inicial
+    const r = interpretar({v: 1, tipo: 'resp', nombre: 'reunion.estado', ref: 'isla-reunion-1', datos: EST});
+    assert.equal(r.tipo, 'reunion'); assert.ok(r.inicial && r.activa); assert.equal(r.inicioTs, 1000);
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'reunion.estado', datos: {activa: true}}), null, 'activa sin id');
+});
+
+test('mmss', () => {
+    assert.equal(mmss(0), '00:00');
+    assert.equal(mmss(192.7), '03:12');
+    assert.equal(mmss(3723), '1:02:03');
 });

@@ -4,7 +4,9 @@
 Sirve NDJSON en un socket propio (se niega a usar el real bus-v1.sock), espera a que la extensión haga `hola`
 y reproduce la secuencia del contrato app-v1 §v1.5: despertar → escuchando → transcripción → pensando →
 hablando (oraciones + tts.envelope a 50 Hz con t_mono_ns reales) → fin; luego un rechazado, la prueba de foco
-(ventana «Jarvis»), animaciones reducidas, clic y reconexión. En cada paso pide una captura a la sesión anidada
+(ventana «Jarvis»), animaciones reducidas, clic y reconexión.
+v1.8: simula una reunión de ~2 min (--reunion-s) con transcripción alternada tú/otros, notas que se reemplazan, consejos de
+los 5 tipos (dos de prioridad 1 que expanden la isla), una pregunta respondida en silencio (hablada:false) y el fin con acta. En cada paso pide una captura a la sesión anidada
 (org.gnome.Shell.Screenshot, sesión D-Bus aislada) y lee el Diagnostico de la extensión (sin textos del usuario).
 
 Uso (dentro de la sesión aislada, ver probar-isla.sh):
@@ -18,12 +20,15 @@ P.add_argument("--capturas", required=True)
 P.add_argument("--prefijo", default="isla-")
 P.add_argument("--ventana-jarvis", default="", help="comando que abre una ventana con título «Jarvis»")
 P.add_argument("--clic-marca", default="", help="archivo que crea app-comando al hacer clic")
+P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la reunión simulada (s)")
 A = P.parse_args()
 
 if os.path.basename(A.sock) == "bus-v1.sock":
     sys.exit("bus_isla: me niego a usar el socket real bus-v1.sock")
 
 clientes = []
+subs_hola = []
+reunion_activa = {}
 conectado = asyncio.Event()
 resultados = []
 
@@ -109,8 +114,13 @@ async def atender(r, w):
                                      "datos": {"v": 1, "sesion": "falso", "backend": "bus-isla",
                                                "estado": {"estado": "inactivo", "modo": "wake"}}}) + "\n").encode())
                 log(f"hola de {d.get('cliente')} {d.get('version')} subs={d.get('suscribir')}")
+                subs_hola[:] = list(d.get("suscribir") or [])
                 clientes.append(c)
                 conectado.set()
+            elif m.get("tipo") == "cmd" and m.get("nombre") == "reunion.estado":
+                # v1.8: la isla pide el estado de la reunión al conectar
+                w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "reunion.estado", "ref": m.get("id"),
+                                     "datos": reunion_activa or {"activa": False}}, ensure_ascii=False) + "\n").encode())
     finally:
         if c in clientes:
             clientes.remove(c)
@@ -141,6 +151,126 @@ async def esperar(pred, seg=6.0):
             return d
         await asyncio.sleep(0.2)
     return diag()
+
+
+GUION = [("otros", "Empecemos: hoy cerramos la fecha del lanzamiento del módulo de pagos."),
+         ("tu", "El backend está listo; falta la integración con la pasarela."),
+         ("otros", "¿Y las pruebas con el banco? Quedaron pendientes."),
+         ("tu", "Fallaron dos casos de reembolso parcial."),
+         ("otros", "Entonces no salimos el quince. Propongo el veintidós."),
+         ("tu", "Vale, si alguien se encarga de los reembolsos esta semana."),
+         ("otros", "Lo puede ver Carla, pero hay que confirmarlo."),
+         ("tu", "¿El presupuesto de la campaña sigue igual?"),
+         ("otros", "Marketing pidió un diez por ciento más para redes."),
+         ("tu", "Necesito el desglose antes de aprobarlo."),
+         ("otros", "¿Definimos el límite diario de transacciones?"),
+         ("tu", "Todavía no; riesgos no ha dado fecha."),
+         ("otros", "Eso puede bloquear la certificación con el banco."),
+         ("tu", "Lo escalo hoy. Ensayo general el lunes a las diez."),
+         ("otros", "Perfecto. Producto redacta la comunicación y marketing la envía."),
+         ("tu", "Resumo: lanzamiento el veintidós, ensayo el lunes y el límite pendiente.")]
+
+
+async def reunion_simulada(seg_total):
+    """Reunión de ~2 min: transcripción alternada, notas, consejos (p1 expande la isla), pregunta en silencio y fin."""
+    rid = "r-" + os.urandom(4).hex()
+    ini = time.time()
+    t0 = time.monotonic()
+    esc = seg_total / 120.0
+    est = {"reunion_id": rid, "activa": True, "titulo": "Lanzamiento de pagos", "inicio_ts": round(ini, 3),
+           "fuentes": {"mic": True, "sistema": True}, "aviso_consentimiento": True}
+    reunion_activa.clear(); reunion_activa.update(est)
+    comprobar("hola se suscribe a reunion.*", "reunion.*" in subs_hola, str(subs_hola))
+    pub("reunion.estado", est)
+    n = {"seg": 0, "cons": 0}
+
+    async def hasta(t):
+        await asyncio.sleep(max(0.0, t0 + t * esc - time.monotonic()))
+
+    async def transcribir():
+        for k, (h, x) in enumerate(GUION):
+            await hasta(3 + k * 7.2)
+            n["seg"] += 1
+            t = time.time() - ini
+            pub("reunion.transcripcion", {"reunion_id": rid, "seg_id": f"s-{n['seg']}", "hablante": h, "texto": x,
+                                          "t_ini": round(t, 2), "t_fin": round(t + 3.5, 2)})
+            if k in (4, 9, 14):
+                pub("reunion.notas", {"reunion_id": rid, "ts": round(time.time(), 3),
+                                      "markdown": f"## Temas\n- Lanzamiento del módulo de pagos\n\n## Decisiones\n- Revisión {k // 5 + 1}"})
+
+    def consejo(tipo, texto, p):
+        n["cons"] += 1
+        pub("reunion.consejo", {"reunion_id": rid, "consejo_id": f"c-{n['cons']}", "tipo": tipo, "texto": texto, "prioridad": p})
+
+    tarea = asyncio.create_task(transcribir())
+    await asyncio.sleep(1.2)
+    d = captura("13-reunion-compacta")
+    comprobar("reunión: píldora pequeña visible", d.get("visible") and d.get("vista") == "mini" and d.get("fase") == "reunion" and d.get("reunion"), json.dumps(d))
+    comprobar("reunión: sin timeline (solo reloj de 1 Hz)", not d.get("timeline") and d.get("reloj"), json.dumps(d))
+    await medir_cpu("reunión, píldora con reloj", 8)
+
+    await hasta(20)
+    consejo("pregunta", "Pregunta qué casos de reembolso parcial fallaron y quién los revisa.", 2)
+    await asyncio.sleep(0.8)
+    d = diag()
+    comprobar("consejo de prioridad 2: la píldora no se expande", d.get("vista") == "mini", json.dumps(d))
+
+    await hasta(32)
+    consejo("compromiso", "La corrección de reembolsos no tiene dueño confirmado: confírmalo con Carla antes de cerrar.", 1)
+    await asyncio.sleep(0.9)
+    d = captura("14-reunion-consejo")
+    comprobar("consejo de prioridad 1: la isla se expande", d.get("vista") == "expandida" and d.get("fase") == "consejo", json.dumps(d))
+    await asyncio.sleep(4.0)
+    d = diag()
+    comprobar("consejo: sigue expandido a los ~5 s", d.get("fase") == "consejo")
+    d = await esperar(lambda d: d.get("vista") == "mini", 4)
+    comprobar("consejo: vuelve a la píldora a los ~6 s", d.get("vista") == "mini" and d.get("fase") == "reunion", json.dumps(d))
+    await asyncio.sleep(0.6)   # deja terminar la contracción
+    captura("15-reunion-vuelve")
+
+    await hasta(48)
+    consejo("dato", "Falta el desglose del 10 % extra de marketing.", 3)
+    consejo("aclarar", "Aclara si el 10 % sale del mismo presupuesto.", 2)
+
+    # pregunta por voz durante la reunión: respuesta en silencio (hablada:false), solo texto en la isla
+    await hasta(55)
+    pub("despertar.detectado", {"turno_id": "t-r1", "frase": "jarvis", "confianza": 0.92})
+    pub("turno.inicio", {"turno_id": "t-r1", "activacion": "oneshot"})
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    await asyncio.sleep(1.0)
+    pub("estado.cambio", {"estado": "pensando", "modo": "wake", "motivo": "transcribiendo"})
+    pub("turno.transcripcion", {"turno_id": "t-r1", "texto": "¿Qué fecha dijeron para el lanzamiento?", "stt_s": 0.4})
+    await asyncio.sleep(1.2)
+    pub("turno.intencion", {"turno_id": "t-r1", "via": "conversar"})
+    pub("turno.oracion", {"turno_id": "t-r1", "idx": 0, "texto": "Propusieron el veintidós, en lugar del quince.", "hablada": False})
+    pub("turno.oracion", {"turno_id": "t-r1", "idx": 1, "texto": "Depende de que Carla corrija los reembolsos esta semana.", "hablada": False})
+    pub("turno.fin", {"turno_id": "t-r1", "resultado": "ok"})
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    await asyncio.sleep(0.9)
+    d = captura("16-reunion-respuesta")
+    comprobar("respuesta silenciosa en la isla (expandida, sin envelope)", d.get("vista") == "expandida" and d.get("fase") == "fin", json.dumps(d))
+    d = await esperar(lambda d: d.get("fase") == "reunion", 12)
+    comprobar("tras la respuesta vuelve a la píldora", d.get("vista") == "mini" and d.get("visible"), json.dumps(d))
+
+    await hasta(80)
+    consejo("riesgo", "El límite diario sin definir puede bloquear la certificación con el banco.", 1)
+    await asyncio.sleep(0.9)
+    captura("17-reunion-riesgo")
+    await esperar(lambda d: d.get("fase") == "reunion", 8)
+
+    await tarea
+    await hasta(120)
+    dur = round(time.monotonic() - t0, 1)
+    reunion_activa.clear()
+    pub("reunion.fin", {"reunion_id": rid, "acta_ruta": "~/Documentos/Jarvis/Reuniones/2026-10-13-1530-lanzamiento-pagos.md",
+                        "duracion_s": dur, "n_segmentos": n["seg"], "motivo": "usuario"})
+    pub("reunion.estado", {"activa": False})
+    await asyncio.sleep(0.7)
+    d = captura("18-reunion-acta")
+    comprobar("fin de la reunión: «acta guardada»", d.get("visible") and d.get("fase") == "acta" and not d.get("reunion"), json.dumps(d))
+    d = await esperar(lambda d: not d.get("visible"), 6)
+    comprobar("tras el acta: oculta, sin timeline, reloj ni temporizadores", not d.get("visible") and not d.get("timeline") and d.get("temporizadores") == [], json.dumps(d))
+
 
 
 async def servir():
@@ -281,7 +411,11 @@ async def guion():
     subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "true"])
     await esperar(lambda d: not d.get("visible"), 6)
 
-    # 9) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
+    # 9) v1.8: reunión de ~2 min (píldora, consejos, respuesta en silencio y acta)
+    if A.reunion_s > 0:
+        await reunion_simulada(A.reunion_s)
+
+    # 10) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
     srv.close()
     for c in list(clientes):
         c["w"].close()

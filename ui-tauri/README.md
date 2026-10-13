@@ -95,6 +95,23 @@ se movió nada»). Caducada o `invalido` → tarjeta deshabilitada. Con la `resp
 llegue, sin duplicar) aparece la tarjeta de resultado: «En la Papelera» y «No se pudo mover» con el motivo legible (`no_existe` →
 «ya no existe», `sensible` → «ruta protegida…», `fuera_de_casa`…).
 
+**Acompañante de reuniones** (§v1.8, `dist/reunion.js`): botón «Reunión» en la cabecera. Sin reunión abre un popover con el
+título opcional (≤ 120) y «Empezar» → `reunion.iniciar`; con reunión, «Reunión 03:12» en rojo y, al pulsarlo (o «Terminar» en el
+panel), confirmación → `reunion.terminar` (si tarda más que el timeout del comando se sigue esperando a `reunion.fin`). También
+entra por voz (llega `reunion.estado` activa) y al conectar se pide `reunion.estado` para recuperar una reunión en curso.
+**Modo reunión**: la esfera (y el grafo) se encoge en la franja de arriba (`reservaAbajo` en `escena.js`) y aparece el panel con
+cabecera (● rojo, título, cronómetro, chips Micrófono / Sistema y, si falta el sistema, el aviso con el motivo `sin_monitor` /
+`monitor_caido`) y tres columnas —o pestañas con contador de novedades si el panel mide < 760 px—: **Transcripción en vivo**
+(`reunion.transcripcion` por `seg_id`, «Tú» azul / «Otros» verde, marca mm:ss, los trozos seguidos del mismo hablante se agrupan;
+auto-scroll que se pausa al subir y botón «↓ N nuevos»), **Notas** (`reunion.notas`: markdown seguro que se reemplaza sin perder
+el scroll, «actualizadas HH:MM», listas de tareas `- [ ]` como casillas y «Actualizar» → `reunion.notas`) y **Consejos**
+(`reunion.consejo`: tarjeta compacta por tipo —pregunta, riesgo, aclarar, dato que falta, compromiso sin dueño— con icono y color,
+prioridad Alta/Media/Baja, la más reciente arriba, «Hecho» la descarta; máx. 30). Con `aviso_consentimiento`, el banner «Avisa a los
+participantes de que Jarvis está tomando notas» (descartable, una vez por reunión). Las respuestas a preguntas durante la reunión
+salen en la conversación como siempre (el backend no las habla). Con `reunion.fin` se sale del modo reunión y aparece en la
+conversación la tarjeta del **acta**: título, duración, nº de segmentos, ruta con «Copiar ruta» (sin ruta → «No se pudo escribir el
+acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_terminar` → «Reunión» / «Fin de reunión».
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -106,10 +123,19 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_SIM` | `1` conversación simulada · `ciclo` turnos en bucle (medir, `medir.sh`) · `modulos` simulador de módulos |
 | `JARVIS_UI_DEBUG=1` | HUD de fps/latencia y logs `FPS`/`LATENCIA`/`UI turno …` en stderr (textos solo con `JARVIS_DEBUG_TEXT=1`) |
 | `JARVIS_UI_QS` | Abre otra página/consulta (p. ej. `/prototipo-ab.html` = prototipo visual con teclas 1–0) |
-| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`; v1.7: `!arch:<acción>` (`solicitud` espera la tarjeta armada, `ver`, `sintetico` = clic sintético que debe ignorarse, `confirmar`, `cancelar`, `caducada`, `fin`, `resultado`). `!deleg:confirmar` y `!arch:confirmar` son los ÚNICOS caminos sin clic y solo existen con esta variable |
+| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`; v1.7: `!arch:<acción>` (`solicitud` espera la tarjeta armada, `ver`, `sintetico` = clic sintético que debe ignorarse, `confirmar`, `cancelar`, `caducada`, `fin`, `resultado`). `!deleg:confirmar` y `!arch:confirmar` son los ÚNICOS caminos sin clic y solo existen con esta variable; v1.8: `!reu:<acción>[:arg]` (`abrir`, `titulo:<t>`, `iniciar`, `activa`, `segs:N`, `consejos:N`, `notas`, `arriba`, `abajo`, `hecho[:tipo]`, `pestanas:0/1`, `pestana:trans/notas/cons`, `consent`, `descartar`, `pedirnotas`, `terminar`, `acta`) |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.8: `hola` también suscribe `reunion.*`; `VIAS` añade `reunion_iniciar`/`reunion_terminar`. `validar` revisa `reunion.estado`
+  (`EstadoReunion`: `activa` bool; activa exige `reunion_id`, `inicio_ts` > 0 y `fuentes {mic, sistema}`; título ≤ 120;
+  `aviso_consentimiento` bool; sin reunión basta `{"activa": false}`), `reunion.transcripcion` (`SegmentoReunion`: hablante
+  `tu|otros`, texto 1..4000, `t_fin` ≥ `t_ini` ≥ 0), `reunion.notas` (markdown ≤ 60 000, `ts`), `reunion.consejo` (tipo
+  `pregunta|riesgo|aclarar|dato|compromiso`, texto 1..500, prioridad entera 1..3) y `reunion.fin` (`acta_ruta` vacía o `~/`/absoluta
+  sin `..`, `duracion_s` ≥ 0, `n_segmentos` entero) → `Aviso::Reunion`; ids `[A-Za-z0-9_.-]{1,64}`. `enviar_cmd`: de
+  `reunion.iniciar` solo sale `titulo` (espacios normalizados, ≤ 120, vacío → `{}`), `terminar`/`estado`/`notas` van vacíos; las
+  `resp` se validan (`reunion_id`, `acta_ruta`, estado y notas). Simulador: `reunion.*` con un guion de ~1 min (10 trozos, 2 notas,
+  4 consejos) y, durante la reunión, respuestas con `hablada:false` sin «hablando» ni envelope.
 - v1.6/v1.7: `hola` también suscribe `archivos.*`; `VIAS` añade `ver_pantalla` y `eliminar_archivos`. `validar` revisa
   `turno.vision` (`Vision`: fuente `portal|atspi`, `ancho`/`alto` enteros 0..100000 —`portal` exige tamaño—, `app` texto,
   `url_host` SOLO host: con ruta, consulta o espacios se rechaza) → `Turno::Vision`; `archivos.eliminar.solicitud`
@@ -171,3 +197,10 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   caducidad). En `bus_falso.py --probar`: los mismos flujos (también `--caduca` y «caduca» → 20 s para la eliminación).
 - `node tests/agente.test.mjs`: textos de herramientas (archivos, navegador, visión), estados y la marca de visión.
 - `node tests/archivos.test.mjs`: tamaño legible, nº de elementos, resumen, motivos de fallo y rutas.
+- v1.8 en `cargo test`: `reunion.*` válidos/inválidos (también uno futuro, que se deja pasar), lo que sale en `reunion.iniciar`, las
+  `resp` y el simulador (guion ordenado y válido, ocupado, pregunta silenciosa, terminar con acta y fin). En `bus_falso.py --probar`:
+  guion de ~2 min acelerado (24 trozos tú/otros, 3 notas, 6 consejos de los 5 tipos y prioridades 1–3), ocupado/invalido, pregunta
+  en silencio, terminar → acta + fin + estado inactivo, por voz («acompáñame en la reunión» / «termina la reunión») y cierre
+  automático (`--reunion-auto-fin`, motivo `tope`) sin audio del sistema (`--sin-sistema`). `--escala-reunion F` acelera el guion.
+- `node tests/reunion.test.mjs`: tipos y prioridades de consejo, cronómetro, marcas de tiempo, aviso de fuentes, resumen del acta y
+  orden/duplicados de consejos. `node tests/md.test.mjs` cubre también las listas de tareas.

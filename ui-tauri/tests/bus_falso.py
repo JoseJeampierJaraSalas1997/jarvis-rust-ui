@@ -34,11 +34,19 @@ browser_navigate, browser_snapshot, browser_click, browser_snapshot (running →
 eliminar_archivos y archivos.eliminar.solicitud (4 elementos; nonce, caduca_ts a --caduca s, «caduca» → 20 s);
 archivos.eliminar.responder (solo solicitud_id/nonce/aprobado; nonce o caducidad → invalido) → {eliminados, fallidos}
 (~/Escritorio/temp.txt falla con no_existe) y el evento archivos.eliminar.fin. No toca ningún archivo.
+v1.8 (acompañante de reuniones): reunion.iniciar {titulo?} → {reunion_id} (otra en curso → ocupado; título no texto o de más
+de 120 → invalido), reunion.estado (activa, título, inicio_ts, fuentes mic/sistema, aviso_consentimiento:true), reunion.notas,
+reunion.terminar → {acta_ruta} + reunion.fin (n_segmentos, duracion_s, motivo usuario) + reunion.estado activa:false. Al
+iniciar se reproduce un guion de ~2 min: 24 trozos alternando «tu»/«otros», notas que se reemplazan 3 veces y 6 consejos de
+los 5 tipos (prioridades 1–3). --escala-reunion F acelera o frena el guion; --sin-sistema arranca sin el audio del sistema
+(motivo_sistema sin_monitor); --reunion-auto-fin cierra la reunión al acabar el guion (motivo tope). Durante la reunión las
+respuestas salen solo en pantalla (turno.oracion hablada:false, sin «hablando» ni tts.envelope). «acompáñame en la reunión» /
+«termina la reunión» → vías reunion_iniciar / reunion_terminar. No escribe el acta (la ruta es de ejemplo).
 No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
   python3 tests/bus_falso.py [--sock RUTA] [--con-perfil | --perfil-v1] [--enrol-v1] [--sin-modelo] [--grafo vacio|ejemplo|grande]
-                             [--con-historial] [--caduca S]
+                             [--con-historial] [--caduca S] [--escala-reunion F] [--sin-sistema] [--reunion-auto-fin]
   python3 tests/bus_falso.py --probar           # autoprueba: arranca el servidor y lo ejercita con un cliente
   JARVIS_BUS_SOCK=RUTA ./src-tauri/target/release/ui-tauri
 """
@@ -83,6 +91,55 @@ ARCHIVOS_ELIMINAR = [
     {"ruta": "~/Proyectos/prueba-vieja", "tipo": "carpeta", "tam_bytes": 48_312_004, "n_items": 37},
     {"ruta": "~/Descargas/factura-agosto (copia).pdf", "tipo": "archivo", "tam_bytes": 182_734},
     {"ruta": "~/Escritorio/temp.txt", "tipo": "archivo", "tam_bytes": 0},
+]
+
+# v1.8 — guion de la reunión falsa (~2 min): (segundo, hablante, texto). «tu» = micrófono, «otros» = audio del sistema.
+GUION_REUNION = [
+    (2, "otros", "Bueno, empecemos. La idea hoy es cerrar la fecha del lanzamiento del módulo de pagos."),
+    (7, "tu", "Perfecto. Por mi lado el backend está listo; falta la integración con la pasarela."),
+    (12, "otros", "¿Y las pruebas con el banco? La semana pasada quedaron pendientes."),
+    (17, "tu", "Las corrimos el lunes y fallaron dos casos de reembolso parcial."),
+    (22, "otros", "Entonces no podemos salir el quince. Propongo el veintidós."),
+    (27, "tu", "El veintidós me parece bien si alguien se encarga de los reembolsos esta semana."),
+    (32, "otros", "Lo puede ver Carla, pero hay que confirmarlo con ella; está con lo de facturación."),
+    (37, "otros", "Además, soporte pidió un manual corto antes del lanzamiento."),
+    (42, "tu", "Ese manual lo puedo escribir yo, pero necesito las capturas finales."),
+    (47, "otros", "Las capturas te las paso el jueves."),
+    (52, "tu", "Vale. ¿El presupuesto de la campaña sigue siendo el mismo?"),
+    (57, "otros", "Sí, aunque marketing pidió un diez por ciento más para redes."),
+    (62, "tu", "Necesito el desglose antes de aprobar eso; la última vez no cuadraban los números."),
+    (67, "otros", "Te lo mando hoy. Otra cosa: ¿el límite de transacciones por día lo definimos?"),
+    (72, "tu", "Todavía no. Riesgos dijo que lo revisaría, pero no tenemos fecha."),
+    (77, "otros", "Eso puede bloquear la salida si el banco nos lo pide en la certificación."),
+    (82, "tu", "Cierto. Lo escalo hoy mismo con el área de riesgos."),
+    (87, "otros", "Perfecto. ¿Hacemos un ensayo general el lunes veinte?"),
+    (92, "tu", "Sí, el lunes a las diez. Invito yo."),
+    (97, "otros", "Genial. Y la comunicación a clientes, ¿la hace producto o marketing?"),
+    (102, "tu", "Producto redacta y marketing la envía, como en el lanzamiento anterior."),
+    (107, "otros", "De acuerdo. Creo que eso es todo por hoy."),
+    (112, "tu", "Gracias a todos. Resumo: lanzamiento el veintidós, ensayo el lunes y el límite diario pendiente."),
+    (117, "otros", "Perfecto, hasta el lunes."),
+]
+NOTAS_REUNION = [
+    (30, "## Temas\n- Fecha de lanzamiento del módulo de pagos\n- Pruebas con el banco\n\n## Preguntas abiertas\n"
+         "- ¿Se corrigen a tiempo los dos casos de reembolso parcial?"),
+    (66, "## Temas\n- Fecha de lanzamiento del módulo de pagos\n- Pruebas con el banco\n- Presupuesto de la campaña\n\n"
+         "## Decisiones\n- Lanzamiento el **22** (no el 15)\n\n## Tareas\n- [ ] **Carla** — corregir los reembolsos parciales — esta semana *(por confirmar)*\n"
+         "- [ ] **Tú** — manual corto para soporte — tras recibir las capturas (jueves)\n- [ ] **Marketing** — desglose del +10 % para redes — hoy\n\n"
+         "## Preguntas abiertas\n- ¿Se aprueba el 10 % extra para redes?"),
+    (104, "## Temas\n- Fecha de lanzamiento del módulo de pagos\n- Presupuesto de la campaña\n- Límite diario de transacciones\n- Comunicación a clientes\n\n"
+          "## Decisiones\n- Lanzamiento el **22** (no el 15)\n- Ensayo general el **lunes 20 a las 10:00**\n- Producto redacta la comunicación y marketing la envía\n\n"
+          "## Tareas\n- [ ] **Carla** — corregir los reembolsos parciales — esta semana *(por confirmar)*\n- [ ] **Tú** — manual corto para soporte — tras el jueves\n"
+          "- [ ] **Marketing** — desglose del +10 % para redes — hoy\n- [ ] **Tú** — escalar el límite diario con riesgos — hoy\n- [ ] **Tú** — invitar al ensayo general\n\n"
+          "## Preguntas abiertas\n- ¿Cuál es el límite diario de transacciones?\n- ¿Se aprueba el 10 % extra para redes?"),
+]
+CONSEJOS_REUNION = [
+    (19, "pregunta", "Pregunta qué casos de reembolso parcial fallaron exactamente y quién los está revisando.", 2),
+    (35, "compromiso", "La corrección de reembolsos no tiene dueño confirmado: confírmalo con Carla antes de cerrar la fecha.", 1),
+    (50, "dato", "Falta la fecha exacta en que llegan las capturas para el manual.", 3),
+    (64, "aclarar", "Aclara si el 10 % extra de marketing sale del mismo presupuesto o es adicional.", 2),
+    (79, "riesgo", "El límite diario sin definir puede bloquear la certificación con el banco: pide una fecha a riesgos.", 1),
+    (99, "pregunta", "Pregunta quién aprueba el texto final de la comunicación a clientes.", 3),
 ]
 ELIMINAR_FALLA = "~/Escritorio/temp.txt"   # al confirmar «ya no existe» (para ver un fallido)
 
@@ -270,7 +327,8 @@ class Jarvis:
         return {"existe": False, "activo": False, "frases": 0, "umbral": None, "version_enrolamiento": None,
                 "far_estimado": None, "frr_estimado": None, "recomendado_reenrolar": False}
 
-    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False, con_historial=False, caduca=600.0):
+    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False, con_historial=False, caduca=600.0,
+                 escala_reunion=1.0, sin_sistema=False, reunion_auto_fin=False):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -284,6 +342,9 @@ class Jarvis:
         self.deleg_pend, self.deleg_curso, self.deleg_tarea, self.historial = None, None, None, []
         # v1.7: eliminación pendiente de confirmar
         self.elim_pend, self.n_elim = None, 0
+        # v1.8: reunión en curso (dict) y su tarea asyncio con el guion
+        self.reu, self.reu_tarea, self.n_reu = None, None, 0
+        self.escala_reunion, self.sin_sistema, self.reunion_auto_fin = escala_reunion, sin_sistema, reunion_auto_fin
         if con_historial:
             self.historial = historial_ejemplo()
             for e in self.historial:
@@ -383,7 +444,7 @@ class Jarvis:
             idx = 0
             if agente:
                 if espera:
-                    self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": espera})
+                    self.pub("turno.oracion", dict({"turno_id": tid, "idx": 0, "texto": espera}, **({"hablada": False} if self.reu else {})))
                     idx = 1
                 self.pub("turno.agente", {"turno_id": tid, "fase": "inicio"})
                 for seg, d in agente:
@@ -400,11 +461,17 @@ class Jarvis:
                 self.pub("turno.agente", {"turno_id": tid, "fase": "fin"})
             else:
                 await asyncio.sleep(0.6)
-            self.set_estado("hablando")
+            silencio = self.reu is not None   # v1.8: en reunión, solo pantalla (sin TTS)
+            if not silencio:
+                self.set_estado("hablando")
             for i, o in enumerate(oraciones):
-                self.pub("turno.oracion", {"turno_id": tid, "idx": idx + i, "texto": o})
-                await self.envelope(tid, idx + i, 0.5 + 0.03 * len(o))
-            hablado = " ".join(([espera] if agente and espera else []) + list(oraciones))
+                if silencio:
+                    self.pub("turno.oracion", {"turno_id": tid, "idx": idx + i, "texto": o, "hablada": False})
+                    await asyncio.sleep(0.25)
+                else:
+                    self.pub("turno.oracion", {"turno_id": tid, "idx": idx + i, "texto": o})
+                    await self.envelope(tid, idx + i, 0.5 + 0.03 * len(o))
+            hablado = "" if silencio else " ".join(([espera] if agente and espera else []) + list(oraciones))
             self.pub("turno.respuesta", {"turno_id": tid, "texto_completo": completo or " ".join(oraciones), "hablado": hablado})
             self.pub("turno.fin", {"turno_id": tid, "resultado": "ok"})
             self.set_estado("inactivo")
@@ -620,6 +687,104 @@ class Jarvis:
         asyncio.ensure_future(self.luego(0.2, ("archivos.eliminar.fin", {"solicitud_id": p["solicitud_id"], "eliminados": eliminados, "fallidos": fallidos})))
         return True, {"eliminados": eliminados, "fallidos": fallidos}
 
+    # ---------- v1.8: acompañante de reuniones ----------
+    def estado_reunion(self):
+        r = self.reu
+        if not r:
+            return {"activa": False}
+        d = {"reunion_id": r["id"], "activa": True, "titulo": r["titulo"], "inicio_ts": r["inicio_ts"],
+             "fuentes": {"mic": True, "sistema": not self.sin_sistema}, "aviso_consentimiento": True}
+        if self.sin_sistema:
+            d["motivo_sistema"] = "sin_monitor"
+        return d
+
+    def iniciar_reunion(self, titulo=None):
+        self.n_reu += 1
+        rid = "r-" + secrets.token_hex(4)
+        titulo = titulo or "Reunión del " + time.strftime("%H:%M")
+        self.reu = {"id": rid, "titulo": titulo, "inicio_ts": round(time.time(), 3), "t0": time.monotonic(), "n_seg": 0, "notas": ""}
+        self.log(f"reunion.iniciar {rid} (escala {self.escala_reunion})")
+        self.pub("reunion.estado", self.estado_reunion())
+        self.reu_tarea = asyncio.ensure_future(self.guion_reunion(self.reu))
+        return rid
+
+    async def guion_reunion(self, r):
+        """Reproduce el guion: transcripción alternada, notas que se reemplazan y consejos (~2 min con escala 1)."""
+        linea = [(t, "reunion.transcripcion", (h, x)) for t, h, x in GUION_REUNION]
+        linea += [(t, "reunion.notas", md) for t, md in NOTAS_REUNION]
+        linea += [(t, "reunion.consejo", c) for t, *c in CONSEJOS_REUNION]
+        linea.sort(key=lambda e: e[0])
+        n_cons = 0
+        try:
+            for t, nombre, d in linea:
+                await asyncio.sleep(max(0.0, r["t0"] + t * self.escala_reunion - time.monotonic()))
+                if self.reu is not r:
+                    return
+                if nombre == "reunion.transcripcion":
+                    if self.sin_sistema and d[0] == "otros":
+                        continue   # sin el audio del sistema solo se transcribe el micrófono
+                    r["n_seg"] += 1
+                    dur = round(1.5 + len(d[1]) * 0.045, 2)
+                    self.pub(nombre, {"reunion_id": r["id"], "seg_id": f"s-{r['n_seg']}", "hablante": d[0], "texto": d[1],
+                                      "t_ini": float(t), "t_fin": t + dur})
+                elif nombre == "reunion.notas":
+                    r["notas"] = d
+                    self.pub(nombre, {"reunion_id": r["id"], "markdown": d, "ts": round(time.time(), 3)})
+                else:
+                    n_cons += 1
+                    tipo, texto, prio = d
+                    self.pub(nombre, {"reunion_id": r["id"], "consejo_id": f"c-{n_cons}", "tipo": tipo, "texto": texto, "prioridad": prio})
+            if self.reunion_auto_fin and self.reu is r:
+                await asyncio.sleep(2 * self.escala_reunion)
+                self.terminar_reunion("tope")
+        except asyncio.CancelledError:
+            pass
+
+    def terminar_reunion(self, motivo="usuario"):
+        r, self.reu = self.reu, None
+        if self.reu_tarea and not self.reu_tarea.done() and motivo != "tope":
+            self.reu_tarea.cancel()
+        slug = slug_de(r["titulo"]) or "reunion"
+        ruta = "~/Documentos/Jarvis/Reuniones/" + time.strftime("%Y-%m-%d-%H%M", time.localtime(r["inicio_ts"])) + f"-{slug}.md"
+        dur = round(time.monotonic() - r["t0"], 1)
+        self.log(f"reunion.terminar {r['id']} ({motivo}, {r['n_seg']} segmentos, {dur} s)")
+        asyncio.ensure_future(self.luego(0.6, ("reunion.fin", {"reunion_id": r["id"], "acta_ruta": ruta, "duracion_s": dur,
+                                                               "n_segmentos": r["n_seg"], "motivo": motivo}),
+                                         ("reunion.estado", {"activa": False})))
+        return ruta
+
+    async def responder_reunion(self, tid, iniciar):
+        if iniciar:
+            if self.reu:
+                return await self.responder(tid, ["Ya estoy acompañándote en una reunión."], via="reunion_iniciar")
+            self.iniciar_reunion()
+            return await self.responder(tid, ["Listo, te acompaño en la reunión.", "No hablaré hasta que termine: te dejo todo en pantalla."],
+                                        via="reunion_iniciar")
+        if not self.reu:
+            return await self.responder(tid, ["No hay ninguna reunión en curso."], via="reunion_terminar")
+        ruta = self.terminar_reunion()
+        return await self.responder(tid, ["Reunión terminada.", f"Guardé el acta en {ruta}."], via="reunion_terminar")
+
+    def cmd_reunion(self, nombre, d):
+        if nombre == "reunion.estado":
+            return True, self.estado_reunion()
+        if nombre == "reunion.iniciar":
+            t = d.get("titulo")
+            if t is not None and (not isinstance(t, str) or len(t.strip()) > 120):
+                return False, ("invalido", "titulo debe ser un string de hasta 120 caracteres")
+            if self.reu:
+                return False, ("ocupado", "ya hay una reunión en curso")
+            return True, {"reunion_id": self.iniciar_reunion((t or "").strip() or None)}
+        if nombre == "reunion.terminar":
+            if not self.reu:
+                return False, ("invalido", "no hay ninguna reunión en curso")
+            return True, {"acta_ruta": self.terminar_reunion()}
+        if nombre == "reunion.notas":
+            if not self.reu:
+                return False, ("invalido", "no hay ninguna reunión en curso")
+            return True, {"reunion_id": self.reu["id"], "markdown": self.reu["notas"], "ts": round(time.time(), 3)}
+        return None
+
     async def envelope(self, tid, idx, dur):
         lat = 40_000_000
         t0 = time.monotonic_ns() + lat
@@ -636,6 +801,13 @@ class Jarvis:
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
+        if "reunión" in low or "reunion" in low:
+            if any(k in low for k in ("termina", "acaba", "cierra", "fin de")):
+                self.log(f"router {tid}: reunion_terminar")
+                return self.responder_reunion(tid, False)
+            if any(k in low for k in ("acompáñame", "acompañame", "empieza", "inicia", "toma notas")):
+                self.log(f"router {tid}: reunion_iniciar")
+                return self.responder_reunion(tid, True)
         if "desarroll" in low or "desarróll" in low or "claude" in low or "prográmame" in low or "programame" in low:
             self.log(f"router {tid}: delegar_desarrollo")
             return self.solicitar(tid, texto)
@@ -703,6 +875,10 @@ class Jarvis:
         r = self.cmd_deleg(nombre, d)
         if r is not None:
             return r
+        if nombre.startswith("reunion."):
+            r = self.cmd_reunion(nombre, d)
+            if r is not None:
+                return r
         if nombre == "archivos.eliminar.responder":
             return self.cmd_eliminar(d)
         if nombre == "perfil.estado":
@@ -905,7 +1081,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -1109,6 +1285,63 @@ async def probar(ruta):
     await asyncio.sleep(0.3)
     assert not any(m["nombre"] == "archivos.eliminar.fin" for m in eventos), "sin confirmar no hay fin"
 
+    # v1.8 — acompañante de reuniones (guion acelerado: ~2 min → ~1,5 s)
+    eventos.clear()
+    j.escala_reunion = 0.012
+    assert (await cmd("reunion.estado"))["datos"] == {"activa": False}
+    assert (await cmd("reunion.terminar"))["datos"]["codigo"] == "invalido"
+    assert (await cmd("reunion.notas"))["datos"]["codigo"] == "invalido"
+    assert (await cmd("reunion.iniciar", {"titulo": 5}))["datos"]["codigo"] == "invalido"
+    assert (await cmd("reunion.iniciar", {"titulo": "x" * 121}))["datos"]["codigo"] == "invalido"
+    rid = (await cmd("reunion.iniciar", {"titulo": " Lanzamiento de pagos "}))["datos"]["reunion_id"]
+    assert rid.startswith("r-"), rid
+    est = (await hasta("reunion.estado"))["datos"]
+    assert est["reunion_id"] == rid and est["activa"] and est["titulo"] == "Lanzamiento de pagos" and est["aviso_consentimiento"] is True, est
+    assert est["fuentes"] == {"mic": True, "sistema": True} and est["inicio_ts"] > 0, est
+    assert (await cmd("reunion.iniciar"))["datos"]["codigo"] == "ocupado"
+    assert (await cmd("reunion.estado"))["datos"] == est
+    segs = [(await hasta("reunion.transcripcion"))["datos"] for _ in GUION_REUNION]
+    assert [x["seg_id"] for x in segs] == [f"s-{k}" for k in range(1, len(GUION_REUNION) + 1)], segs
+    assert {x["hablante"] for x in segs} == {"tu", "otros"} and all(x["t_fin"] > x["t_ini"] >= 0 and x["reunion_id"] == rid for x in segs)
+    notas = [(await hasta("reunion.notas"))["datos"] for _ in NOTAS_REUNION]
+    assert all(n["markdown"].startswith("## Temas") for n in notas) and "Decisiones" in notas[-1]["markdown"], notas
+    cons = [(await hasta("reunion.consejo"))["datos"] for _ in CONSEJOS_REUNION]
+    assert {c["tipo"] for c in cons} == {"pregunta", "riesgo", "aclarar", "dato", "compromiso"}, cons
+    assert {c["prioridad"] for c in cons} == {1, 2, 3} and all(len(c["texto"]) <= 240 for c in cons), cons
+    assert (await cmd("reunion.notas"))["datos"]["markdown"] == notas[-1]["markdown"]
+    # una pregunta durante la reunión: solo pantalla (hablada:false), sin «hablando» ni tts.envelope
+    t = (await cmd("texto.enviar", {"texto": "¿qué dijimos del presupuesto?"}))["datos"]["turno_id"]
+    await hasta("turno.fin", lambda d: d["turno_id"] == t)
+    ors = [m["datos"] for m in eventos if m["nombre"] == "turno.oracion" and m["datos"]["turno_id"] == t]
+    assert ors and all(o["hablada"] is False for o in ors), ors
+    assert not any(m["nombre"] == "tts.envelope" or (m["nombre"] == "estado.cambio" and m["datos"]["estado"] == "hablando") for m in eventos)
+    await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    ruta = (await cmd("reunion.terminar"))["datos"]["acta_ruta"]
+    assert ruta.startswith("~/Documentos/Jarvis/Reuniones/") and ruta.endswith("-lanzamiento-pagos.md"), ruta
+    fin = (await hasta("reunion.fin"))["datos"]
+    assert fin["reunion_id"] == rid and fin["acta_ruta"] == ruta and fin["n_segmentos"] == len(GUION_REUNION) and fin["motivo"] == "usuario", fin
+    assert (await hasta("reunion.estado"))["datos"] == {"activa": False}
+    assert (await cmd("reunion.estado"))["datos"] == {"activa": False}
+    # por voz: «acompáñame en la reunión» / «termina la reunión»; y cierre automático al acabar el guion (tope)
+    t = (await cmd("texto.enviar", {"texto": "Jarvis, acompáñame en la reunión"}))["datos"]["turno_id"]
+    assert (await hasta("turno.intencion", lambda d: d["turno_id"] == t))["datos"]["via"] == "reunion_iniciar"
+    assert (await hasta("reunion.estado"))["datos"]["activa"] is True
+    await hasta("turno.fin", lambda d: d["turno_id"] == t)
+    await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    t = (await cmd("texto.enviar", {"texto": "termina la reunión"}))["datos"]["turno_id"]
+    assert (await hasta("turno.intencion", lambda d: d["turno_id"] == t))["datos"]["via"] == "reunion_terminar"
+    assert (await hasta("reunion.fin"))["datos"]["motivo"] == "usuario"
+    await hasta("reunion.estado", lambda d: d["activa"] is False)
+    await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    j.reunion_auto_fin, j.sin_sistema = True, True
+    rid = (await cmd("reunion.iniciar"))["datos"]["reunion_id"]
+    est = (await hasta("reunion.estado", lambda d: d["activa"]))["datos"]
+    assert est["fuentes"]["sistema"] is False and est["motivo_sistema"] == "sin_monitor", est
+    fin = (await hasta("reunion.fin"))["datos"]
+    assert fin["reunion_id"] == rid and fin["motivo"] == "tope" and fin["n_segmentos"] == sum(h == "tu" for _, h, _ in GUION_REUNION), fin
+    assert not any(m["nombre"] == "reunion.transcripcion" and m["datos"]["reunion_id"] == rid and m["datos"]["hablante"] == "otros" for m in eventos)
+    j.reunion_auto_fin, j.sin_sistema = False, False
+
     # v1.1 — voz del usuario
     eventos.clear()
     p0 = (await cmd("perfil.estado"))["datos"]
@@ -1198,6 +1431,9 @@ def main():
     ap.add_argument("--grafo", choices=["vacio", "ejemplo", "grande"], default="ejemplo", help="memoria.grafo inicial (solo «yo», 8 o 60 nodos)")
     ap.add_argument("--con-historial", action="store_true", help="arranca con 4 delegaciones pasadas (historial y nodos tarea)")
     ap.add_argument("--caduca", type=float, default=600.0, help="segundos hasta que caduca una delegacion.solicitud (por defecto 600)")
+    ap.add_argument("--escala-reunion", type=float, default=1.0, help="factor de tiempo del guion de la reunión (1 = ~2 min; 0.3 = ~36 s)")
+    ap.add_argument("--sin-sistema", action="store_true", help="la reunión arranca sin audio del sistema (motivo_sistema sin_monitor)")
+    ap.add_argument("--reunion-auto-fin", action="store_true", help="cierra la reunión al acabar el guion (reunion.fin motivo tope)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
     log = lambda m: print(f"[bus_falso] {m}", file=sys.stderr, flush=True)
@@ -1205,7 +1441,9 @@ def main():
     try:
         asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo, grafo=a.grafo,
                                                                           perfil_v1=a.perfil_v1, enrol_v1=a.enrol_v1,
-                                                                          con_historial=a.con_historial, caduca=a.caduca))
+                                                                          con_historial=a.con_historial, caduca=a.caduca,
+                                                                          escala_reunion=a.escala_reunion, sin_sistema=a.sin_sistema,
+                                                                          reunion_auto_fin=a.reunion_auto_fin))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

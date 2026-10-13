@@ -142,6 +142,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("delegacion.") => { Delegacion::validar(n, &s.datos)?; }
             // v1.7 — eliminar archivos con confirmación
             n if n.starts_with("archivos.") => { Archivos::validar(n, &s.datos)?; }
+            // v1.8 — acompañante de reuniones
+            n if n.starts_with("reunion.") => { Reunion::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -149,8 +151,9 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
 }
 
 /// Vías del router (`turno.intencion`, contrato app-v1 §v1.2). No se rechazan otras (ver `validar`).
-/// v1.4 añade `delegar_desarrollo`; v1.6 `ver_pantalla`; v1.7 `eliminar_archivos`.
-pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo", "ver_pantalla", "eliminar_archivos"];
+/// v1.4 añade `delegar_desarrollo`; v1.6 `ver_pantalla`; v1.7 `eliminar_archivos`; v1.8 `reunion_iniciar`/`reunion_terminar`.
+pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo", "ver_pantalla", "eliminar_archivos",
+                            "reunion_iniciar", "reunion_terminar"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
@@ -558,6 +561,165 @@ pub fn normalizar_resultado_eliminar(d: &Value) -> Result<Value, String> {
     serde_json::to_value(ResultadoEliminar::desde(d, "archivos.eliminar.responder")?).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// v1.8 — Acompañante de reuniones (contrato app-v1 §v1.8): transcripción en vivo, notas, consejos y acta.
+// ---------------------------------------------------------------------------------------------------------------
+/// Hablantes de `reunion.transcripcion` («tu» = micrófono, «otros» = audio del sistema).
+pub const HABLANTES_REUNION: &[&str] = &["tu", "otros"];
+/// Tipos de `reunion.consejo`.
+pub const TIPOS_CONSEJO: &[&str] = &["pregunta", "riesgo", "aclarar", "dato", "compromiso"];
+/// Tope del título de una reunión (caracteres), igual que el backend.
+pub const MAX_TITULO_REUNION: usize = 120;
+/// Tope de un trozo de transcripción y de las notas que la UI acepta.
+pub const MAX_SEGMENTO: usize = 4000;
+pub const MAX_NOTAS: usize = 60_000;
+/// Identificador corto del backend (`r-…`, `s-…`, `c-…`): no vacío, ≤ 64, solo `[A-Za-z0-9_.-]`.
+pub fn id_corto(s: &str) -> bool { !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) }
+fn d_id(d: &Value, k: &str, c: &str) -> Result<String, String> {
+    let v = d_txt(d, k, c)?;
+    if !id_corto(v) { return Err(format!("{c} {k} inválido")); }
+    Ok(v.into())
+}
+fn d_num(d: &Value, k: &str, c: &str) -> Result<f64, String> {
+    d.get(k).and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).ok_or(format!("{c} sin {k} (número >= 0)"))
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FuentesReunion { pub mic: bool, pub sistema: bool }
+/// `reunion.estado` (evento y `resp` de `reunion.estado`). Sin reunión basta `{"activa": false}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EstadoReunion {
+    #[serde(skip_serializing_if = "Option::is_none")] pub reunion_id: Option<String>,
+    pub activa: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] pub titulo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub inicio_ts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub fuentes: Option<FuentesReunion>,
+    pub aviso_consentimiento: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] pub motivo_sistema: Option<String>,
+}
+impl EstadoReunion {
+    /// Con `activa:true` exige `reunion_id`, `inicio_ts` > 0 y `fuentes {mic, sistema}`; el título (≤ 120) es opcional
+    /// (la UI pone «Reunión»). `motivo_sistema` solo se acepta como texto corto (la UI explica `sin_monitor`/`monitor_caido`).
+    pub fn desde(d: &Value) -> Result<EstadoReunion, String> {
+        let c = "reunion.estado";
+        if !d.is_object() { return Err(format!("{c} sin datos")); }
+        let activa = d.get("activa").and_then(|v| v.as_bool()).ok_or(format!("{c} sin activa (bool)"))?;
+        let reunion_id = match d.get("reunion_id") { None | Some(Value::Null) => None, Some(_) => Some(d_id(d, "reunion_id", c)?) };
+        let titulo = d_opt_txt(d, "titulo", c)?.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if titulo.as_ref().is_some_and(|t| t.chars().count() > MAX_TITULO_REUNION) { return Err(format!("{c} titulo de más de {MAX_TITULO_REUNION} caracteres")); }
+        let inicio_ts = match d.get("inicio_ts") { None | Some(Value::Null) => None, Some(_) => Some(d_num(d, "inicio_ts", c)?) };
+        let fuentes = match d.get("fuentes") {
+            None | Some(Value::Null) => None,
+            Some(f) => Some(FuentesReunion { mic: f.get("mic").and_then(|v| v.as_bool()).ok_or(format!("{c} fuentes sin mic (bool)"))?,
+                                             sistema: f.get("sistema").and_then(|v| v.as_bool()).ok_or(format!("{c} fuentes sin sistema (bool)"))? }),
+        };
+        let aviso_consentimiento = match d.get("aviso_consentimiento") { None | Some(Value::Null) => false,
+            Some(v) => v.as_bool().ok_or(format!("{c} aviso_consentimiento no es bool"))? };
+        let motivo_sistema = d_opt_txt(d, "motivo_sistema", c)?.filter(|m| !m.is_empty()).map(|m| m.chars().take(40).collect::<String>());
+        if activa {
+            if reunion_id.is_none() { return Err(format!("{c} activa sin reunion_id")); }
+            if !inicio_ts.is_some_and(|t| t > 0.0) { return Err(format!("{c} activa sin inicio_ts (> 0)")); }
+            if fuentes.is_none() { return Err(format!("{c} activa sin fuentes")); }
+        }
+        Ok(EstadoReunion { reunion_id, activa, titulo, inicio_ts, fuentes, aviso_consentimiento, motivo_sistema })
+    }
+}
+/// `reunion.transcripcion`: un trozo transcrito de «tu» (micrófono) o de «otros» (audio del sistema).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SegmentoReunion { pub reunion_id: String, pub seg_id: String, pub hablante: String, pub texto: String, pub t_ini: f64, pub t_fin: f64 }
+impl SegmentoReunion {
+    pub fn desde(d: &Value) -> Result<SegmentoReunion, String> {
+        let c = "reunion.transcripcion";
+        let hablante = d_txt(d, "hablante", c)?;
+        if !HABLANTES_REUNION.contains(&hablante) { return Err(format!("{c} hablante inválido {hablante}")); }
+        let texto = d_txt_lleno(d, "texto", c, MAX_SEGMENTO)?.trim().to_string();
+        let (t_ini, t_fin) = (d_num(d, "t_ini", c)?, d_num(d, "t_fin", c)?);
+        if t_fin < t_ini { return Err(format!("{c} t_fin < t_ini")); }
+        Ok(SegmentoReunion { reunion_id: d_id(d, "reunion_id", c)?, seg_id: d_id(d, "seg_id", c)?, hablante: hablante.into(), texto, t_ini, t_fin })
+    }
+}
+/// `reunion.notas` (evento y `resp` de `reunion.notas`): markdown completo que sustituye al anterior.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NotasReunion { pub reunion_id: String, pub markdown: String, pub ts: f64 }
+impl NotasReunion {
+    pub fn desde(d: &Value) -> Result<NotasReunion, String> {
+        let c = "reunion.notas";
+        let markdown = d_txt(d, "markdown", c)?;
+        if markdown.chars().count() > MAX_NOTAS { return Err(format!("{c} markdown de más de {MAX_NOTAS} caracteres")); }
+        Ok(NotasReunion { reunion_id: d_id(d, "reunion_id", c)?, markdown: markdown.into(), ts: d_num(d, "ts", c)? })
+    }
+}
+/// `reunion.consejo`: consejo breve y accionable (prioridad 1 = la más alta).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConsejoReunion { pub reunion_id: String, pub consejo_id: String, pub tipo: String, pub texto: String, pub prioridad: u64 }
+impl ConsejoReunion {
+    pub fn desde(d: &Value) -> Result<ConsejoReunion, String> {
+        let c = "reunion.consejo";
+        let tipo = d_txt(d, "tipo", c)?;
+        if !TIPOS_CONSEJO.contains(&tipo) { return Err(format!("{c} tipo inválido {tipo}")); }
+        let texto = d_txt_lleno(d, "texto", c, 500)?.trim().to_string();
+        let prioridad = d.get("prioridad").and_then(|v| v.as_u64()).filter(|p| (1..=3).contains(p)).ok_or(format!("{c} sin prioridad (entero 1..3)"))?;
+        Ok(ConsejoReunion { reunion_id: d_id(d, "reunion_id", c)?, consejo_id: d_id(d, "consejo_id", c)?, tipo: tipo.into(), texto, prioridad })
+    }
+}
+/// `reunion.fin`: acta escrita (`acta_ruta` vacía si no se pudo escribir), duración y nº de segmentos.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FinReunion { pub reunion_id: String, pub acta_ruta: String, pub duracion_s: f64, pub n_segmentos: u64,
+                        #[serde(skip_serializing_if = "Option::is_none")] pub motivo: Option<String> }
+/// Ruta del acta: vacía (no se pudo escribir) o mostrable (absoluta o `~/`, sin `..`).
+pub fn acta_valida(r: &str) -> bool { r.is_empty() || ruta_mostrable(r) }
+impl FinReunion {
+    pub fn desde(d: &Value) -> Result<FinReunion, String> {
+        let c = "reunion.fin";
+        let acta_ruta = d_txt(d, "acta_ruta", c)?.trim();
+        if !acta_valida(acta_ruta) { return Err(format!("{c} acta_ruta inválida")); }
+        let n_segmentos = d.get("n_segmentos").and_then(|v| v.as_u64()).ok_or(format!("{c} sin n_segmentos (entero >= 0)"))?;
+        let motivo = d_opt_txt(d, "motivo", c)?.filter(|m| !m.is_empty()).map(|m| m.chars().take(40).collect::<String>());
+        Ok(FinReunion { reunion_id: d_id(d, "reunion_id", c)?, acta_ruta: acta_ruta.into(), duracion_s: d_num(d, "duracion_s", c)?, n_segmentos, motivo })
+    }
+}
+/// Eventos `reunion.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reunion {
+    Estado(EstadoReunion),
+    Transcripcion(SegmentoReunion),
+    Notas(NotasReunion),
+    Consejo(ConsejoReunion),
+    Fin(FinReunion),
+}
+impl Reunion {
+    /// Valida e interpreta un `reunion.*` del contrato; `Ok(None)` si es otro (versiones futuras).
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<Reunion>, String> {
+        Ok(Some(match nombre {
+            "reunion.estado" => Reunion::Estado(EstadoReunion::desde(d)?),
+            "reunion.transcripcion" => Reunion::Transcripcion(SegmentoReunion::desde(d)?),
+            "reunion.notas" => Reunion::Notas(NotasReunion::desde(d)?),
+            "reunion.consejo" => Reunion::Consejo(ConsejoReunion::desde(d)?),
+            "reunion.fin" => Reunion::Fin(FinReunion::desde(d)?),
+            _ => return Ok(None),
+        }))
+    }
+    pub fn desde(s: &Sobre) -> Option<Reunion> {
+        if s.tipo != "evento" { return None; }
+        Reunion::validar(&s.nombre, &s.datos).ok().flatten()
+    }
+}
+/// Datos de `reunion.iniciar` que manda la webview: solo `titulo` (espacios normalizados, ≤ 120); vacío → `{}`.
+pub fn validar_iniciar_reunion(d: &Value) -> Result<Value, String> {
+    let c = "reunion.iniciar";
+    let t = d_opt_txt(d, "titulo", c)?.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    if t.chars().count() > MAX_TITULO_REUNION { return Err(format!("{c} titulo de más de {MAX_TITULO_REUNION} caracteres")); }
+    if t.chars().any(char::is_control) { return Err(format!("{c} titulo con caracteres de control")); }
+    Ok(if t.is_empty() { json!({}) } else { json!({"titulo": t}) })
+}
+/// `resp` de `reunion.iniciar` → `{reunion_id}` validado.
+pub fn normalizar_inicio_reunion(d: &Value) -> Result<Value, String> { Ok(json!({"reunion_id": d_id(d, "reunion_id", "reunion.iniciar")?})) }
+/// `resp` de `reunion.terminar` → `{acta_ruta}` (vacía si no se pudo escribir).
+pub fn normalizar_terminar_reunion(d: &Value) -> Result<Value, String> {
+    let r = d_opt_txt(d, "acta_ruta", "reunion.terminar")?.unwrap_or("").trim();
+    if !acta_valida(r) { return Err("reunion.terminar acta_ruta inválida".into()); }
+    Ok(json!({"acta_ruta": r}))
+}
+
 /// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1; v1.1 añade `rechazado`).
 pub const RESULTADOS_TURNO: &[&str] = &["ok", "vacio", "cancelado", "error", "rechazado"];
 /// Motivos de repetición de `enrolamiento.frase` (contrato app-v1 §v1.1).
@@ -758,7 +920,7 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -851,6 +1013,8 @@ pub enum Aviso {
     Delegacion(Delegacion),
     /// v1.7: solicitud o fin de una eliminación (a la Papelera) con confirmación.
     Archivos(Archivos),
+    /// v1.8: estado, transcripción, notas, consejo o fin de una reunión.
+    Reunion(Reunion),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -893,7 +1057,8 @@ impl SesionF1 {
                     _ => if let Some(t) = Turno::desde(s) { out.push(Aviso::Turno(t)) }
                          else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) }
                          else if let Some(e) = Delegacion::desde(s) { out.push(Aviso::Delegacion(e)) }
-                         else if let Some(e) = Archivos::desde(s) { out.push(Aviso::Archivos(e)) },
+                         else if let Some(e) = Archivos::desde(s) { out.push(Aviso::Archivos(e)) }
+                         else if let Some(e) = Reunion::desde(s) { out.push(Aviso::Reunion(e)) },
                 }
             }
             _ => {}
@@ -967,7 +1132,30 @@ pub struct Sim { seq: u64, t0: u64, n: u64, estado: String, grabando: bool, turn
                  /// v1.4: delegaciones a Claude Code simuladas
                  deleg: DelegSim,
                  /// v1.7: solicitud de eliminación pendiente de confirmar y contador
-                 elim: Option<ElimPendSim>, n_elim: u64 }
+                 elim: Option<ElimPendSim>, n_elim: u64,
+                 /// v1.8: reunión simulada en curso (sus eventos van en la cola de la delegación)
+                 reu: Option<ReuSim>, n_reu: u64 }
+
+/// Inserta en una cola ordenada por tiempo (la reunión comparte cola con la delegación y pueden solaparse).
+fn encolar(c: &mut VecDeque<(u64, &'static str, Value)>, t: u64, n: &'static str, d: Value) {
+    let i = c.iter().position(|(tt, _, _)| *tt > t).unwrap_or(c.len());
+    c.insert(i, (t, n, d));
+}
+/// Reunión simulada (v1.8).
+struct ReuSim { id: String, titulo: String, inicio_ts: f64, t0: u64, n_seg: u64, notas: String }
+/// Guion de la reunión simulada: (segundo, hablante, texto). El bus falso usa uno equivalente (~2 min).
+pub const GUION_REUNION: &[(u64, &str, &str)] = &[
+    (2, "otros", "Bueno, empecemos. La idea hoy es cerrar la fecha del lanzamiento del módulo de pagos."),
+    (6, "tu", "Perfecto. Por mi lado el backend está listo, falta la integración con la pasarela."),
+    (11, "otros", "¿Y las pruebas con el banco? La semana pasada quedaron pendientes."),
+    (16, "tu", "Las corrimos el lunes; fallaron dos casos de reembolso parcial."),
+    (21, "otros", "Entonces no podemos salir el quince. Propongo el veintidós."),
+    (26, "tu", "El veintidós me parece bien si alguien se encarga de los reembolsos esta semana."),
+    (32, "otros", "Lo puede ver Carla, pero hay que confirmarlo con ella."),
+    (38, "tu", "Vale. ¿El presupuesto de la campaña sigue siendo el mismo?"),
+    (44, "otros", "Sí, aunque marketing pidió un diez por ciento más para redes."),
+    (50, "tu", "Necesito el desglose antes de aprobar eso."),
+];
 
 /// Solicitud de eliminación pendiente de confirmar (simulador, v1.7).
 struct ElimPendSim { id: String, nonce: String, caduca_ts: f64, archivos: Vec<Value> }
@@ -1092,7 +1280,7 @@ impl Sim {
     pub fn new() -> Self {
         let mut s = Self { seq: 0, t0: mono_ns(), n: 0, estado: "inactivo".into(), grabando: false, turno: None, n_ptt: 0,
                            cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default(), grafo: grafo_ejemplo(),
-                           deleg: DelegSim::default(), elim: None, n_elim: 0 };
+                           deleg: DelegSim::default(), elim: None, n_elim: 0, reu: None, n_reu: 0 };
         let t = s.t0 + 1500 * MS;
         s.demo(t);
         s
@@ -1124,13 +1312,16 @@ impl Sim {
         self.hablar(t + 900 * MS, id, oraciones, completo);
     }
     fn hablar(&mut self, mut t: u64, id: &str, oraciones: &[&str], completo: Option<&str>) {
-        self.prog(t, "estado.cambio", json!({"estado":"hablando","modo":"ptt","motivo":"sim"}));
+        // v1.8: durante una reunión Jarvis no habla: la respuesta va solo a pantalla (`hablada:false`, sin TTS)
+        let silencio = self.reu.is_some();
+        if !silencio { self.prog(t, "estado.cambio", json!({"estado":"hablando","modo":"ptt","motivo":"sim"})); }
         for (i, o) in oraciones.iter().enumerate() {
-            self.prog(t, "turno.oracion", json!({"turno_id":id,"idx":i,"texto":o}));
+            self.prog(t, "turno.oracion", if silencio { json!({"turno_id":id,"idx":i,"texto":o,"hablada":false}) } else { json!({"turno_id":id,"idx":i,"texto":o}) });
             t += (600 + 28 * o.chars().count() as u64) * MS;
         }
-        let hablado = oraciones.join(" ");
-        self.prog(t, "turno.respuesta", json!({"turno_id":id,"texto_completo":completo.unwrap_or(&hablado),"hablado":hablado}));
+        let hablado = if silencio { String::new() } else { oraciones.join(" ") };
+        let todo = oraciones.join(" ");
+        self.prog(t, "turno.respuesta", json!({"turno_id":id,"texto_completo":completo.unwrap_or(&todo),"hablado":hablado}));
         self.prog(t, "turno.fin", json!({"turno_id":id,"resultado":"ok"}));
         self.prog(t, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
     }
@@ -1355,6 +1546,40 @@ _Modo simulado: no se tocó ningún archivo._"));
         }
         extra
     }
+    fn estado_reunion(&self) -> Value {
+        match &self.reu {
+            None => json!({"activa": false}),
+            Some(r) => json!({"reunion_id":r.id,"activa":true,"titulo":r.titulo,"inicio_ts":r.inicio_ts,
+                              "fuentes":{"mic":true,"sistema":true},"aviso_consentimiento":true}),
+        }
+    }
+    /// v1.8: arranca la reunión simulada (guion de ~1 min en la cola de la delegación: transcripción, notas y consejos).
+    fn iniciar_reunion(&mut self, titulo: Option<&str>) -> String {
+        let ahora = mono_ns();
+        self.n_reu += 1;
+        let id = format!("r-{:06x}", 0xa10000 + self.n_reu);
+        let titulo = titulo.map(String::from).unwrap_or_else(|| "Lanzamiento del módulo de pagos".into());
+        self.reu = Some(ReuSim { id: id.clone(), titulo, inicio_ts: ahora_ts(), t0: ahora, n_seg: 0, notas: String::new() });
+        let est = self.estado_reunion();
+        let c = &mut self.deleg.cola;
+        encolar(c, ahora, "reunion.estado", est);
+        for (k, (seg, quien, texto)) in GUION_REUNION.iter().enumerate() {
+            let dur = 1.5 + texto.chars().count() as f64 * 0.04;
+            encolar(c, ahora + seg * 1000 * MS, "reunion.transcripcion", json!({"reunion_id":id,"seg_id":format!("s-{}", k + 1),
+                "hablante":quien,"texto":texto,"t_ini":*seg as f64,"t_fin":*seg as f64 + dur}));
+        }
+        let notas = [(24, "## Temas\n- Fecha de lanzamiento del módulo de pagos\n\n## Preguntas abiertas\n- ¿Se corrigen los reembolsos parciales a tiempo?"),
+                     (52, "## Temas\n- Fecha de lanzamiento del módulo de pagos\n- Presupuesto de la campaña\n\n## Decisiones\n- Lanzamiento el **22** (no el 15)\n\n## Tareas\n- [ ] Carla — corregir reembolsos parciales — esta semana *(por confirmar)*\n- [ ] Marketing — enviar el desglose del +10 %\n\n## Preguntas abiertas\n- ¿Se aprueba el 10 % extra para redes?")];
+        for (seg, md) in notas { encolar(c, ahora + seg * 1000 * MS, "reunion.notas", json!({"reunion_id":id,"markdown":md,"ts":0.0})); }
+        let consejos = [(18, "pregunta", "Pregunta qué casos de reembolso parcial fallaron y quién los revisa.", 2),
+                        (34, "compromiso", "La corrección de reembolsos no tiene dueño confirmado: confírmalo con Carla antes de cerrar.", 1),
+                        (47, "dato", "Falta el desglose del 10 % extra de marketing.", 3),
+                        (55, "riesgo", "El 22 depende de que las pruebas con el banco pasen esta semana.", 2)];
+        for (k, (seg, tipo, texto, p)) in consejos.iter().enumerate() {
+            encolar(c, ahora + seg * 1000 * MS, "reunion.consejo", json!({"reunion_id":id,"consejo_id":format!("c-{}", k + 1),"tipo":tipo,"texto":texto,"prioridad":p}));
+        }
+        id
+    }
     fn ocupado(&self) -> bool { !self.cola.is_empty() || (self.estado != "inactivo" && !self.grabando) }
     fn nuevo_turno(&mut self) -> String { self.n += 1; let id = format!("t-{}", self.n); self.turno = Some(id.clone()); id }
     /// Comandos de la webview en modo simulado. Errores como `"<codigo>: <mensaje>"`.
@@ -1525,6 +1750,26 @@ _Modo simulado: no se tocó ningún archivo._"));
                     Ok(json!({"grabando": true}))
                 }
             }
+            // v1.8 — acompañante de reuniones
+            "reunion.iniciar" => {
+                let d = validar_iniciar_reunion(datos).map_err(|e| format!("invalido: {e}"))?;
+                if self.reu.is_some() { return Err("ocupado: ya hay una reunión en curso".into()); }
+                Ok(json!({"reunion_id": self.iniciar_reunion(d["titulo"].as_str())}))
+            }
+            "reunion.terminar" => {
+                let r = self.reu.take().ok_or("invalido: no hay ninguna reunión en curso")?;
+                self.deleg.cola.retain(|(_, n, _)| !n.starts_with("reunion."));
+                let ruta = format!("~/Documentos/Jarvis/Reuniones/{}-{}.md", sello_local(), slug_de(&r.titulo));
+                let dur = ((ahora - r.t0) / MS) as f64 / 1000.0;
+                encolar(&mut self.deleg.cola, ahora + 600 * MS, "reunion.fin", json!({"reunion_id":r.id,"acta_ruta":ruta,"duracion_s":dur,"n_segmentos":r.n_seg,"motivo":"usuario"}));
+                encolar(&mut self.deleg.cola, ahora + 650 * MS, "reunion.estado", json!({"activa":false}));
+                Ok(json!({"acta_ruta": ruta}))
+            }
+            "reunion.estado" => Ok(self.estado_reunion()),
+            "reunion.notas" => {
+                let r = self.reu.as_ref().ok_or("invalido: no hay ninguna reunión en curso")?;
+                Ok(json!({"reunion_id":r.id,"markdown":r.notas,"ts":ahora_ts()}))
+            }
             "turno.cancelar" => {
                 let activo = self.ocupado() || self.grabando;
                 if activo {
@@ -1550,7 +1795,11 @@ _Modo simulado: no se tocó ningún archivo._"));
         }
         // v1.4: la delegación tiene su propia cola (no la corta turno.cancelar ni bloquea la conversación)
         while self.deleg.cola.front().is_some_and(|(tt, _, _)| *tt <= ahora) {
-            let (_, nombre, datos) = self.deleg.cola.pop_front().unwrap();
+            let (_, nombre, mut datos) = self.deleg.cola.pop_front().unwrap();
+            if let Some(r) = self.reu.as_mut() {
+                if nombre == "reunion.transcripcion" { r.n_seg += 1; }
+                if nombre == "reunion.notas" { r.notas = datos["markdown"].as_str().unwrap_or("").into(); datos["ts"] = json!(ahora_ts()); }
+            }
             let extra = self.al_emitir_deleg(nombre, &datos);
             out.push(self.sobre(nombre, datos));
             for (n, d) in extra { out.push(self.sobre(n, d)); }
@@ -1723,6 +1972,119 @@ mod tests {
         let m = s.tick();
         for x in &m { parse_linea(&x.to_string()).unwrap_or_else(|e| panic!("{x}: {e}")); }
         m.into_iter().filter(|x| x["nombre"] != "tts.envelope").collect()
+    }
+    // ---------- v1.8: acompañante de reuniones ----------
+    fn est_reu() -> Value { json!({"reunion_id":"r-a1b2c3","activa":true,"titulo":"Pagos","inicio_ts":1760380000.5,
+                                   "fuentes":{"mic":true,"sistema":false},"aviso_consentimiento":true,"motivo_sistema":"sin_monitor"}) }
+    fn seg_reu() -> Value { json!({"reunion_id":"r-a1b2c3","seg_id":"s-1","hablante":"otros","texto":"Empecemos.","t_ini":1.0,"t_fin":3.5}) }
+    fn cons_reu() -> Value { json!({"reunion_id":"r-a1b2c3","consejo_id":"c-1","tipo":"riesgo","texto":"Falta dueño.","prioridad":1}) }
+    fn fin_reu() -> Value { json!({"reunion_id":"r-a1b2c3","acta_ruta":"~/Documentos/Jarvis/Reuniones/2026-10-13-1530-pagos.md","duracion_s":125.4,"n_segmentos":24,"motivo":"usuario"}) }
+    #[test]
+    fn reunion_eventos_parsean() {
+        let mut ses = SesionF1::default();
+        let s = parse_linea(&ev("reunion.estado", est_reu())).unwrap();
+        let Some(Aviso::Reunion(Reunion::Estado(e))) = ses.procesar(&s).pop() else { panic!("sin estado") };
+        assert!(e.activa && e.aviso_consentimiento && e.fuentes == Some(FuentesReunion { mic: true, sistema: false }));
+        assert_eq!(e.motivo_sistema.as_deref(), Some("sin_monitor"));
+        // sin reunión basta {"activa": false}
+        let s = parse_linea(&ev("reunion.estado", json!({"activa":false}))).unwrap();
+        let Some(Aviso::Reunion(Reunion::Estado(e))) = ses.procesar(&s).pop() else { panic!() };
+        assert!(!e.activa && e.reunion_id.is_none() && !e.aviso_consentimiento);
+        let s = parse_linea(&ev("reunion.transcripcion", seg_reu())).unwrap();
+        assert!(matches!(ses.procesar(&s).pop(), Some(Aviso::Reunion(Reunion::Transcripcion(t))) if t.hablante == "otros" && t.seg_id == "s-1"));
+        let s = parse_linea(&ev("reunion.notas", json!({"reunion_id":"r-a1b2c3","markdown":"## Temas\n- Pagos","ts":1760380100.0}))).unwrap();
+        assert!(matches!(ses.procesar(&s).pop(), Some(Aviso::Reunion(Reunion::Notas(n))) if n.markdown.starts_with("## Temas")));
+        let s = parse_linea(&ev("reunion.consejo", cons_reu())).unwrap();
+        assert!(matches!(ses.procesar(&s).pop(), Some(Aviso::Reunion(Reunion::Consejo(c))) if c.prioridad == 1 && c.tipo == "riesgo"));
+        let s = parse_linea(&ev("reunion.fin", fin_reu())).unwrap();
+        assert!(matches!(ses.procesar(&s).pop(), Some(Aviso::Reunion(Reunion::Fin(f))) if f.n_segmentos == 24 && f.motivo.as_deref() == Some("usuario")));
+        // acta vacía = no se pudo escribir (válido)
+        let mut f = fin_reu(); f["acta_ruta"] = json!("");
+        assert!(parse_linea(&ev("reunion.fin", f)).is_ok());
+        // hola se suscribe a reunion.*
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        assert!(v["datos"]["suscribir"].as_array().unwrap().iter().any(|x| x == "reunion.*"));
+        assert!(VIAS.contains(&"reunion_iniciar") && VIAS.contains(&"reunion_terminar"));
+    }
+    #[test]
+    fn reunion_eventos_invalidos() {
+        let con = |n: &str, base: Value, k: &str, v: Value| { let mut d = base; if v.is_null() { d.as_object_mut().unwrap().remove(k); } else { d[k] = v; } ev(n, d) };
+        let malos = [
+            con("reunion.estado", est_reu(), "reunion_id", Value::Null), con("reunion.estado", est_reu(), "inicio_ts", json!(0)),
+            con("reunion.estado", est_reu(), "fuentes", json!({"mic":true})), con("reunion.estado", est_reu(), "activa", json!("si")),
+            con("reunion.estado", est_reu(), "titulo", json!("x".repeat(121))), con("reunion.estado", est_reu(), "reunion_id", json!("r 1/../x")),
+            con("reunion.estado", est_reu(), "aviso_consentimiento", json!("true")),
+            con("reunion.transcripcion", seg_reu(), "hablante", json!("jarvis")), con("reunion.transcripcion", seg_reu(), "texto", json!("  ")),
+            con("reunion.transcripcion", seg_reu(), "t_fin", json!(0.5)), con("reunion.transcripcion", seg_reu(), "t_ini", json!(-1)),
+            con("reunion.transcripcion", seg_reu(), "seg_id", Value::Null), con("reunion.transcripcion", seg_reu(), "texto", json!("a".repeat(4001))),
+            ev("reunion.notas", json!({"reunion_id":"r-a1b2c3","markdown":3,"ts":1.0})), ev("reunion.notas", json!({"reunion_id":"r-a1b2c3","markdown":"x"})),
+            con("reunion.consejo", cons_reu(), "tipo", json!("chiste")), con("reunion.consejo", cons_reu(), "prioridad", json!(0)),
+            con("reunion.consejo", cons_reu(), "prioridad", json!(4)), con("reunion.consejo", cons_reu(), "prioridad", json!(1.5)),
+            con("reunion.consejo", cons_reu(), "texto", json!("")), con("reunion.consejo", cons_reu(), "consejo_id", Value::Null),
+            con("reunion.fin", fin_reu(), "acta_ruta", json!("Documentos/acta.md")), con("reunion.fin", fin_reu(), "acta_ruta", json!("~/../etc/passwd")),
+            con("reunion.fin", fin_reu(), "n_segmentos", json!(-3)), con("reunion.fin", fin_reu(), "duracion_s", json!(-1)),
+            con("reunion.fin", fin_reu(), "acta_ruta", Value::Null),
+        ];
+        for l in malos { assert!(parse_linea(&l).is_err(), "debía rechazarse: {l}"); }
+        // un reunion.* desconocido (versión futura) no se rechaza
+        assert!(parse_linea(&ev("reunion.algo_nuevo", json!({"x":1}))).is_ok());
+    }
+    #[test]
+    fn reunion_comandos_filtrados() {
+        assert_eq!(validar_iniciar_reunion(&json!({"titulo":"  Revisión   de pagos ","extra":"no sale"})).unwrap(), json!({"titulo":"Revisión de pagos"}));
+        assert_eq!(validar_iniciar_reunion(&json!({"titulo":"   "})).unwrap(), json!({}));
+        assert_eq!(validar_iniciar_reunion(&json!({})).unwrap(), json!({}));
+        assert!(validar_iniciar_reunion(&json!({"titulo":"x".repeat(121)})).is_err());
+        assert!(validar_iniciar_reunion(&json!({"titulo":5})).is_err());
+        assert_eq!(normalizar_inicio_reunion(&json!({"reunion_id":"r-00ff11","otro":1})).unwrap(), json!({"reunion_id":"r-00ff11"}));
+        assert!(normalizar_inicio_reunion(&json!({})).is_err());
+        assert_eq!(normalizar_terminar_reunion(&json!({"acta_ruta":"/home/j/Documentos/Jarvis/Reuniones/a.md"})).unwrap()["acta_ruta"], "/home/j/Documentos/Jarvis/Reuniones/a.md");
+        assert_eq!(normalizar_terminar_reunion(&json!({"acta_ruta":""})).unwrap(), json!({"acta_ruta":""}));
+        assert!(normalizar_terminar_reunion(&json!({"acta_ruta":"relativa.md"})).is_err());
+        let e = serde_json::to_value(EstadoReunion::desde(&json!({"activa":false})).unwrap()).unwrap();
+        assert_eq!(e, json!({"activa":false,"aviso_consentimiento":false}));
+        assert!(EstadoReunion::desde(&json!({"activa":true})).is_err());
+    }
+    #[test]
+    fn sim_reunion() {
+        let mut s = Sim::new(); s.cola.clear();
+        assert!(s.cmd("reunion.terminar", &json!({})).unwrap_err().starts_with("invalido"));
+        assert_eq!(s.cmd("reunion.estado", &json!({})).unwrap(), json!({"activa":false}));
+        let id = s.cmd("reunion.iniciar", &json!({"titulo":"Pagos"})).unwrap()["reunion_id"].as_str().unwrap().to_string();
+        assert!(id_corto(&id) && id.starts_with("r-"));
+        assert!(s.cmd("reunion.iniciar", &json!({})).unwrap_err().starts_with("ocupado"));
+        let e = s.cmd("reunion.estado", &json!({})).unwrap();
+        assert!(e["activa"] == true && e["aviso_consentimiento"] == true && EstadoReunion::desde(&e).is_ok());
+        // todo el guion es válido y está ordenado en el tiempo
+        let ts: Vec<u64> = s.deleg.cola.iter().map(|x| x.0).collect();
+        assert!(ts.windows(2).all(|w| w[0] <= w[1]), "la cola debe quedar ordenada");
+        for e in s.deleg.cola.iter_mut() { e.0 = 0; }
+        let m: Vec<Value> = s.tick().into_iter().filter(|x| x["nombre"] != "tts.envelope").collect();
+        for x in &m { parse_linea(&x.to_string()).unwrap_or_else(|e| panic!("{x}: {e}")); }
+        let n = |k: &str| m.iter().filter(|x| x["nombre"] == k).count();
+        assert_eq!((n("reunion.estado"), n("reunion.transcripcion"), n("reunion.notas"), n("reunion.consejo")), (1, GUION_REUNION.len(), 2, 4));
+        assert!(m.iter().any(|x| x["nombre"] == "reunion.consejo" && x["datos"]["prioridad"] == 1));
+        assert!(m.iter().filter(|x| x["nombre"] == "reunion.transcripcion").any(|x| x["datos"]["hablante"] == "tu"));
+        assert!(s.cmd("reunion.notas", &json!({})).unwrap()["markdown"].as_str().unwrap().contains("Decisiones"));
+        // una pregunta durante la reunión: respuesta solo en pantalla (hablada:false, sin «hablando» ni envelope)
+        s.cmd("texto.enviar", &json!({"texto":"¿qué dijimos del presupuesto?"})).unwrap();
+        let t = vaciar(&mut s);
+        assert!(t.iter().filter(|x| x["nombre"] == "turno.oracion").all(|x| x["datos"]["hablada"] == false));
+        assert!(!t.iter().any(|x| x["nombre"] == "estado.cambio" && x["datos"]["estado"] == "hablando"));
+        // terminar: acta + fin con los segmentos emitidos + estado inactivo
+        let r = s.cmd("reunion.terminar", &json!({})).unwrap();
+        let ruta = r["acta_ruta"].as_str().unwrap().to_string();
+        assert!(ruta.starts_with("~/Documentos/Jarvis/Reuniones/") && ruta.ends_with("-pagos.md"), "{ruta}");
+        for e in s.deleg.cola.iter_mut() { e.0 = 0; }
+        let f: Vec<Value> = s.tick();
+        let fin = f.iter().find(|x| x["nombre"] == "reunion.fin").expect("reunion.fin");
+        assert_eq!((fin["datos"]["acta_ruta"].as_str().unwrap(), fin["datos"]["n_segmentos"].as_u64().unwrap()), (ruta.as_str(), GUION_REUNION.len() as u64));
+        assert!(f.iter().any(|x| x["nombre"] == "reunion.estado" && x["datos"]["activa"] == false));
+        assert_eq!(s.cmd("reunion.estado", &json!({})).unwrap(), json!({"activa":false}));
+        // al terminar antes de tiempo no quedan eventos del guion en la cola
+        s.cmd("reunion.iniciar", &json!({})).unwrap();
+        s.cmd("reunion.terminar", &json!({})).unwrap();
+        assert!(s.deleg.cola.iter().all(|(_, n, d)| *n == "reunion.fin" || (*n == "reunion.estado" && d["activa"] == false)));
     }
     #[test]
     fn sim_enrolamiento_y_verificacion() {

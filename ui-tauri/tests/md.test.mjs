@@ -53,4 +53,12 @@ assert.equal(buscar(z, (n) => n.className === 'md-link')[0].textContent, 'https:
 assert.ok(z.textContent.includes('*no cursiva*'));
 assert.ok(!etiquetas(z).includes('EM'));
 assert.equal(buscar(z, (n) => (n.className || '').startsWith('md-h'))[0].textContent, 'Título');
+// v1.8: listas de tareas de las notas de reunión («- [ ]» / «- [x]»)
+const tl = renderMarkdown('- [ ] **Carla** — reembolsos\n- [x] Enviar el acta\n- [nota] no es tarea');
+const tareas = buscar(tl, (n) => (n.className || '').startsWith('md-tarea'));
+assert.equal(tareas.length, 2);
+assert.equal(tareas[1].className, 'md-tarea hecha');
+assert.equal(tareas[0].children[0].textContent, '☐');
+assert.ok(tareas[0].textContent.includes('Carla') && !tareas[0].textContent.includes('[ ]'));
+assert.ok(tl.textContent.includes('[nota] no es tarea'));
 console.log('md: OK');

@@ -50,3 +50,25 @@
     font-weight: 400;
     color: rgba(240, 250, 255, 0.94);
 }
+
+/* v1.8 — píldora de la reunión: pequeña, sin orbe, con un punto rojo fijo */
+.jarvis-isla.mini {
+    border-radius: 15px;
+    border-color: rgba(255, 77, 94, 0.42);
+    box-shadow: 0 2px 12px 0 rgba(255, 60, 80, 0.18);
+}
+.jarvis-isla.mini .jarvis-isla-fila {
+    padding: 0 12px 0 12px;
+}
+.jarvis-isla-punto {
+    background-color: #ff4d5e;
+    border-radius: 4px;
+    margin-right: 2px;
+}
+.jarvis-isla-estado.mini {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(240, 250, 255, 0.92);
+    text-shadow: none;
+    font-feature-settings: "tnum";
+}
