@@ -52,6 +52,9 @@ Uso:
 """
 import argparse, asyncio, json, math, os, secrets, signal, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bus_falso_v19 import V19, probar_v19  # noqa: E402  (v1.9: artefactos, preguntas, sistema, estudio y atención)
+
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
 
@@ -290,7 +293,7 @@ class Cliente:
         self.enviar({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": self.seq, "datos": datos})
 
 
-class Jarvis:
+class Jarvis(V19):
     """Estado de un Jarvis de mentira, compartido por todos los clientes."""
 
     FRASES = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
@@ -328,7 +331,7 @@ class Jarvis:
                 "far_estimado": None, "frr_estimado": None, "recomendado_reenrolar": False}
 
     def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo", perfil_v1=False, enrol_v1=False, con_historial=False, caduca=600.0,
-                 escala_reunion=1.0, sin_sistema=False, reunion_auto_fin=False):
+                 escala_reunion=1.0, sin_sistema=False, reunion_auto_fin=False, con_artefactos=False, escala_estudio=1.0, atencion_tras=0.0):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -345,6 +348,8 @@ class Jarvis:
         # v1.8: reunión en curso (dict) y su tarea asyncio con el guion
         self.reu, self.reu_tarea, self.n_reu = None, None, 0
         self.escala_reunion, self.sin_sistema, self.reunion_auto_fin = escala_reunion, sin_sistema, reunion_auto_fin
+        self.iniciar_v19(con_artefactos=con_artefactos, escala_estudio=escala_estudio)
+        self.atencion_tras = atencion_tras
         if con_historial:
             self.historial = historial_ejemplo()
             for e in self.historial:
@@ -552,6 +557,8 @@ class Jarvis:
         fin = {"delegacion_id": did, "resultado": resultado, "resumen": resumen, "rama": e["rama"], "ruta": e["destino"]["ruta"],
                "commits": commits, "archivos_cambiados": archivos, "duracion_s": round(dur, 1)}
         self.pub("delegacion.fin", fin)
+        if resultado == "ok":   # v1.9: la delegación dejó una página (dist/index.html) → artefacto de Claude Code
+            self.artefacto_delegacion(e["titulo"])
         h = {"delegacion_id": did, "fecha": round(time.time(), 3), "titulo": e["titulo"], "destino": e["destino"], "rama": e["rama"],
              "resultado": resultado, "resumen": resumen, "commits": commits}
         self.historial.append(h)
@@ -629,7 +636,9 @@ class Jarvis:
             self.set_estado("pensando")
             self.pub("turno.intencion", {"turno_id": tid, "via": "delegar_desarrollo"})
             await asyncio.sleep(0.8)
-            self.pub("delegacion.solicitud", self.solicitud(texto))
+            sol = self.solicitud(texto)
+            self.pub("delegacion.solicitud", sol)
+            self.atencion("delegacion.solicitud", sol["solicitud_id"], sol["titulo"])   # v1.9
             frase = "Te dejé la tarea en pantalla para que la revises y confirmes."
             self.set_estado("hablando")
             self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": frase})
@@ -656,7 +665,9 @@ class Jarvis:
             self.set_estado("pensando")
             self.pub("turno.intencion", {"turno_id": tid, "via": "eliminar_archivos"})
             await asyncio.sleep(0.6)
-            self.pub("archivos.eliminar.solicitud", self.solicitud_eliminar(texto))
+            sol = self.solicitud_eliminar(texto)
+            self.pub("archivos.eliminar.solicitud", sol)
+            self.atencion("archivos.eliminar.solicitud", sol["solicitud_id"], f"Mover {len(sol['archivos'])} elementos a la Papelera")   # v1.9
             frase = "Te dejé en pantalla lo que quiero eliminar para que lo confirmes."
             self.set_estado("hablando")
             self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": frase})
@@ -801,6 +812,9 @@ class Jarvis:
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
+        r = self.router_v19(tid, texto)   # v1.9: artefactos, preguntas (y su respuesta), sistema y estudio
+        if r is not None:
+            return r
         if "reunión" in low or "reunion" in low:
             if any(k in low for k in ("termina", "acaba", "cierra", "fin de")):
                 self.log(f"router {tid}: reunion_terminar")
@@ -873,6 +887,9 @@ class Jarvis:
         if nombre == "estado.get":
             return True, self.estado
         r = self.cmd_deleg(nombre, d)
+        if r is not None:
+            return r
+        r = self.cmd_v19(nombre, d)
         if r is not None:
             return r
         if nombre.startswith("reunion."):
@@ -1012,6 +1029,8 @@ class Jarvis:
                     if not d.get("cliente") or not d.get("version"):
                         err("invalido", "hola sin cliente/version"); break
                     c.subs, c.hola = list(d.get("suscribir") or []), True
+                    if self.atencion_tras > 0:   # v1.9: solo la primera vez
+                        asyncio.ensure_future(self.atencion_programada(self.atencion_tras)); self.atencion_tras = 0
                     self.log(f"hola de {d.get('cliente')} {d.get('version')} subs={c.subs}")
                     c.enviar({"v": 1, "tipo": "resp", "nombre": "hola", "ref": ref, "ts": round(time.time(), 6),
                               "datos": {"v": 1, "sesion": self.sesion, "backend": "bus-falso", "estado": self.estado}})
@@ -1081,7 +1100,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*", "artefacto.*", "atencion.*", "sistema.*", "estudio.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -1342,6 +1361,10 @@ async def probar(ruta):
     assert not any(m["nombre"] == "reunion.transcripcion" and m["datos"]["reunion_id"] == rid and m["datos"]["hablante"] == "otros" for m in eventos)
     j.reunion_auto_fin, j.sin_sistema = False, False
 
+    # v1.9 — artefactos, preguntas, sistema, estudio y atención inmediata
+    eventos.clear()
+    await probar_v19(j, cmd, hasta, eventos)
+
     # v1.1 — voz del usuario
     eventos.clear()
     p0 = (await cmd("perfil.estado"))["datos"]
@@ -1434,6 +1457,9 @@ def main():
     ap.add_argument("--escala-reunion", type=float, default=1.0, help="factor de tiempo del guion de la reunión (1 = ~2 min; 0.3 = ~36 s)")
     ap.add_argument("--sin-sistema", action="store_true", help="la reunión arranca sin audio del sistema (motivo_sistema sin_monitor)")
     ap.add_argument("--reunion-auto-fin", action="store_true", help="cierra la reunión al acabar el guion (reunion.fin motivo tope)")
+    ap.add_argument("--con-artefactos", action="store_true", help="v1.9: arranca con 3 artefactos (uno de Claude Code)")
+    ap.add_argument("--atencion-tras", type=float, default=0.0, help="v1.9: S s después del primer cliente, sistema.cambio.solicitud + atencion.requerida sin turno")
+    ap.add_argument("--escala-estudio", type=float, default=1.0, help="v1.9: factor de tiempo del estudio de carpetas (1 = ~60 s)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
     log = lambda m: print(f"[bus_falso] {m}", file=sys.stderr, flush=True)
@@ -1443,7 +1469,9 @@ def main():
                                                                           perfil_v1=a.perfil_v1, enrol_v1=a.enrol_v1,
                                                                           con_historial=a.con_historial, caduca=a.caduca,
                                                                           escala_reunion=a.escala_reunion, sin_sistema=a.sin_sistema,
-                                                                          reunion_auto_fin=a.reunion_auto_fin))
+                                                                          reunion_auto_fin=a.reunion_auto_fin,
+                                                                          con_artefactos=a.con_artefactos, escala_estudio=a.escala_estudio,
+                                                                          atencion_tras=a.atencion_tras))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

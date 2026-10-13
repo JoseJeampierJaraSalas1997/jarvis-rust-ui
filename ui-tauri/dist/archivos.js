@@ -266,6 +266,7 @@ export function iniciarArchivos({cmd, errorLegible, agregar, logEl, log, prueba}
       else if (nombre === 'archivos.eliminar.fin') resultado(d);
     },
     conexion(c) { conectado = c; for (const t of tarjetas.values()) pintar(t); },
+    tarjeta: (id) => tarjetas.get(id)?.el || null,   // v1.9: atención inmediata
     prueba: prueba ? pasoPrueba : null,
   };
 }

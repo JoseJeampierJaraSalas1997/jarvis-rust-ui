@@ -11,10 +11,15 @@ export const TIPOS = {
   sesion:   {nombre: 'Sesión',   plural: 'Sesiones',  col: '#6FA8FF', forma: 'cuadro'},
   proyecto: {nombre: 'Proyecto', plural: 'Proyectos', col: '#B48CFF', forma: 'hex'},
   tarea:    {nombre: 'Tarea',    plural: 'Tareas',    col: '#FF8A5B', forma: 'tri'},   // v1.4: delegaciones a Claude Code
+  // v1.9: lo que aprendió el estudio de carpetas
+  tema:      {nombre: 'Tema',      plural: 'Temas',      col: '#FF6FB5', forma: 'estrella'},
+  persona:   {nombre: 'Persona',   plural: 'Personas',   col: '#9BE36B', forma: 'persona'},
+  documento: {nombre: 'Documento', plural: 'Documentos', col: '#C9D6DF', forma: 'doc'},
 };
-const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea'];
+const NUEVOS_V19 = ['tema', 'persona', 'documento'];
+const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea', 'tema', 'persona', 'documento'];
 // prioridad para mostrar etiqueta cuando no caben todas
-const PRIO = {proyecto: 0, tarea: 1, dato: 2, skill: 3, sesion: 4};
+const PRIO = {proyecto: 0, tarea: 1, tema: 2, persona: 3, dato: 4, documento: 5, skill: 6, sesion: 7};
 const MAX_ETQ = 26;
 
 export function icono(forma, col) {
@@ -24,6 +29,9 @@ export function icono(forma, col) {
     cuadro: '<rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"/>',
     hex: '<path d="M6 1l4.3 2.5v5L6 11 1.7 8.5v-5z"/>',
     tri: '<path d="M6 1.3L10.8 10H1.2z"/>',
+    estrella: '<path d="M6 .9l1.5 3.3 3.6.4-2.7 2.4.8 3.6L6 8.8l-3.2 1.8.8-3.6L.9 4.6l3.6-.4z"/>',
+    persona: '<circle cx="6" cy="3.6" r="2.3"/><path d="M1.6 11a4.4 4.4 0 018.8 0z"/>',
+    doc: '<path d="M2.6 1h4.6l2.2 2.2V11H2.6z"/>',
     yo: '<circle cx="6" cy="6" r="4.5" fill="none" stroke-width="1.4"/><circle cx="6" cy="6" r="1.8"/>',
   }[forma];
   return `<svg class="gico" viewBox="0 0 12 12" aria-hidden="true" fill="${col}" stroke="${col}">${f}</svg>`;
@@ -98,6 +106,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
     const cuenta = {}; for (const n of otros) cuenta[n.tipo] = (cuenta[n.tipo] || 0) + 1;
     ley.innerHTML = '<b>LO QUE SÉ</b>';
     for (const t of ORDEN_LEY) {
+      if (NUEVOS_V19.includes(t) && !cuenta[t]) continue;   // v1.9: tema/persona/documento solo aparecen tras el estudio
       const fila = document.createElement('span');
       fila.className = 'gley-f' + (cuenta[t] ? '' : ' cero');
       fila.innerHTML = icono(TIPOS[t].forma, TIPOS[t].col) + '<span></span><i></i>';

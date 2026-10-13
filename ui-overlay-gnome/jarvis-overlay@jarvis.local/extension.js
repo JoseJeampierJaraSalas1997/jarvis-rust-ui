@@ -3,6 +3,8 @@
 // Datos: bus-v1 (Unix socket NDJSON, contrato app-v1 §v1.5) con fallback D-Bus local.jarvis.Overlay.
 // v1.8: durante una reunión, píldora pequeña «● Reunión · mm:ss» (sin timeline: solo un reloj de 1 Hz); un consejo de
 // prioridad 1 la expande ~6 s y las respuestas silenciosas se leen en la isla.
+// v1.9: atención inmediata — píldora ámbar persistente «Necesito tu aprobación: …» (sin timeline; solo un temporizador hasta la
+// caducidad de la solicitud) hasta que se resuelve; clic → enfoca la ventana de Jarvis (o abre la app si no está abierta).
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -30,6 +32,7 @@ const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
 // Geometría (px lógicos)
 const ALTO_COMPACTA = 44, ALTO_DOBLE = 60, ANCHO_DOBLE = 420, ANCHO_EXPANDIDA = 500, ALTO_MAX = 156;
 const ALTO_MINI = 30, PUNTO = 8, PAD_MINI = 12;   // v1.8: píldora de la reunión
+const ALTO_ATENCION = 34, ANCHO_ATENCION = 560;      // v1.9: píldora de atención
 const ORBE_PEQ = 30, ORBE_GRANDE = 40, PAD_IZQ = 8, HUECO = 10, PAD_DER = 20, PAD_V = 12;
 const MARGEN_PANEL = 6, HOLGURA = 14;   // borde (2 px) + redondeo de la medida de Pango
 // Movimiento: «spring» = EASE_OUT_BACK (rebote leve) para crecer; contracción sin rebote
@@ -62,7 +65,7 @@ export default class JarvisOverlay extends Extension {
         if (this._focoSig) global.display.disconnect(this._focoSig); this._focoSig = 0;
         if (this._animSig) this._st.disconnect(this._animSig); this._animSig = 0;
         if (this._atajoActivo) Main.wm.removeKeybinding('atajo'); this._atajoActivo = false;
-        for (const k of ['_tSalida', '_tReco', '_tReloj']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
+        for (const k of ['_tSalida', '_tReco', '_tReloj', '_tCaduca']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
         this._monitor?.cancel(); this._monitor = null;
         this._cerrarBus();
         if (this._dbus) { this._dbus.unexport(); this._dbus = null; }
@@ -156,6 +159,9 @@ export default class JarvisOverlay extends Extension {
             const a = md.actaFin || {};
             return {vista: 'compacta', estado: a.acta ? `Acta guardada${a.duracion != null ? ` · ${mmss(a.duracion)}` : ''}` : 'Reunión terminada'};
         }
+        // v1.9 — una solicitud espera al usuario
+        case 'atencion':
+            return {vista: 'mini', estado: md.textoAtencion, ambar: true};
         }
         return null;
     }
@@ -193,7 +199,8 @@ export default class JarvisOverlay extends Extension {
         const orbe = c.vista === 'expandida' ? ORBE_GRANDE : ORBE_PEQ;
         if (c.vista === 'mini') {
             const [, nat] = this._etqEstado.get_preferred_width(-1);
-            return {w: Math.min(maxW, Math.ceil(PAD_MINI + PUNTO + HUECO + nat + PAD_MINI + HOLGURA)), h: ALTO_MINI, orbe};
+            const tope = c.ambar ? Math.min(maxW, ANCHO_ATENCION) : maxW;   // v1.9: el título largo se recorta con «…»
+            return {w: Math.min(tope, Math.ceil(PAD_MINI + PUNTO + HUECO + nat + PAD_MINI + HOLGURA)), h: c.ambar ? ALTO_ATENCION : ALTO_MINI, orbe};
         }
         const fijo = PAD_IZQ + orbe + HUECO + PAD_DER;
         if (c.vista === 'compacta') {
@@ -240,17 +247,25 @@ export default class JarvisOverlay extends Extension {
 
     _recolocar() { if (this._mostrada) this._render(false); }
 
-    _appEnfocada() {
-        const w = global.display.focus_window;
+    _esJarvis(w) {
         if (!w) return false;
         const ids = [w.get_wm_class(), w.get_wm_class_instance(), w.get_gtk_application_id(), w.get_sandboxed_app_id?.()]
             .filter(Boolean).map(s => s.toLowerCase());
         return ids.some(i => APP_JARVIS.includes(i)) || w.get_title() === 'Jarvis';
     }
 
+    _appEnfocada() { return this._esJarvis(global.display.focus_window); }
+
+    // v1.9: ventana de la app Jarvis ya abierta (para enfocarla en vez de lanzar otra instancia)
+    _ventanaJarvis() {
+        for (const a of global.get_window_actors()) if (this._esJarvis(a.meta_window)) return a.meta_window;
+        return null;
+    }
+
     _actualizarVisibilidad(animar = true) {
         if (!this._isla) return;
-        const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || this._modelo.fase === 'aviso');
+        // v1.9: la píldora de atención se muestra siempre (es una petición del usuario pendiente), aunque auto-mostrar esté apagado
+        const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || ['aviso', 'atencion'].includes(this._modelo.fase));
         const puede = !Main.sessionMode.isLocked && !this._appEnfocada();
         if (quiere && puede) this._mostrarIsla(animar);
         else this._ocultarIsla(animar && puede);
@@ -291,7 +306,7 @@ export default class JarvisOverlay extends Extension {
     // Timeline sincronizado con el reloj de cuadros del compositor; solo existe con la isla visible
     _sincronizarAnimacion() {
         // v1.8: la píldora de la reunión y el «acta guardada» no animan el orbe (consumo bajo durante horas)
-        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta'].includes(this._modelo?.fase);
+        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta', 'atencion'].includes(this._modelo?.fase);
         if (activa && !this._tl) {
             this._tPrev = GLib.get_monotonic_time();
             this._tl = new Clutter.Timeline({actor: this._orbe, duration: 1000, repeat_count: -1});
@@ -334,7 +349,12 @@ export default class JarvisOverlay extends Extension {
             return;
         }
         const antes = this._modelo.fase;
-        if (!this._modelo.aplicar(ev)) return;
+        if (ev.tipo === 'atencion') ev.ahoraS = GLib.get_real_time() / 1e6;
+        const nueva = ev.tipo === 'atencion' && !this._modelo.atencion.has(ev.ref), nAntes = this._modelo.atencion.size;
+        const cambio = this._modelo.aplicar(ev);
+        if (ev.tipo.startsWith('atencion') || this._modelo.atencion.size !== nAntes) this._programarCaducidad();
+        if (nueva) this._traerJarvis();
+        if (!cambio) return;
         // un consejo nuevo reinicia sus 6 s aunque ya estuviera expandida con otro
         if (this._modelo.fase !== antes || ev.tipo === 'consejo') this._programarSalida();
         this._actualizarVisibilidad();
@@ -360,6 +380,29 @@ export default class JarvisOverlay extends Extension {
         });
     }
 
+    // v1.9: una solicitud nueva espera al usuario → si la app está abierta pero minimizada o detrás, la activa el shell (en Wayland
+    // la app no puede quitarse el minimizado ni tomar el foco por sí misma; su request_user_attention solo deja un aviso)
+    _traerJarvis() {
+        if (!this._s.get_boolean('atencion-al-frente') || Main.sessionMode.isLocked) return;
+        const w = this._ventanaJarvis();
+        if (!w || (global.display.focus_window === w && !w.minimized)) return;
+        Main.activateWindow(w);
+    }
+
+    // v1.9: un único temporizador hasta la próxima caducidad de una solicitud pendiente
+    _programarCaducidad() {
+        if (this._tCaduca) { GLib.source_remove(this._tCaduca); this._tCaduca = 0; }
+        const ts = this._modelo?.proximaCaducidad;
+        if (ts === null || ts === undefined) return;
+        const ms = Math.max(200, Math.ceil((ts - GLib.get_real_time() / 1e6) * 1000) + 50);
+        this._tCaduca = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.min(ms, 2 ** 31 - 1), () => {
+            this._tCaduca = 0;
+            if (this._modelo?.caducar(GLib.get_real_time() / 1e6)) this._actualizarVisibilidad();
+            this._programarCaducidad();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _alternar() {
         if (this._mostrada) {
             if (this._tSalida) { GLib.source_remove(this._tSalida); this._tSalida = 0; }
@@ -373,6 +416,9 @@ export default class JarvisOverlay extends Extension {
     }
 
     _abrirApp() {
+        // v1.9: si la app ya está abierta (p. ej. minimizada o detrás), se enfoca; el lanzador no abre una segunda instancia
+        const w = this._ventanaJarvis();
+        if (w) { Main.activateWindow(w); return; }
         let argv;
         const cmd = this._s.get_string('app-comando').trim();
         try {
@@ -448,7 +494,9 @@ export default class JarvisOverlay extends Extension {
             try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
             this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
             const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
-                version: '2', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*']}}) + '\n';
+                version: '3', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
+                    // v1.9: atención inmediata y los eventos que la resuelven
+                    'atencion.*', 'delegacion.*', 'archivos.*', 'sistema.*', 'estudio.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
@@ -481,6 +529,8 @@ export default class JarvisOverlay extends Extension {
         if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
         // sin backend no hay reunión que mostrar (al reconectar se pide reunion.estado)
         if (this._modelo?.reunion) this._aplicar({tipo: 'reunion', activa: false, id: null});
+        // v1.9: las solicitudes pendientes viven en el backend: sin él no hay nada que aprobar
+        if (this._modelo?.atencion.size) { this._modelo.atencion.clear(); this._modelo.caducas.clear(); if (this._modelo.fase === 'atencion') this._modelo.descansar(); this._programarCaducidad(); this._actualizarVisibilidad(); }
         this._reconectar();
     }
 
@@ -516,7 +566,8 @@ export default class JarvisOverlay extends Extension {
             // sin textos del usuario
             get Diagnostico() {
                 return JSON.stringify({fase: self._modelo?.fase, visible: !!self._isla?.visible, mostrada: self._mostrada,
-                    vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco', '_tReloj'].filter(k => self[k]),
+                    vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco', '_tReloj', '_tCaduca'].filter(k => self[k]),
+                    atencion: self._modelo?.atencion.size ?? 0, ambar: !!self._isla?.has_style_class_name?.('ambar'),
                     reunion: !!self._modelo?.reunion, reloj: !!self._tReloj, consejo: self._modelo?.fase === 'consejo',
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
                     w: self._isla?.width, h: self._isla?.height});

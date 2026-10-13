@@ -144,6 +144,13 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("archivos.") => { Archivos::validar(n, &s.datos)?; }
             // v1.8 — acompañante de reuniones
             n if n.starts_with("reunion.") => { Reunion::validar(n, &s.datos)?; }
+            // v1.9 — artefactos, atención inmediata, preguntas, sistema y estudio
+            n if n.starts_with("artefacto.") => { ArtefactoEv::validar(n, &s.datos)?; }
+            "atencion.requerida" => { Atencion::desde(&s.datos)?; }
+            "atencion.resuelta" => { d_txt_lleno(&s.datos, "ref_id", "atencion.resuelta", 200)?; }
+            "turno.pregunta" => { Pregunta::desde(&s.datos)?; }
+            n if n.starts_with("sistema.") => { SistemaEv::validar(n, &s.datos)?; }
+            n if n.starts_with("estudio.") => { EstudioEv::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -153,12 +160,15 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
 /// Vías del router (`turno.intencion`, contrato app-v1 §v1.2). No se rechazan otras (ver `validar`).
 /// v1.4 añade `delegar_desarrollo`; v1.6 `ver_pantalla`; v1.7 `eliminar_archivos`; v1.8 `reunion_iniciar`/`reunion_terminar`.
 pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente", "delegar_desarrollo", "ver_pantalla", "eliminar_archivos",
-                            "reunion_iniciar", "reunion_terminar"];
+                            "reunion_iniciar", "reunion_terminar",
+                            // v1.9
+                            "crear_artefacto", "preguntar", "info_sistema", "cambiar_ajuste", "estudiar_carpetas", "consultar_conocimiento"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
 /// v1.4 añade `tarea` (una por delegación a Claude Code).
-pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea"];
+/// v1.9 añade `tema`, `persona` y `documento` (estudio de carpetas).
+pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea", "tema", "persona", "documento"];
 /// Máximo de nodos que la UI dibuja (el resto se descarta al normalizar).
 pub const MAX_NODOS: usize = 400;
 
@@ -720,6 +730,298 @@ pub fn normalizar_terminar_reunion(d: &Value) -> Result<Value, String> {
     Ok(json!({"acta_ruta": r}))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// v1.9 — Artefactos, atención inmediata, preguntas, sistema y estudio de carpetas (contrato app-v1 §v1.9).
+// ---------------------------------------------------------------------------------------------------------------
+/// Tipos de artefacto (`artefacto.listo.tipo`).
+pub const TIPOS_ARTEFACTO: &[&str] = &["pagina", "documento", "tabla", "diagrama"];
+/// Formatos de artefacto: HTML autocontenido (se muestra en un iframe aislado) o Markdown (md.js).
+pub const FORMATOS_ARTEFACTO: &[&str] = &["html", "md"];
+/// Origen del artefacto: lo generó Jarvis (gemma4) o salió de una delegación a Claude Code.
+pub const ORIGENES_ARTEFACTO: &[&str] = &["jarvis", "delegacion"];
+/// Tope del contenido de `artefacto.leer` (bytes UTF-8), igual que el backend.
+pub const MAX_ARTEFACTO: usize = 2 * 1024 * 1024;
+/// Tope de una línea del bus que trae un artefacto (2 MB de contenido escapado en JSON). El resto de líneas: `MAX_LINEA`.
+pub const MAX_LINEA_ARTEFACTO: usize = 6 * 1024 * 1024;
+/// Máximo de artefactos que la UI lista.
+pub const MAX_ARTEFACTOS: usize = 500;
+/// Id de artefacto/solicitud del backend: no vacío, ≤ 128, solo `[A-Za-z0-9_.-]` (p. ej. `20261013-1530-informe`).
+pub fn id_artefacto(s: &str) -> bool { !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Artefacto { pub artefacto_id: String, pub titulo: String, pub tipo: String, pub ruta: String, pub formato: String,
+                       pub origen: String, pub bytes: u64,
+                       #[serde(skip_serializing_if = "Option::is_none")] pub creado_ts: Option<f64> }
+impl Artefacto {
+    /// `artefacto.listo` (y cada entrada de `artefacto.listar`): id, título (1..300), tipo, ruta mostrable que acaba en
+    /// `.html`/`.md` según el formato, origen y tamaño. `creado_ts` es opcional (la UI lo saca del id si falta).
+    pub fn desde(d: &Value) -> Result<Artefacto, String> {
+        let c = "artefacto.listo";
+        let artefacto_id = d_txt(d, "artefacto_id", c)?;
+        if !id_artefacto(artefacto_id) { return Err(format!("{c} artefacto_id inválido")); }
+        let titulo = d_txt_lleno(d, "titulo", c, 300)?.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tipo = d_txt(d, "tipo", c)?;
+        if !TIPOS_ARTEFACTO.contains(&tipo) { return Err(format!("{c} tipo inválido {tipo}")); }
+        let formato = d_txt(d, "formato", c)?;
+        if !FORMATOS_ARTEFACTO.contains(&formato) { return Err(format!("{c} formato inválido {formato}")); }
+        let origen = d_txt(d, "origen", c)?;
+        if !ORIGENES_ARTEFACTO.contains(&origen) { return Err(format!("{c} origen inválido {origen}")); }
+        let ruta = d_txt_lleno(d, "ruta", c, 4096)?.trim();
+        if !ruta_mostrable(ruta) { return Err(format!("{c} ruta inválida")); }
+        let ext_ok = if formato == "html" { ruta.ends_with(".html") || ruta.ends_with(".htm") } else { ruta.ends_with(".md") || ruta.ends_with(".markdown") };
+        if !ext_ok { return Err(format!("{c} la ruta no corresponde al formato {formato}")); }
+        let bytes = d.get("bytes").and_then(|v| v.as_u64()).ok_or(format!("{c} sin bytes (entero >= 0)"))?;
+        let creado_ts = match d.get("creado_ts") { None | Some(Value::Null) => None, Some(_) => Some(d_num(d, "creado_ts", c)?) };
+        Ok(Artefacto { artefacto_id: artefacto_id.into(), titulo, tipo: tipo.into(), ruta: ruta.into(), formato: formato.into(),
+                       origen: origen.into(), bytes, creado_ts })
+    }
+}
+/// `resp` de `artefacto.listar` → `{"artefactos":[…]}` validados (las entradas mal formadas o repetidas se descartan), del más
+/// reciente al más antiguo (por `creado_ts` o, si falta, por el id `AAAAMMDD-HHMM-…`). Acepta la lista en `artefactos` o `items`.
+pub fn normalizar_artefactos(d: &Value) -> Result<Value, String> {
+    let l = d.get("artefactos").or_else(|| d.get("items")).and_then(|v| v.as_array()).ok_or("artefacto.listar sin artefactos (lista)")?;
+    let mut vistos = std::collections::HashSet::new();
+    let mut v: Vec<Artefacto> = l.iter().filter_map(|x| Artefacto::desde(x).ok()).filter(|a| vistos.insert(a.artefacto_id.clone())).collect();
+    v.sort_by(|a, b| {
+        let k = |x: &Artefacto| (x.creado_ts.unwrap_or(0.0), x.artefacto_id.clone());
+        let (ka, kb) = (k(a), k(b));
+        kb.0.partial_cmp(&ka.0).unwrap_or(std::cmp::Ordering::Equal).then(kb.1.cmp(&ka.1))
+    });
+    v.truncate(MAX_ARTEFACTOS);
+    Ok(json!({"artefactos": v}))
+}
+/// Datos de `artefacto.leer` que manda la webview: solo `artefacto_id` validado.
+pub fn validar_leer_artefacto(d: &Value) -> Result<Value, String> {
+    let id = d_txt(d, "artefacto_id", "artefacto.leer")?;
+    if !id_artefacto(id) { return Err("artefacto.leer artefacto_id inválido".into()); }
+    Ok(json!({"artefacto_id": id}))
+}
+/// `resp` de `artefacto.leer` → `{contenido}` (texto ≤ 2 MB).
+pub fn normalizar_leer_artefacto(d: &Value) -> Result<Value, String> {
+    let t = d_txt(d, "contenido", "artefacto.leer")?;
+    if t.len() > MAX_ARTEFACTO { return Err(format!("artefacto.leer contenido de más de {MAX_ARTEFACTO} bytes")); }
+    Ok(json!({"contenido": t}))
+}
+/// Eventos `artefacto.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArtefactoEv { Listo(Artefacto) }
+impl ArtefactoEv {
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<ArtefactoEv>, String> {
+        Ok(Some(match nombre { "artefacto.listo" => ArtefactoEv::Listo(Artefacto::desde(d)?), _ => return Ok(None) }))
+    }
+    pub fn desde(s: &Sobre) -> Option<ArtefactoEv> { if s.tipo != "evento" { return None; } ArtefactoEv::validar(&s.nombre, &s.datos).ok().flatten() }
+}
+
+/// Solicitudes que piden la atención inmediata del usuario (`atencion.requerida.tipo`; se acepta el nombre del evento o su
+/// primer segmento: `delegacion.solicitud` ≡ `delegacion`, `turno.pregunta` ≡ `pregunta`).
+pub const TIPOS_ATENCION: &[&str] = &["delegacion", "archivos", "sistema", "estudio", "pregunta"];
+/// `delegacion.solicitud` → `delegacion`, `archivos.eliminar.solicitud` → `archivos`, `turno.pregunta` → `pregunta`…
+pub fn clase_atencion(tipo: &str) -> String {
+    let t = tipo.trim();
+    if t == "turno.pregunta" || t == "pregunta" { return "pregunta".into(); }
+    t.split('.').next().unwrap_or("").to_string()
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Atencion { pub tipo: String, pub clase: String, pub ref_id: String, pub titulo: String }
+impl Atencion {
+    /// `atencion.requerida {tipo, ref_id, titulo}`: tipo conocido (o desconocido pero corto: versiones futuras), ref_id ≤ 200.
+    pub fn desde(d: &Value) -> Result<Atencion, String> {
+        let c = "atencion.requerida";
+        let tipo = d_txt_lleno(d, "tipo", c, 64)?.trim().to_string();
+        if !tipo.chars().all(|x| x.is_ascii_alphanumeric() || "._-".contains(x)) { return Err(format!("{c} tipo inválido")); }
+        let ref_id = d_txt_lleno(d, "ref_id", c, 200)?.trim().to_string();
+        let titulo = d_txt(d, "titulo", c)?.split_whitespace().collect::<Vec<_>>().join(" ");
+        if titulo.chars().count() > 300 { return Err(format!("{c} titulo de más de 300 caracteres")); }
+        Ok(Atencion { clase: clase_atencion(&tipo), tipo, ref_id, titulo })
+    }
+}
+
+/// `turno.pregunta`: Jarvis necesita un dato para seguir (opciones ≤ 4, respuesta simple o múltiple, campo libre).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pregunta { pub turno_id: String, pub pregunta_id: String, pub pregunta: String, pub opciones: Vec<String>, pub multiple: bool, pub libre: bool }
+pub const MAX_OPCIONES: usize = 4;
+impl Pregunta {
+    pub fn desde(d: &Value) -> Result<Pregunta, String> {
+        let c = "turno.pregunta";
+        let turno_id = d_txt_lleno(d, "turno_id", c, 200)?.to_string();
+        let pregunta_id = d_txt(d, "pregunta_id", c)?;
+        if !id_artefacto(pregunta_id) { return Err(format!("{c} pregunta_id inválido")); }
+        let pregunta = d_txt_lleno(d, "pregunta", c, 1000)?.trim().to_string();
+        let opciones = match d.get("opciones") {
+            None | Some(Value::Null) => vec![],
+            Some(v) => v.as_array().ok_or(format!("{c} opciones no es una lista"))?.iter()
+                .map(|o| o.as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty() && s.chars().count() <= 200)
+                    .ok_or(format!("{c} opción vacía, larga o que no es texto"))).collect::<Result<Vec<_>, String>>()?,
+        };
+        if opciones.len() > MAX_OPCIONES { return Err(format!("{c} con más de {MAX_OPCIONES} opciones")); }
+        let mut vistas = std::collections::HashSet::new();
+        if !opciones.iter().all(|o| vistas.insert(o.to_lowercase())) { return Err(format!("{c} opciones repetidas")); }
+        let b = |k: &str, def: bool| match d.get(k) { None | Some(Value::Null) => Ok(def), Some(v) => v.as_bool().ok_or(format!("{c} {k} no es bool")) };
+        let multiple = b("multiple", false)?;
+        // sin opciones el campo libre es la única forma de responder: se fuerza
+        let libre = b("libre", true)? || opciones.is_empty();
+        let multiple = multiple && !opciones.is_empty();
+        Ok(Pregunta { turno_id, pregunta_id: pregunta_id.into(), pregunta, opciones, multiple, libre })
+    }
+}
+/// Datos de `pregunta.responder`: solo `pregunta_id` y `respuesta` (texto 1..2000, o lista de 1..4 textos ≤ 200 sin repetir).
+pub fn validar_responder_pregunta(d: &Value) -> Result<Value, String> {
+    let c = "pregunta.responder";
+    let id = d_txt(d, "pregunta_id", c)?;
+    if !id_artefacto(id) { return Err(format!("{c} pregunta_id inválido")); }
+    let limpio = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let r = match d.get("respuesta") {
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() || t.chars().count() > 2000 || t.chars().any(|x| x.is_control() && x != '\n' && x != '\t') { return Err(format!("{c} respuesta vacía o de más de 2000 caracteres")); }
+            json!(t)
+        }
+        Some(Value::Array(a)) => {
+            if a.is_empty() || a.len() > MAX_OPCIONES { return Err(format!("{c} con {} opciones elegidas (1..{MAX_OPCIONES})", a.len())); }
+            let mut vistas = std::collections::HashSet::new();
+            let v = a.iter().map(|x| x.as_str().map(limpio).filter(|s| !s.is_empty() && s.chars().count() <= 200 && vistas.insert(s.clone()))
+                .ok_or(format!("{c} opción elegida inválida"))).collect::<Result<Vec<_>, String>>()?;
+            json!(v)
+        }
+        _ => return Err(format!("{c} sin respuesta (texto o lista)")),
+    };
+    Ok(json!({"pregunta_id": id, "respuesta": r}))
+}
+
+/// Ajustes del sistema que la app sabe nombrar (la lista blanca la aplica el backend; uno desconocido se muestra tal cual).
+pub const AJUSTES_SISTEMA: &[&str] = &["volumen_salida", "volumen_entrada", "silenciar", "brillo", "tema", "luz_nocturna", "no_molestar"];
+/// Valor de un ajuste: número, booleano, texto corto o `null` (desconocido).
+fn valor_ajuste(d: &Value, k: &str, c: &str) -> Result<Value, String> {
+    match d.get(k) {
+        None | Some(Value::Null) => Ok(Value::Null),
+        Some(v @ Value::Bool(_)) => Ok(v.clone()),
+        Some(v @ Value::Number(n)) if n.as_f64().is_some_and(f64::is_finite) => Ok(v.clone()),
+        Some(Value::String(s)) if s.chars().count() <= 64 && !s.chars().any(char::is_control) => Ok(json!(s.trim())),
+        _ => Err(format!("{c} {k} inválido (número, bool o texto ≤ 64)")),
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolicitudSistema { pub solicitud_id: String, pub nonce: String, pub ajuste: String, pub valor_actual: Value, pub valor_nuevo: Value, pub caduca_ts: f64 }
+impl SolicitudSistema {
+    pub fn desde(d: &Value) -> Result<SolicitudSistema, String> {
+        let c = "sistema.cambio.solicitud";
+        let ajuste = d_txt(d, "ajuste", c)?;
+        if !id_corto(ajuste) { return Err(format!("{c} ajuste inválido")); }
+        let valor_nuevo = valor_ajuste(d, "valor_nuevo", c)?;
+        if valor_nuevo.is_null() { return Err(format!("{c} sin valor_nuevo")); }
+        let caduca_ts = d.get("caduca_ts").and_then(|v| v.as_f64()).filter(|x| *x > 0.0 && x.is_finite()).ok_or(format!("{c} sin caduca_ts (ts > 0)"))?;
+        Ok(SolicitudSistema { solicitud_id: d_txt_lleno(d, "solicitud_id", c, 200)?.into(), nonce: d_txt_lleno(d, "nonce", c, 512)?.into(),
+                              ajuste: ajuste.into(), valor_actual: valor_ajuste(d, "valor_actual", c)?, valor_nuevo, caduca_ts })
+    }
+}
+/// `sistema.cambio.fin {ok, valor, solicitud_id?, ajuste?, motivo?}` (y `resp` de `sistema.cambio.responder` al aprobar).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FinSistema { pub ok: bool, pub valor: Value,
+                        #[serde(skip_serializing_if = "Option::is_none")] pub solicitud_id: Option<String>,
+                        #[serde(skip_serializing_if = "Option::is_none")] pub ajuste: Option<String>,
+                        #[serde(skip_serializing_if = "Option::is_none")] pub motivo: Option<String> }
+impl FinSistema {
+    pub fn desde(d: &Value, c: &str) -> Result<FinSistema, String> {
+        let ok = d.get("ok").and_then(|v| v.as_bool()).ok_or(format!("{c} sin ok (bool)"))?;
+        let solicitud_id = d_opt_txt(d, "solicitud_id", c)?.filter(|s| !s.is_empty()).map(String::from);
+        if solicitud_id.as_ref().is_some_and(|s| s.chars().count() > 200) { return Err(format!("{c} solicitud_id demasiado largo")); }
+        let ajuste = d_opt_txt(d, "ajuste", c)?.filter(|s| id_corto(s)).map(String::from);
+        let motivo = d_opt_txt(d, "motivo", c)?.filter(|m| !m.is_empty()).map(|m| m.chars().take(200).collect::<String>());
+        Ok(FinSistema { ok, valor: valor_ajuste(d, "valor", c)?, solicitud_id, ajuste, motivo })
+    }
+}
+/// Datos de `sistema.cambio.responder` y `estudio.responder`: SOLO `solicitud_id`, `nonce` y `aprobado` explícito.
+pub fn validar_responder_solicitud(d: &Value, c: &str) -> Result<Value, String> {
+    let id = d_txt_lleno(d, "solicitud_id", c, 200)?;
+    let nonce = d_txt_lleno(d, "nonce", c, 512)?;
+    let aprobado = d.get("aprobado").and_then(|v| v.as_bool()).ok_or(format!("{c} sin aprobado (bool)"))?;
+    Ok(json!({"solicitud_id": id, "nonce": nonce, "aprobado": aprobado}))
+}
+/// `resp` de `sistema.cambio.responder`: `{}` (cancelada o el resultado llega en `sistema.cambio.fin`) o `{ok, valor}`.
+pub fn normalizar_resp_sistema(d: &Value) -> Result<Value, String> {
+    if d.is_null() || d.as_object().is_some_and(|o| o.is_empty() || !o.contains_key("ok")) { return Ok(json!({})); }
+    serde_json::to_value(FinSistema::desde(d, "sistema.cambio.responder")?).map_err(|e| e.to_string())
+}
+/// Eventos `sistema.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SistemaEv { Solicitud(SolicitudSistema), Fin(FinSistema) }
+impl SistemaEv {
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<SistemaEv>, String> {
+        Ok(Some(match nombre {
+            "sistema.cambio.solicitud" => SistemaEv::Solicitud(SolicitudSistema::desde(d)?),
+            "sistema.cambio.fin" => SistemaEv::Fin(FinSistema::desde(d, "sistema.cambio.fin")?),
+            _ => return Ok(None),
+        }))
+    }
+    pub fn desde(s: &Sobre) -> Option<SistemaEv> { if s.tipo != "evento" { return None; } SistemaEv::validar(&s.nombre, &s.datos).ok().flatten() }
+}
+
+/// `estudio.solicitud`: inventario rápido de `~` y aprobación antes de estudiar nada.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolicitudEstudio { pub solicitud_id: String, pub nonce: String, pub n_archivos: u64, pub bytes: u64, pub n_proyectos: u64, pub eta_min: f64, pub caduca_ts: f64 }
+impl SolicitudEstudio {
+    pub fn desde(d: &Value) -> Result<SolicitudEstudio, String> {
+        let c = "estudio.solicitud";
+        let u = |k: &str| d.get(k).and_then(|v| v.as_u64()).ok_or(format!("{c} sin {k} (entero >= 0)"));
+        let caduca_ts = d.get("caduca_ts").and_then(|v| v.as_f64()).filter(|x| *x > 0.0 && x.is_finite()).ok_or(format!("{c} sin caduca_ts (ts > 0)"))?;
+        Ok(SolicitudEstudio { solicitud_id: d_txt_lleno(d, "solicitud_id", c, 200)?.into(), nonce: d_txt_lleno(d, "nonce", c, 512)?.into(),
+                              n_archivos: u("n_archivos")?, bytes: u("bytes")?, n_proyectos: u("n_proyectos")?, eta_min: d_num(d, "eta_min", c)?, caduca_ts })
+    }
+}
+/// `estudio.progreso {fase, hechos, total, actual?, pausado}` (también la `resp` de `estudio.estado` con estudio en curso).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProgresoEstudio { pub fase: String, pub hechos: u64, pub total: u64,
+                             #[serde(skip_serializing_if = "Option::is_none")] pub actual: Option<String>, pub pausado: bool }
+impl ProgresoEstudio {
+    /// `actual` debe ser una ruta RELATIVA (sin `/` inicial, `~` ni `..`); si no lo es se descarta (el resto del evento vale).
+    pub fn desde(d: &Value) -> Result<ProgresoEstudio, String> {
+        let c = "estudio.progreso";
+        let fase = d_txt(d, "fase", c)?;
+        if !id_corto(fase) { return Err(format!("{c} fase inválida")); }
+        let hechos = d.get("hechos").and_then(|v| v.as_u64()).ok_or(format!("{c} sin hechos (entero >= 0)"))?;
+        let total = d.get("total").and_then(|v| v.as_u64()).ok_or(format!("{c} sin total (entero >= 0)"))?;
+        let actual = d_opt_txt(d, "actual", c)?.map(str::trim)
+            .filter(|r| !r.is_empty() && r.len() <= 4096 && !r.starts_with('/') && !r.starts_with('~') && !r.split('/').any(|x| x == "..") && !r.chars().any(char::is_control))
+            .map(String::from);
+        let pausado = match d.get("pausado") { None | Some(Value::Null) => false, Some(v) => v.as_bool().ok_or(format!("{c} pausado no es bool"))? };
+        Ok(ProgresoEstudio { fase: fase.into(), hechos: if total > 0 { hechos.min(total) } else { hechos }, total, actual, pausado })
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FinEstudio { pub n_archivos: u64, pub n_proyectos: u64, pub n_fragmentos: u64, pub duracion_s: f64,
+                        #[serde(skip_serializing_if = "Option::is_none")] pub motivo: Option<String> }
+impl FinEstudio {
+    pub fn desde(d: &Value) -> Result<FinEstudio, String> {
+        let c = "estudio.fin";
+        let u = |k: &str| d.get(k).and_then(|v| v.as_u64()).ok_or(format!("{c} sin {k} (entero >= 0)"));
+        let motivo = d_opt_txt(d, "motivo", c)?.filter(|m| id_corto(m)).map(String::from);
+        Ok(FinEstudio { n_archivos: u("n_archivos")?, n_proyectos: u("n_proyectos")?, n_fragmentos: u("n_fragmentos")?, duracion_s: d_num(d, "duracion_s", c)?, motivo })
+    }
+}
+/// `resp` de `estudio.estado` → `{activo:false}` o `{activo:true, …progreso}` (acepta el progreso directamente o en `progreso`).
+pub fn normalizar_estado_estudio(d: &Value) -> Result<Value, String> {
+    let p = d.get("progreso").filter(|v| v.is_object()).unwrap_or(d);
+    let activo = d.get("activo").and_then(|v| v.as_bool()).unwrap_or_else(|| p.get("fase").and_then(|v| v.as_str()).is_some_and(|f| !["inactivo", "fin", "ninguno"].contains(&f)));
+    if !activo || p.get("fase").is_none() { return Ok(json!({"activo": false})); }
+    let mut v = serde_json::to_value(ProgresoEstudio::desde(p)?).map_err(|e| e.to_string())?;
+    v["activo"] = json!(true);
+    Ok(v)
+}
+/// Eventos `estudio.*`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EstudioEv { Solicitud(SolicitudEstudio), Progreso(ProgresoEstudio), Fin(FinEstudio) }
+impl EstudioEv {
+    pub fn validar(nombre: &str, d: &Value) -> Result<Option<EstudioEv>, String> {
+        Ok(Some(match nombre {
+            "estudio.solicitud" => EstudioEv::Solicitud(SolicitudEstudio::desde(d)?),
+            "estudio.progreso" => EstudioEv::Progreso(ProgresoEstudio::desde(d)?),
+            "estudio.fin" => EstudioEv::Fin(FinEstudio::desde(d)?),
+            _ => return Ok(None),
+        }))
+    }
+    pub fn desde(s: &Sobre) -> Option<EstudioEv> { if s.tipo != "evento" { return None; } EstudioEv::validar(&s.nombre, &s.datos).ok().flatten() }
+}
+
 /// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1; v1.1 añade `rechazado`).
 pub const RESULTADOS_TURNO: &[&str] = &["ok", "vacio", "cancelado", "error", "rechazado"];
 /// Motivos de repetición de `enrolamiento.frase` (contrato app-v1 §v1.1).
@@ -778,6 +1080,8 @@ pub enum Turno {
     Respuesta { turno_id: String, texto_completo: String, hablado: Option<String> },
     /// v1.6: lo que vio Jarvis para responder (fuente, tamaño, app y host; nunca la imagen ni el texto).
     Vision(Vision),
+    /// v1.9: Jarvis pregunta algo que le falta para actuar.
+    Pregunta(Pregunta),
 }
 impl Turno {
     /// Interpreta un evento ya validado; `None` si no es un `turno.*` de conversación.
@@ -798,6 +1102,7 @@ impl Turno {
             "turno.agente" => Turno::Agente { turno_id: id, fase: t("fase")?, herramienta: t("herramienta"), detalle: t("detalle") },
             "turno.respuesta" => Turno::Respuesta { turno_id: id, texto_completo: t("texto_completo")?, hablado: t("hablado") },
             "turno.vision" => Turno::Vision(Vision::desde(d).ok()?),
+            "turno.pregunta" => Turno::Pregunta(Pregunta::desde(d).ok()?),
             _ => return None,
         })
     }
@@ -903,8 +1208,10 @@ pub fn normalizar_perfil(d: &Value) -> Result<Value, String> {
 }
 
 pub fn parse_linea(l: &str) -> Result<Sobre, String> {
-    if l.len() > MAX_LINEA { return Err("línea > 64 KiB".into()); }
+    // v1.9: solo la `resp` de `artefacto.leer` puede pasar de 64 KiB (contenido ≤ 2 MB)
+    if l.len() > MAX_LINEA_ARTEFACTO { return Err("línea > 6 MiB".into()); }
     let s: Sobre = serde_json::from_str(l).map_err(|e| e.to_string())?;
+    if l.len() > MAX_LINEA && !(s.tipo == "resp" && s.nombre == "artefacto.leer") { return Err("línea > 64 KiB".into()); }
     validar(&s)?;
     Ok(s)
 }
@@ -920,7 +1227,8 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -1015,6 +1323,14 @@ pub enum Aviso {
     Archivos(Archivos),
     /// v1.8: estado, transcripción, notas, consejo o fin de una reunión.
     Reunion(Reunion),
+    /// v1.9: artefacto listo para ver.
+    Artefacto(ArtefactoEv),
+    /// v1.9: una solicitud necesita al usuario (la app se trae al frente).
+    Atencion(Atencion),
+    /// v1.9: cambio de un ajuste del sistema (solicitud / fin).
+    Sistema(SistemaEv),
+    /// v1.9: estudio de carpetas (solicitud / progreso / fin).
+    Estudio(EstudioEv),
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -1058,7 +1374,11 @@ impl SesionF1 {
                          else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) }
                          else if let Some(e) = Delegacion::desde(s) { out.push(Aviso::Delegacion(e)) }
                          else if let Some(e) = Archivos::desde(s) { out.push(Aviso::Archivos(e)) }
-                         else if let Some(e) = Reunion::desde(s) { out.push(Aviso::Reunion(e)) },
+                         else if let Some(e) = Reunion::desde(s) { out.push(Aviso::Reunion(e)) }
+                         else if let Some(e) = ArtefactoEv::desde(s) { out.push(Aviso::Artefacto(e)) }
+                         else if let Some(e) = SistemaEv::desde(s) { out.push(Aviso::Sistema(e)) }
+                         else if let Some(e) = EstudioEv::desde(s) { out.push(Aviso::Estudio(e)) }
+                         else if s.nombre == "atencion.requerida" { if let Ok(a) = Atencion::desde(d) { out.push(Aviso::Atencion(a)) } },
                 }
             }
             _ => {}
@@ -2311,7 +2631,7 @@ mod tests {
         assert_eq!(g.nodos.len(), 8);
         assert_eq!(g.aristas.len(), 8);
         assert_eq!(g.descartadas, 0);
-        for t in TIPOS_NODO.iter().filter(|t| **t != "tarea") { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
+        for t in TIPOS_NODO.iter().filter(|t| !["tarea", "tema", "persona", "documento"].contains(*t)) { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
         // solo «yo», sin aristas
         let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Jeampier"}],"aristas":[],"actualizado":0})).unwrap();
         assert_eq!((g.nodos.len(), g.aristas.len()), (1, 0));
@@ -2326,7 +2646,7 @@ mod tests {
         assert_eq!(g.actualizado, Value::Null);
         // errores
         for d in [json!({}), json!({"nodos":{}}), json!({"nodos":[{"tipo":"dato","etiqueta":"x"}]}),
-                  json!({"nodos":[{"id":"a","tipo":"persona","etiqueta":"x"}]}), json!({"nodos":[{"id":"a","tipo":"dato"}]}),
+                  json!({"nodos":[{"id":"a","tipo":"organizacion","etiqueta":"x"}]}), json!({"nodos":[{"id":"a","tipo":"dato"}]}),
                   json!({"nodos":[{"id":"a","tipo":"dato","etiqueta":"x","detalle":3}]}), json!({"nodos":[],"aristas":"no"})] {
             assert!(Grafo::desde(&d).is_err(), "{d} debió rechazarse");
         }
@@ -2535,6 +2855,151 @@ mod tests {
         assert_eq!(normalizar_resultado_eliminar(&json!({})).unwrap(), json!({}));
         assert_eq!(normalizar_resultado_eliminar(&json!({"eliminados":["~/a"]})).unwrap(), json!({"eliminados":["~/a"],"fallidos":[]}));
         assert!(normalizar_resultado_eliminar(&json!({"eliminados":[3]})).is_err());
+    }
+    // ---------- v1.9 ----------
+    fn art_ok() -> Value { json!({"artefacto_id":"20261013-1530-informe","titulo":"Informe  de ventas","tipo":"pagina","ruta":"~/Documentos/Jarvis/Artefactos/20261013-1530-informe/index.html","formato":"html","origen":"jarvis","bytes":5120}) }
+    fn sis_ok() -> Value { json!({"solicitud_id":"sis-1","nonce":"n0","ajuste":"volumen_salida","valor_actual":40,"valor_nuevo":60,"caduca_ts":1760380000.0}) }
+    fn est_ok() -> Value { json!({"solicitud_id":"est-1","nonce":"n0","n_archivos":12840,"bytes":734003200u64,"n_proyectos":23,"eta_min":42.5,"caduca_ts":1760380000.0}) }
+    #[test]
+    fn v19_artefactos() {
+        let s = parse_linea(&ev("artefacto.listo", art_ok())).unwrap();
+        let Some(Aviso::Artefacto(ArtefactoEv::Listo(a))) = SesionF1::default().procesar(&s).pop() else { panic!() };
+        assert_eq!((a.titulo.as_str(), a.formato.as_str(), a.bytes, a.creado_ts), ("Informe de ventas", "html", 5120, None));
+        let con = |k: &str, v: Value| { let mut d = art_ok(); d[k] = v; ev("artefacto.listo", d) };
+        for l in [con("artefacto_id", json!("../x")), con("artefacto_id", json!("")), con("titulo", json!(" ")), con("tipo", json!("video")),
+                  con("formato", json!("pdf")), con("origen", json!("web")), con("ruta", json!("Documentos/a.html")),
+                  con("ruta", json!("~/a/../../etc/passwd.html")), con("ruta", json!("~/a/index.md")),   // no es .html
+                  con("bytes", json!(-1)), con("bytes", json!("5"))] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        let mut md = art_ok(); md["formato"] = json!("md"); md["ruta"] = json!("/home/jp/Documentos/Jarvis/Artefactos/x/index.md"); md["origen"] = json!("delegacion");
+        assert!(parse_linea(&ev("artefacto.listo", md.clone())).is_ok());
+        // listar: descarta las malas y repetidas, ordena del más reciente al más antiguo
+        let mut b = md.clone(); b["artefacto_id"] = json!("20261014-0900-b");
+        let mut c = art_ok(); c["artefacto_id"] = json!("20261012-0800-c"); c["creado_ts"] = json!(1760000000.0);
+        let l = normalizar_artefactos(&json!({"artefactos":[art_ok(), b, json!({"titulo":"mal"}), art_ok(), c]})).unwrap();
+        let ids: Vec<&str> = l["artefactos"].as_array().unwrap().iter().map(|x| x["artefacto_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["20261012-0800-c", "20261014-0900-b", "20261013-1530-informe"]);
+        assert!(normalizar_artefactos(&json!({})).is_err());
+        assert_eq!(normalizar_artefactos(&json!({"items":[]})).unwrap(), json!({"artefactos":[]}));
+        // leer: solo sale el id; el contenido ≤ 2 MB
+        assert_eq!(validar_leer_artefacto(&json!({"artefacto_id":"a-1","ruta":"/etc/passwd"})).unwrap(), json!({"artefacto_id":"a-1"}));
+        assert!(validar_leer_artefacto(&json!({"artefacto_id":"../../x"})).is_err());
+        assert_eq!(normalizar_leer_artefacto(&json!({"contenido":"# Hola"})).unwrap(), json!({"contenido":"# Hola"}));
+        assert!(normalizar_leer_artefacto(&json!({"contenido":"x".repeat(MAX_ARTEFACTO + 1)})).is_err());
+        assert!(normalizar_leer_artefacto(&json!({})).is_err());
+        // líneas grandes: solo la resp de artefacto.leer pasa de 64 KiB
+        let grande = "a".repeat(300_000);
+        let resp = json!({"v":1,"tipo":"resp","nombre":"artefacto.leer","ref":"ui-1","datos":{"contenido":grande}}).to_string();
+        assert!(parse_linea(&resp).is_ok());
+        let otro = json!({"v":1,"tipo":"evento","nombre":"turno.respuesta","seq":1,"datos":{"turno_id":"t","texto_completo":grande}}).to_string();
+        assert!(parse_linea(&otro).is_err());
+        let enorme = json!({"v":1,"tipo":"resp","nombre":"artefacto.leer","ref":"ui-1","datos":{"contenido":"a".repeat(MAX_LINEA_ARTEFACTO)}}).to_string();
+        assert!(parse_linea(&enorme).is_err());
+    }
+    #[test]
+    fn v19_atencion_y_preguntas() {
+        let s = parse_linea(&ev("atencion.requerida", json!({"tipo":"delegacion.solicitud","ref_id":"sol-1","titulo":"Crear  CLI"}))).unwrap();
+        let Some(Aviso::Atencion(a)) = SesionF1::default().procesar(&s).pop() else { panic!() };
+        assert_eq!((a.clase.as_str(), a.ref_id.as_str(), a.titulo.as_str()), ("delegacion", "sol-1", "Crear CLI"));
+        assert_eq!(clase_atencion("turno.pregunta"), "pregunta");
+        assert_eq!(clase_atencion("archivos.eliminar.solicitud"), "archivos");
+        assert_eq!(clase_atencion("estudio"), "estudio");
+        for d in [json!({"tipo":"delegacion","titulo":"x"}), json!({"tipo":"","ref_id":"a","titulo":""}), json!({"tipo":"a b","ref_id":"a","titulo":""}),
+                  json!({"tipo":"sistema","ref_id":"a"}), json!({"tipo":"sistema","ref_id":"a","titulo":"x".repeat(301)})] {
+            assert!(parse_linea(&ev("atencion.requerida", d.clone())).is_err(), "{d}");
+        }
+        assert!(parse_linea(&ev("atencion.resuelta", json!({"ref_id":"sol-1"}))).is_ok());
+        assert!(parse_linea(&ev("atencion.resuelta", json!({}))).is_err());
+        // turno.pregunta
+        let p = json!({"turno_id":"t-1","pregunta_id":"p-1","pregunta":"¿Para qué carpeta?","opciones":["Documentos"," Descargas "],"multiple":false,"libre":true});
+        let s = parse_linea(&ev("turno.pregunta", p.clone())).unwrap();
+        let Some(Turno::Pregunta(q)) = Turno::desde(&s) else { panic!() };
+        assert_eq!((q.opciones, q.multiple, q.libre), (vec!["Documentos".to_string(), "Descargas".to_string()], false, true));
+        let sin = Pregunta::desde(&json!({"turno_id":"t","pregunta_id":"p","pregunta":"¿Cuál?","multiple":true,"libre":false})).unwrap();
+        assert!(sin.libre && !sin.multiple, "sin opciones: campo libre obligatorio y nunca múltiple");
+        let con = |k: &str, v: Value| { let mut d = p.clone(); d[k] = v; ev("turno.pregunta", d) };
+        for l in [con("pregunta", json!("")), con("pregunta_id", json!("p 1")), con("opciones", json!(["a","b","c","d","e"])),
+                  con("opciones", json!(["a","A"])), con("opciones", json!([""])), con("opciones", json!([3])), con("multiple", json!("si")),
+                  con("turno_id", json!(""))] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        // pregunta.responder: solo id y respuesta
+        assert_eq!(validar_responder_pregunta(&json!({"pregunta_id":"p-1","respuesta":"  Documentos ","extra":1})).unwrap(), json!({"pregunta_id":"p-1","respuesta":"Documentos"}));
+        assert_eq!(validar_responder_pregunta(&json!({"pregunta_id":"p-1","respuesta":["a"," b "]})).unwrap(), json!({"pregunta_id":"p-1","respuesta":["a","b"]}));
+        for d in [json!({"pregunta_id":"p-1","respuesta":""}), json!({"pregunta_id":"p-1","respuesta":[]}), json!({"pregunta_id":"p-1","respuesta":["a","a"]}),
+                  json!({"pregunta_id":"p-1","respuesta":["a","b","c","d","e"]}), json!({"pregunta_id":"p-1","respuesta":3}), json!({"respuesta":"a"}),
+                  json!({"pregunta_id":"p-1","respuesta":"x".repeat(2001)})] {
+            assert!(validar_responder_pregunta(&d).is_err(), "{d}");
+        }
+        // hola se suscribe a lo nuevo; las vías nuevas son conocidas
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        let subs = v["datos"]["suscribir"].as_array().unwrap();
+        for x in ["artefacto.*", "atencion.*", "sistema.*", "estudio.*"] { assert!(subs.iter().any(|s| s == x), "{x}"); }
+        for x in ["crear_artefacto", "preguntar", "info_sistema", "cambiar_ajuste", "estudiar_carpetas", "consultar_conocimiento"] { assert!(VIAS.contains(&x)); }
+        for x in ["tema", "persona", "documento"] { assert!(TIPOS_NODO.contains(&x)); }
+        let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Tú"},{"id":"t1","tipo":"tema","etiqueta":"Pagos"},
+            {"id":"p1","tipo":"persona","etiqueta":"Carla"},{"id":"d1","tipo":"documento","etiqueta":"README.md"}],"aristas":[{"de":"yo","a":"t1","tipo":"x"}]})).unwrap();
+        assert_eq!(g.nodos.len(), 4);
+    }
+    #[test]
+    fn v19_sistema() {
+        let s = parse_linea(&ev("sistema.cambio.solicitud", sis_ok())).unwrap();
+        let Some(Aviso::Sistema(SistemaEv::Solicitud(x))) = SesionF1::default().procesar(&s).pop() else { panic!() };
+        assert_eq!((x.ajuste.as_str(), x.valor_actual.clone(), x.valor_nuevo.clone()), ("volumen_salida", json!(40), json!(60)));
+        let mut t = sis_ok(); t["ajuste"] = json!("tema"); t["valor_actual"] = json!("claro"); t["valor_nuevo"] = json!("oscuro");
+        assert!(parse_linea(&ev("sistema.cambio.solicitud", t)).is_ok());
+        let mut b = sis_ok(); b["ajuste"] = json!("no_molestar"); b["valor_actual"] = Value::Null; b["valor_nuevo"] = json!(true);
+        assert!(parse_linea(&ev("sistema.cambio.solicitud", b)).is_ok());
+        let con = |k: &str, v: Value| { let mut d = sis_ok(); d[k] = v; ev("sistema.cambio.solicitud", d) };
+        for l in [con("nonce", json!("")), con("ajuste", json!("rm -rf")), con("valor_nuevo", Value::Null), con("valor_nuevo", json!({"a":1})),
+                  con("valor_nuevo", json!("x".repeat(65))), con("caduca_ts", json!(0)), con("solicitud_id", json!(""))] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        let s = parse_linea(&ev("sistema.cambio.fin", json!({"ok":true,"valor":60}))).unwrap();
+        let Some(SistemaEv::Fin(f)) = SistemaEv::desde(&s) else { panic!() };
+        assert!(f.ok && f.valor == json!(60) && f.solicitud_id.is_none());
+        assert!(parse_linea(&ev("sistema.cambio.fin", json!({"valor":60}))).is_err());
+        assert!(parse_linea(&ev("sistema.otro", json!({}))).is_ok(), "otros sistema.* no se validan (versiones futuras)");
+        // lo que sale: solo id, nonce y aprobado (nunca el ajuste ni el valor)
+        assert_eq!(validar_responder_solicitud(&json!({"solicitud_id":"sis-1","nonce":"n","aprobado":true,"valor_nuevo":100,"ajuste":"brillo"}), "sistema.cambio.responder").unwrap(),
+                   json!({"solicitud_id":"sis-1","nonce":"n","aprobado":true}));
+        assert!(validar_responder_solicitud(&json!({"solicitud_id":"sis-1","nonce":"n","aprobado":1}), "x").is_err());
+        assert_eq!(normalizar_resp_sistema(&json!({})).unwrap(), json!({}));
+        assert_eq!(normalizar_resp_sistema(&json!({"ok":false,"valor":40,"motivo":"sin pactl"})).unwrap(), json!({"ok":false,"valor":40,"motivo":"sin pactl"}));
+    }
+    #[test]
+    fn v19_estudio() {
+        let s = parse_linea(&ev("estudio.solicitud", est_ok())).unwrap();
+        let Some(Aviso::Estudio(EstudioEv::Solicitud(x))) = SesionF1::default().procesar(&s).pop() else { panic!() };
+        assert_eq!((x.n_archivos, x.n_proyectos, x.eta_min), (12840, 23, 42.5));
+        let con = |k: &str, v: Value| { let mut d = est_ok(); d[k] = v; ev("estudio.solicitud", d) };
+        for l in [con("n_archivos", json!(-1)), con("bytes", json!("1")), con("eta_min", json!(-2)), con("nonce", json!("")), con("caduca_ts", Value::Null)] {
+            assert!(parse_linea(&l).is_err(), "debería rechazarse: {l}");
+        }
+        let p = json!({"fase":"extraccion","hechos":120,"total":12840,"actual":"Proyectos/jarvis/README.md","pausado":false});
+        let s = parse_linea(&ev("estudio.progreso", p.clone())).unwrap();
+        let Some(EstudioEv::Progreso(g)) = EstudioEv::desde(&s) else { panic!() };
+        assert_eq!((g.hechos, g.actual.as_deref()), (120, Some("Proyectos/jarvis/README.md")));
+        // la ruta actual debe ser relativa: absoluta, ~ o con .. → se descarta (el progreso vale)
+        for r in ["/etc/shadow", "~/x", "a/../../b"] {
+            let mut q = p.clone(); q["actual"] = json!(r);
+            assert_eq!(ProgresoEstudio::desde(&q).unwrap().actual, None, "{r}");
+        }
+        let mut q = p.clone(); q["hechos"] = json!(99999);
+        assert_eq!(ProgresoEstudio::desde(&q).unwrap().hechos, 12840, "hechos ≤ total");
+        for d in [json!({"hechos":1,"total":2}), json!({"fase":"x y","hechos":1,"total":2}), json!({"fase":"a","hechos":-1,"total":2}), json!({"fase":"a","hechos":1,"total":2,"pausado":"no"})] {
+            assert!(parse_linea(&ev("estudio.progreso", d.clone())).is_err(), "{d}");
+        }
+        let s = parse_linea(&ev("estudio.fin", json!({"n_archivos":12840,"n_proyectos":23,"n_fragmentos":48211,"duracion_s":2531.4}))).unwrap();
+        assert!(matches!(EstudioEv::desde(&s), Some(EstudioEv::Fin(FinEstudio { n_fragmentos: 48211, .. }))));
+        assert!(parse_linea(&ev("estudio.fin", json!({"n_archivos":1}))).is_err());
+        assert_eq!(normalizar_estado_estudio(&json!({"activo":false})).unwrap(), json!({"activo":false}));
+        assert_eq!(normalizar_estado_estudio(&json!({})).unwrap(), json!({"activo":false}));
+        let e = normalizar_estado_estudio(&json!({"activo":true,"progreso":{"fase":"resumen","hechos":3,"total":23,"pausado":true}})).unwrap();
+        assert_eq!((e["activo"].clone(), e["fase"].clone(), e["pausado"].clone()), (json!(true), json!("resumen"), json!(true)));
+        let e = normalizar_estado_estudio(&json!({"fase":"extraccion","hechos":3,"total":5})).unwrap();
+        assert_eq!(e["activo"], json!(true));
     }
     #[test]
     fn sim_vision_archivos_navegador() {

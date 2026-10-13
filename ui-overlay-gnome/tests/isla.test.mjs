@@ -1,7 +1,7 @@
 // node --test tests/isla.test.mjs — lógica pura de la isla (sin GNOME)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ModeloIsla, interpretar, colaTexto, rmsAhora, mmss} from '../jarvis-overlay@jarvis.local/isla.js';
+import {ModeloIsla, interpretar, colaTexto, rmsAhora, mmss, claseAtencion, textoAtencion} from '../jarvis-overlay@jarvis.local/isla.js';
 
 const ev = (nombre, datos) => interpretar({v: 1, tipo: 'evento', nombre, seq: 1, datos});
 
@@ -162,4 +162,77 @@ test('mmss', () => {
     assert.equal(mmss(0), '00:00');
     assert.equal(mmss(192.7), '03:12');
     assert.equal(mmss(3723), '1:02:03');
+});
+
+// ---------- v1.9: atención inmediata ----------
+const aten = (tipo, ref, titulo) => ev('atencion.requerida', {tipo, ref_id: ref, titulo});
+
+test('atención: píldora persistente hasta resolverse (archivos por su fin, sistema sin id, delegación por su progreso)', () => {
+    const m = new ModeloIsla();
+    assert.ok(m.aplicar(ev('archivos.eliminar.solicitud', {solicitud_id: 'elim-1', caduca_ts: 2e9})) === false);
+    assert.ok(m.aplicar(aten('archivos.eliminar.solicitud', 'elim-1', 'Mover 4 elementos a la Papelera')));
+    assert.equal(m.fase, 'atencion');
+    assert.equal(m.textoAtencion, 'Necesito tu aprobación: Mover 4 elementos a la Papelera');
+    assert.equal(m.proximaCaducidad, 2e9, 'usa la caducidad de la solicitud');
+    m.aplicar(aten('sistema.cambio.solicitud', 'sis-1', 'Cambiar volumen salida'));
+    m.aplicar(aten('delegacion.solicitud', 'sol-1', 'Crear la CLI de notas'));
+    assert.equal(m.textoAtencion, 'Necesito tu aprobación (3): Crear la CLI de notas');
+    // otra solicitud de archivos no la resuelve; la suya sí
+    assert.equal(m.aplicar(ev('archivos.eliminar.fin', {solicitud_id: 'elim-9', eliminados: []})), false);
+    assert.ok(m.aplicar(ev('archivos.eliminar.fin', {solicitud_id: 'elim-1', eliminados: [], fallidos: []})));
+    assert.equal(m.pendientes.length, 2);
+    m.aplicar(ev('sistema.cambio.fin', {ok: true, valor: 60}));          // sin solicitud_id: resuelve las de sistema
+    m.aplicar(ev('delegacion.progreso', {delegacion_id: 'd', fase: 'inicio'}));
+    assert.equal(m.pendientes.length, 0);
+    assert.equal(m.fase, 'oculta');
+});
+
+test('atención: durante un turno espera y aparece al acabar; caduca sola; atencion.resuelta', () => {
+    const m = new ModeloIsla();
+    m.aplicar(ev('despertar.detectado', {turno_id: 't-1'}));
+    m.aplicar(ev('estado.cambio', {estado: 'hablando'}));
+    assert.equal(m.aplicar(aten('estudio.solicitud', 'est-1', 'Estudiar 12 840 archivos')), false, 'no interrumpe el turno');
+    assert.equal(m.fase, 'hablando');
+    m.aplicar(ev('turno.fin', {turno_id: 't-1', resultado: 'ok'}));
+    m.descansar();   // fin de la fase de salida
+    assert.equal(m.fase, 'atencion');
+    assert.equal(m.aplicar(ev('estudio.progreso', {fase: 'inventario', hechos: 0, total: 9})), true);
+    assert.equal(m.fase, 'oculta');
+    // caducidad por defecto (10 min) sin solicitud conocida
+    m.aplicar({...aten('sistema', 'sis-2', 'x'), ahoraS: 1000});
+    assert.equal(m.proximaCaducidad, 1600);
+    assert.equal(m.caducar(1599), false);
+    assert.equal(m.caducar(1600), true);
+    assert.equal(m.fase, 'oculta');
+    m.aplicar(aten('sistema', 'sis-3', 'y'));
+    assert.ok(m.aplicar(ev('atencion.resuelta', {ref_id: 'sis-3'})));
+    assert.equal(m.fase, 'oculta');
+});
+
+test('atención: una pregunta se cierra con el turno siguiente (voz o texto); la reunión vuelve después', () => {
+    const m = new ModeloIsla();
+    m.aplicar(ev('reunion.estado', {reunion_id: 'r-1', activa: true, inicio_ts: 1, fuentes: {mic: true, sistema: true}}));
+    assert.equal(m.fase, 'reunion');
+    m.aplicar(ev('turno.pregunta', {turno_id: 't-5', pregunta_id: 'p-1', pregunta: '¿Cómo las organizo?', opciones: []}));
+    assert.ok(m.aplicar({...aten('turno.pregunta', 'p-1', '¿Cómo las organizo?'), ahoraS: 0}));
+    assert.equal(m.fase, 'atencion', 'la atención va por delante de la píldora de la reunión');
+    assert.equal(m.textoAtencion, 'Tengo una pregunta: ¿Cómo las organizo?');
+    assert.equal(m.proximaCaducidad, 300);
+    m.aplicar(ev('turno.inicio', {turno_id: 't-5', activacion: 'texto'}));   // el mismo turno no la responde
+    assert.equal(m.pendientes.length, 1);
+    m.aplicar(ev('turno.inicio', {turno_id: 't-6', activacion: 'ptt'}));
+    assert.equal(m.pendientes.length, 0);
+    assert.equal(m.fase, 'reunion');
+});
+
+test('atención: interpretar valida y recorta; claseAtencion y textoAtencion', () => {
+    assert.equal(ev('atencion.requerida', {tipo: 'delegacion.solicitud', titulo: 'x'}), null, 'sin ref_id');
+    const e = ev('atencion.requerida', {tipo: 'delegacion.solicitud', ref_id: 's', titulo: '  Una   tarea ' + 'muy '.repeat(40)});
+    assert.equal(e.clase, 'delegacion');
+    assert.ok(e.titulo.length <= 60 && e.titulo.endsWith('…') && e.titulo.startsWith('Una tarea'));
+    assert.equal(claseAtencion('turno.pregunta'), 'pregunta');
+    assert.equal(claseAtencion('archivos.eliminar.solicitud'), 'archivos');
+    assert.equal(textoAtencion([]), '');
+    assert.equal(textoAtencion([{clase: 'estudio', titulo: ''}]), 'Necesito tu aprobación');
+    assert.equal(ev('delegacion.solicitud', {solicitud_id: 's', caduca_ts: 'x'}), null);
 });

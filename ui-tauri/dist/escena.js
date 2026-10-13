@@ -70,8 +70,9 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
  // Disposición determinista (mismo grafo → mismas posiciones): un sector angular por tipo, en el plano de la
  // pantalla (no rota) para que las etiquetas no bailen; con muchos nodos se reparten en 2–3 anillos.
  const TIPOS={yo:{col:'#E6FBFF',forma:'yo',tam:.5},proyecto:{col:'#B48CFF',forma:'hex',tam:.3},skill:{col:'#FFC24A',forma:'rombo',tam:.24},
-  sesion:{col:'#6FA8FF',forma:'cuadro',tam:.2},dato:{col:C.a2,forma:'circulo',tam:.22},tarea:{col:'#FF8A5B',forma:'tri',tam:.24}};
- const ORDEN=['proyecto','tarea','skill','sesion','dato'];   // sectores en sentido horario desde arriba (v1.4: tareas junto a sus proyectos)
+  sesion:{col:'#6FA8FF',forma:'cuadro',tam:.2},dato:{col:C.a2,forma:'circulo',tam:.22},tarea:{col:'#FF8A5B',forma:'tri',tam:.24},
+  tema:{col:'#FF6FB5',forma:'estrella',tam:.24},persona:{col:'#9BE36B',forma:'persona',tam:.22},documento:{col:'#C9D6DF',forma:'doc',tam:.2}};   // v1.9: estudio de carpetas
+ const ORDEN=['proyecto','tarea','tema','skill','sesion','dato','documento','persona'];   // sectores en sentido horario desde arriba (v1.4: tareas junto a sus proyectos)
  const RS=2.12;                                      // las aristas de «yo» salen de la superficie de la esfera
  const texForma={};
  function formaTex(f){if(texForma[f])return texForma[f];const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
@@ -82,6 +83,9 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   else if(f=='cuadro')x.rect(22,22,20,20);
   else if(f=='tri'){x.moveTo(32,18);x.lineTo(45,43);x.lineTo(19,43);x.closePath()}
   else if(f=='hex'){for(let i=0;i<6;i++){const a=i/6*Math.PI*2+Math.PI/6;x.lineTo(32+Math.cos(a)*13,32+Math.sin(a)*13)}x.closePath()}
+  else if(f=='estrella'){for(let i=0;i<10;i++){const a=i/10*Math.PI*2-Math.PI/2,r=i%2?6:14;x.lineTo(32+Math.cos(a)*r,32+Math.sin(a)*r)}x.closePath()}
+  else if(f=='persona'){x.arc(32,24,6.5,0,7);x.moveTo(20,45);x.arc(32,45,12,Math.PI,0)}
+  else if(f=='doc'){x.moveTo(23,18);x.lineTo(36,18);x.lineTo(42,24);x.lineTo(42,46);x.lineTo(23,46);x.closePath()}
   if(f=='yo'){x.arc(32,32,15,0,7);x.stroke();x.beginPath();x.arc(32,32,6,0,7);x.fill()}else x.fill();
   return texForma[f]=new THREE.CanvasTexture(c);}
  const G={grupo:new THREE.Group(),nodos:[],idx:new Map(),aristas:[],R:0,hover:null,vecinos:new Set(),eg:null,ecol:null,guias:[]};

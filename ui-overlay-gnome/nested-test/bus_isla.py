@@ -6,7 +6,10 @@ y reproduce la secuencia del contrato app-v1 §v1.5: despertar → escuchando �
 hablando (oraciones + tts.envelope a 50 Hz con t_mono_ns reales) → fin; luego un rechazado, la prueba de foco
 (ventana «Jarvis»), animaciones reducidas, clic y reconexión.
 v1.8: simula una reunión de ~2 min (--reunion-s) con transcripción alternada tú/otros, notas que se reemplazan, consejos de
-los 5 tipos (dos de prioridad 1 que expanden la isla), una pregunta respondida en silencio (hablada:false) y el fin con acta. En cada paso pide una captura a la sesión anidada
+los 5 tipos (dos de prioridad 1 que expanden la isla), una pregunta respondida en silencio (hablada:false) y el fin con acta.
+v1.9: atención inmediata — píldora ámbar persistente (sin timeline) hasta resolverse por su fin, por el turno siguiente (pregunta),
+por caducidad o con atencion.resuelta; varias a la vez; clic sin app → app-comando; con la ventana «Jarvis» abierta detrás, la
+isla la trae al frente (atencion-al-frente). --solo-v19 salta el resto del guion. En cada paso pide una captura a la sesión anidada
 (org.gnome.Shell.Screenshot, sesión D-Bus aislada) y lee el Diagnostico de la extensión (sin textos del usuario).
 
 Uso (dentro de la sesión aislada, ver probar-isla.sh):
@@ -21,6 +24,7 @@ P.add_argument("--prefijo", default="isla-")
 P.add_argument("--ventana-jarvis", default="", help="comando que abre una ventana con título «Jarvis»")
 P.add_argument("--clic-marca", default="", help="archivo que crea app-comando al hacer clic")
 P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la reunión simulada (s)")
+P.add_argument("--solo-v19", action="store_true", help="solo el reposo y la atención inmediata (v1.9)")
 A = P.parse_args()
 
 if os.path.basename(A.sock) == "bus-v1.sock":
@@ -273,6 +277,101 @@ async def reunion_simulada(seg_total):
 
 
 
+async def atencion_v19():
+    """v1.9: píldora ámbar «Necesito tu aprobación: …» persistente hasta resolverse; sin timeline (consumo de reposo)."""
+    for s in ("atencion.*", "archivos.*", "sistema.*", "estudio.*", "delegacion.*"):
+        comprobar(f"hola se suscribe a {s}", s in subs_hola, str(subs_hola))
+    ahora = time.time()
+    pub("archivos.eliminar.solicitud", {"solicitud_id": "elim-1", "nonce": "n", "motivo": "x", "caduca_ts": round(ahora + 600, 3),
+                                        "archivos": [{"ruta": "~/Descargas/a.iso", "tipo": "archivo", "tam_bytes": 1}]})
+    pub("atencion.requerida", {"tipo": "archivos.eliminar.solicitud", "ref_id": "elim-1", "titulo": "Mover 4 elementos a la Papelera"})
+    await asyncio.sleep(0.8)
+    d = captura("19-atencion")
+    comprobar("atención: píldora ámbar visible, sin timeline", d.get("visible") and d.get("fase") == "atencion" and d.get("vista") == "mini"
+              and d.get("ambar") and not d.get("timeline") and d.get("atencion") == 1, json.dumps(d))
+    comprobar("atención: solo el temporizador de caducidad", d.get("temporizadores") == ["_tCaduca"], json.dumps(d))
+    await medir_cpu("píldora de atención", 6)
+    d = diag()
+    comprobar("atención: sigue visible (persistente)", d.get("visible") and d.get("fase") == "atencion", json.dumps(d))
+    # un turno por encima: la píldora espera y vuelve al acabar
+    pub("despertar.detectado", {"turno_id": "t-a1", "frase": "jarvis", "confianza": 0.9})
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    await asyncio.sleep(0.6)
+    comprobar("atención: un turno la tapa", diag().get("fase") == "escuchando")
+    pub("turno.fin", {"turno_id": "t-a1", "resultado": "vacio", "motivo": "sin_voz"})
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    d = await esperar(lambda d: d.get("fase") == "atencion", 4)
+    comprobar("atención: vuelve tras el turno", d.get("visible") and d.get("fase") == "atencion", json.dumps(d))
+    # dos a la vez; se resuelven por su fin
+    pub("sistema.cambio.solicitud", {"solicitud_id": "sis-1", "nonce": "n", "ajuste": "volumen_salida", "valor_actual": 40, "valor_nuevo": 60,
+                                     "caduca_ts": round(time.time() + 600, 3)})
+    pub("atencion.requerida", {"tipo": "sistema.cambio.solicitud", "ref_id": "sis-1", "titulo": "Cambiar volumen de salida"})
+    await asyncio.sleep(0.6)
+    d = captura("20-atencion-dos")
+    comprobar("atención: dos pendientes", d.get("atencion") == 2 and d.get("fase") == "atencion", json.dumps(d))
+    pub("archivos.eliminar.fin", {"solicitud_id": "elim-1", "eliminados": ["~/Descargas/a.iso"], "fallidos": []})
+    await asyncio.sleep(0.4)
+    comprobar("atención: su fin resuelve solo esa", diag().get("atencion") == 1)
+    pub("sistema.cambio.fin", {"ok": True, "valor": 60})
+    d = await esperar(lambda d: not d.get("visible"), 4)
+    comprobar("atención: resueltas → oculta sin temporizadores", not d.get("visible") and d.get("temporizadores") == [] and d.get("atencion") == 0, json.dumps(d))
+    # pregunta: la cierra el turno siguiente (respuesta por voz)
+    pub("turno.pregunta", {"turno_id": "t-p", "pregunta_id": "p-1", "pregunta": "¿Cómo las organizo?", "opciones": ["Por fecha"], "multiple": False, "libre": True})
+    pub("atencion.requerida", {"tipo": "turno.pregunta", "ref_id": "p-1", "titulo": "¿Cómo organizo tus descargas?"})
+    await asyncio.sleep(0.6)
+    captura("21-atencion-pregunta")
+    pub("turno.inicio", {"turno_id": "t-q", "activacion": "ptt"})
+    pub("turno.fin", {"turno_id": "t-q", "resultado": "cancelado"})
+    d = await esperar(lambda d: d.get("atencion") == 0 and not d.get("visible"), 4)
+    comprobar("atención: la pregunta se cierra con el turno siguiente", d.get("atencion") == 0, json.dumps(d))
+    # caducidad (la de la solicitud)
+    pub("estudio.solicitud", {"solicitud_id": "est-1", "nonce": "n", "n_archivos": 1, "bytes": 1, "n_proyectos": 1, "eta_min": 1,
+                              "caduca_ts": round(time.time() + 3, 3)})
+    pub("atencion.requerida", {"tipo": "estudio.solicitud", "ref_id": "est-1", "titulo": "Estudiar tus carpetas"})
+    await asyncio.sleep(0.6)
+    comprobar("atención: estudio pendiente", diag().get("fase") == "atencion")
+    d = await esperar(lambda d: not d.get("visible"), 6)
+    comprobar("atención: caduca sola con la solicitud", not d.get("visible") and d.get("atencion") == 0 and d.get("temporizadores") == [], json.dumps(d))
+    # clic sin la app abierta → app-comando
+    if A.clic_marca:
+        if os.path.exists(A.clic_marca):
+            os.unlink(A.clic_marca)
+        pub("atencion.requerida", {"tipo": "delegacion.solicitud", "ref_id": "sol-1", "titulo": "Crear la CLI de notas"})
+        await asyncio.sleep(0.8)
+        js = ("(() => { const Clutter = imports.gi.Clutter; const s = Clutter.get_default_backend().get_default_seat();"
+              " const v = s.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);"
+              " const m = Main.layoutManager.primaryMonitor; const x = m.x + m.width / 2, y = m.y + Main.panel.height + 20;"
+              " const t = GLib.get_monotonic_time();"
+              " v.notify_absolute_motion(t, x, y);"
+              " v.notify_button(t + 20000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);"
+              " v.notify_button(t + 80000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);"
+              " return 'clic'; })()")
+        log(f"clic virtual: {evaluar(js)}")
+        await asyncio.sleep(1.5)
+        comprobar("atención: clic sin la app → app-comando", os.path.exists(A.clic_marca))
+        comprobar("atención: tras el clic sigue pendiente (hasta resolverse)", diag().get("atencion") == 1)
+        pub("atencion.resuelta", {"ref_id": "sol-1"})
+        await esperar(lambda d: not d.get("visible"), 4)
+    # con la app «Jarvis» abierta pero detrás: la isla la trae al frente
+    if A.ventana_jarvis:
+        p = subprocess.Popen(shlex.split(A.ventana_jarvis))
+        await asyncio.sleep(2.5)
+        evaluar("(() => { const w = global.get_window_actors().map(a => a.meta_window).find(w => w.get_title().startsWith('Navegador')); Main.activateWindow(w); return 'ok'; })()")
+        await asyncio.sleep(1.0)
+        foco = lambda: evaluar("global.display.focus_window ? global.display.focus_window.get_title() : 'ninguna'")
+        log("foco antes: " + foco())
+        pub("delegacion.solicitud", {"solicitud_id": "sol-2", "nonce": "n", "titulo": "x", "instruccion": "x", "caduca_ts": round(time.time() + 600, 3),
+                                     "destino": {"tipo": "nuevo", "ruta": "~/x", "rama": "jarvis/x"}, "permisos": {"permitidos": [], "prohibidos": []}})
+        pub("atencion.requerida", {"tipo": "delegacion.solicitud", "ref_id": "sol-2", "titulo": "Crear la CLI de notas"})
+        await asyncio.sleep(1.2)
+        f = foco()
+        d = captura("22-atencion-app-al-frente")
+        comprobar("atención: la isla trae la app Jarvis al frente", "Jarvis" in f and not d.get("visible") and d.get("atencion") == 1, f"foco={f} {json.dumps(d)}")
+        pub("delegacion.progreso", {"delegacion_id": "d-1", "fase": "inicio"})
+        p.terminate(); p.wait(5)
+        await esperar(lambda d: not d.get("visible") and d.get("atencion") == 0, 4)
+
+
 async def servir():
     os.makedirs(os.path.dirname(A.sock), mode=0o700, exist_ok=True)
     if os.path.exists(A.sock):
@@ -300,6 +399,16 @@ async def guion():
     comprobar("reposo: isla oculta y sin timers", not d.get("visible") and not d.get("timeline") and d.get("temporizadores") == [], json.dumps(d))
 
     await medir_cpu("reposo, isla oculta", 10)
+
+    if A.solo_v19:
+        await atencion_v19()
+        ok = sum(1 for _, b in resultados if b)
+        log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
+        for n, b in resultados:
+            if not b:
+                log(f"  falló: {n}")
+        srv.close()
+        return
 
     # 1) despertar → escuchando
     pub("despertar.detectado", {"turno_id": "t-1", "frase": "jarvis", "confianza": 0.93, "hablante_ok": True, "latencia_ms": 180})
@@ -415,7 +524,10 @@ async def guion():
     if A.reunion_s > 0:
         await reunion_simulada(A.reunion_s)
 
-    # 10) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
+    # 10) v1.9: atención inmediata
+    await atencion_v19()
+
+    # 11) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
     srv.close()
     for c in list(clientes):
         c["w"].close()

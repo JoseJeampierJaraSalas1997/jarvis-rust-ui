@@ -72,3 +72,18 @@
     text-shadow: none;
     font-feature-settings: "tnum";
 }
+
+/* v1.9 — píldora de atención: ámbar, persistente, sin orbe (un punto ámbar fijo) */
+.jarvis-isla.mini.ambar {
+    border-radius: 17px;
+    border-color: rgba(255, 184, 56, 0.75);
+    background-color: #120c00;
+    box-shadow: 0 2px 16px 0 rgba(255, 170, 40, 0.38);
+}
+.jarvis-isla.mini.ambar .jarvis-isla-punto {
+    background-color: #ffb238;
+}
+.jarvis-isla.mini.ambar .jarvis-isla-estado.mini {
+    font-size: 13px;
+    color: #ffe2a8;
+}

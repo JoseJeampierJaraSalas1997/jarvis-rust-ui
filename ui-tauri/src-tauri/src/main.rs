@@ -48,6 +48,11 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         // v1.8: a la reunión solo sale el título (opcional); terminar / estado / notas van vacíos
         "reunion.iniciar" => validar_iniciar_reunion(&datos).map_err(|e| format!("invalido: {e}"))?,
         "reunion.terminar" | "reunion.estado" | "reunion.notas" => json!({}),
+        // v1.9: artefactos (solo el id), respuesta a una pregunta (id + respuesta), ajustes y estudio (id, nonce y aprobado)
+        "artefacto.listar" | "estudio.estado" | "estudio.pausar" | "estudio.reanudar" | "estudio.cancelar" => json!({}),
+        "artefacto.leer" => validar_leer_artefacto(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "pregunta.responder" => validar_responder_pregunta(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "sistema.cambio.responder" | "estudio.responder" => validar_responder_solicitud(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
@@ -62,6 +67,15 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "reunion.terminar" => return normalizar_terminar_reunion(&r).map_err(|e| format!("invalido: {e}")),
         "reunion.estado" => return EstadoReunion::desde(&r).and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())).map_err(|e| format!("invalido: {e}")),
         "reunion.notas" => return NotasReunion::desde(&r).and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())).map_err(|e| format!("invalido: {e}")),
+        _ => {}
+    }
+    // v1.9: artefactos (lista y contenido ≤ 2 MB), resultado de un ajuste y estado del estudio, validados
+    match nombre.as_str() {
+        "artefacto.listar" => return normalizar_artefactos(&r).map_err(|e| format!("invalido: {e}")),
+        "artefacto.leer" => return normalizar_leer_artefacto(&r).map_err(|e| format!("invalido: {e}")),
+        "sistema.cambio.responder" => return normalizar_resp_sistema(&r).map_err(|e| format!("invalido: {e}")),
+        "estudio.estado" => return normalizar_estado_estudio(&r).map_err(|e| format!("invalido: {e}")),
+        "pregunta.responder" | "estudio.responder" | "estudio.pausar" | "estudio.reanudar" | "estudio.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
         _ => {}
     }
     // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)
@@ -94,6 +108,30 @@ async fn enviar_cmd_crudo(app: &State<'_, App>, nombre: String, datos: Value) ->
 
 #[tauri::command]
 fn mono_ns_cmd() -> u64 { mono_ns() }
+
+/// v1.9 (`atencion.requerida`): trae la ventana al frente — la des-minimiza, la muestra, pide el foco y, como en Wayland el
+/// compositor puede negar el foco a una app que no lo tiene, además pide la atención del usuario (GNOME: «Jarvis está listo»).
+#[tauri::command]
+fn traer_al_frente(win: tauri::WebviewWindow) -> Result<Value, String> {
+    let minimizada = win.is_minimized().unwrap_or(false);
+    let _ = win.unminimize();
+    let _ = win.show();
+    let foco = win.set_focus().is_ok();
+    let _ = win.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    if env_si("JARVIS_UI_DEBUG") { eprintln!("UI traer_al_frente minimizada={minimizada} set_focus={foco}"); }
+    Ok(json!({"minimizada": minimizada, "foco": foco}))
+}
+
+/// v1.9: la webview (y los iframes de los artefactos) solo navegan dentro de la app: `tauri:`/`tauri.localhost` y `about:`
+/// (`about:srcdoc` del visor). Cualquier otra navegación (http, https, data:, blob:, file:) se bloquea: un artefacto no puede
+/// salir a la red cambiando de página. Las peticiones dentro de la página las corta la CSP del visor.
+fn navegacion_permitida(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        _ => false,
+    }
+}
 
 #[tauri::command]
 fn fps(v: f64, estado: String) { eprintln!("FPS {:.1} t_mono_ns={} estado={}", v, mono_ns(), estado); }
@@ -162,7 +200,13 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(App { modo })
-        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura])
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("guardia-navegacion")
+            .on_navigation(|_w, url| {
+                let ok = navegacion_permitida(url);
+                if !ok { eprintln!("UI navegación BLOQUEADA {}://{}", url.scheme(), url.host_str().unwrap_or("")); }
+                ok
+            }).build())
+        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente])
         .setup(|app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };

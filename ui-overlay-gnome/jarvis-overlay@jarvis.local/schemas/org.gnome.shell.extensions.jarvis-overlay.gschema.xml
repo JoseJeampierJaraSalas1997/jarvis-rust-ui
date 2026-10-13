@@ -22,6 +22,11 @@
       <default>''</default>
       <summary>Ruta del socket bus-v1 (vacío = $XDG_RUNTIME_DIR/jarvis/bus-v1.sock)</summary>
     </key>
+    <key name="atencion-al-frente" type="b">
+      <default>true</default>
+      <summary>Traer la ventana de Jarvis al frente cuando necesita tu aprobación o te hace una pregunta</summary>
+      <description>Con atencion.requerida, si la app Jarvis está abierta (minimizada o detrás de otra ventana) la isla la activa: en Wayland una app no puede traerse al frente sola. Si está desactivado solo se muestra la píldora ámbar.</description>
+    </key>
     <key name="app-comando" type="s">
       <default>''</default>
       <summary>Comando que abre la app Jarvis al hacer clic (vacío = ~/jarvis-personal/wt-app/scripts/jarvis-app)</summary>

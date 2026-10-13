@@ -112,6 +112,42 @@ salen en la conversación como siempre (el backend no las habla). Con `reunion.f
 conversación la tarjeta del **acta**: título, duración, nº de segmentos, ruta con «Copiar ruta» (sin ruta → «No se pudo escribir el
 acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_terminar` → «Reunión» / «Fin de reunión».
 
+**v1.9 — artefactos, atención, preguntas, sistema y estudio** (§v1.9):
+- **Artefactos** (`dist/artefactos.js`): con `artefacto.listo` aparece en la conversación una tarjeta violeta con tipo (Página /
+  Documento / Tabla / Diagrama), título, origen («Jarvis» o «Claude Code» si salió de una delegación), tamaño, ruta, una vista previa y
+  «Ver en grande», «Abrir carpeta» (copia la ruta de la carpeta) y «Copiar» (el contenido). El **visor** (modal grande, Esc cierra, Tab
+  no sale) muestra el HTML en un `<iframe sandbox="allow-scripts">` **sin `allow-same-origin`** (origen opaco: no ve la app, ni Tauri,
+  ni almacenamiento) cargado por `srcdoc` con una **CSP que bloquea toda la red** (`default-src 'none'`, solo scripts/estilos inline y
+  `data:`; sin `connect-src`, formularios ni `<base>`; se quitan los `<meta refresh>`), insertada SIEMPRE como primer elemento del
+  documento; «Código» enseña la fuente. El Markdown va con `md.js`. Además el núcleo bloquea cualquier navegación de la webview o de un
+  iframe fuera de `tauri://`/`about:` (guardia de navegación en `main.rs`). Botón «Artefactos» de la cabecera → panel con
+  `artefacto.listar` (filtro) que abre el visor. El contenido se pide con `artefacto.leer` (≤ 2 MB) y se guarda en memoria.
+- **Atención inmediata**: con `atencion.requerida {tipo, ref_id, titulo}` la app llama a `traer_al_frente` (des-minimizar, mostrar,
+  `set_focus` y `request_user_attention`), cierra los paneles modales, desplaza la conversación hasta la tarjeta de esa solicitud
+  (delegación, eliminación, ajuste, estudio o pregunta) y la resalta en ámbar ~3 s; el foco va al título, nunca al botón de confirmar.
+  Si el aviso llega antes que la solicitud se reintenta 6 s. En GNOME/Wayland una app no puede quitarse el minimizado ni robar el foco:
+  allí lo hace la isla (`atencion-al-frente`, ver `ui-overlay-gnome`), y sin isla queda el aviso «Jarvis está listo» del sistema.
+- **Preguntas** (`dist/pregunta.js`): `turno.pregunta` → tarjeta azul bajo la burbuja de Jarvis con las opciones como botones (simple:
+  un clic responde; múltiple: se marcan y «Responder (n)») y un campo libre → `pregunta.responder {pregunta_id, respuesta}`; `invalido` →
+  «ya no está pendiente». Responder hablando o escribiendo en la caja normal también la cierra («✓ Respondiste en la conversación: …») con el
+  siguiente turno (< 5 min). Solo clics reales (isTrusted).
+- **Sistema** (`dist/sistema.js`): la vía `info_sistema` se etiqueta «Sistema» y `cambiar_ajuste` «Ajuste del sistema». Con
+  `sistema.cambio.solicitud` aparece una tarjeta teal: ajuste (volumen de salida/entrada, silenciar, brillo, tema, luz nocturna, no
+  molestar; uno desconocido se nombra tal cual), «valor actual → nuevo» (porcentajes, Activado/Desactivado, Claro/Oscuro), cuenta atrás y
+  Confirmar / Cancelar con el mismo anti-clic accidental que la delegación (`dist/solicitud.js`: armado 1,2 s, sin foco automático, clics
+  sintéticos ignorados) → `sistema.cambio.responder {solicitud_id, nonce, aprobado}`. `sistema.cambio.fin {ok, valor}` (o la `resp` si ya
+  trae `ok`) → «✓ Hecho — Volumen de salida: 65 %» en la tarjeta y una línea en la conversación, o «No se pudo cambiar… (motivo)».
+- **Estudio de carpetas** (`dist/estudio.js`): `estudio.solicitud` → tarjeta dorada con archivos, tamaño, proyectos y tiempo estimado,
+  qué se excluye y el aviso «Todo se queda en esta PC» → «Empezar a estudiar» (anti-clic accidental) → `estudio.responder`. Panel HUD abajo a
+  la izquierda con `estudio.progreso`: fase legible, barra y %, «n de N», ruta actual (relativa), «En pausa» (turno, reunión o pausa del
+  usuario), Pausar/Reanudar y Cancelar con confirmación (`estudio.pausar|reanudar|cancelar`); «−» lo oculta (sigue en segundo plano) y el
+  chip «Estudio 42 %» de la cabecera lo vuelve a mostrar. Con `estudio.fin` el panel pasa a ✓ (20 s) y queda en la conversación el resumen
+  (archivos, proyectos, fragmentos, duración; `motivo:"cancelado"` → «Estudio cancelado»). Al conectar se pide `estudio.estado`. La
+  leyenda del grafo sube para no quedar debajo del panel.
+- **Grafo**: tipos nuevos `tema` ★ rosa, `persona` (silueta) verde lima y `documento` (hoja) gris azulado, con su sector y su leyenda
+  (solo aparecen en la leyenda cuando hay alguno, tras el estudio). Vías nuevas etiquetadas: Artefacto, Pregunta, Sistema, Ajuste del
+  sistema, Estudio y Conocimiento.
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -123,10 +159,29 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_SIM` | `1` conversación simulada · `ciclo` turnos en bucle (medir, `medir.sh`) · `modulos` simulador de módulos |
 | `JARVIS_UI_DEBUG=1` | HUD de fps/latencia y logs `FPS`/`LATENCIA`/`UI turno …` en stderr (textos solo con `JARVIS_DEBUG_TEXT=1`) |
 | `JARVIS_UI_QS` | Abre otra página/consulta (p. ej. `/prototipo-ab.html` = prototipo visual con teclas 1–0) |
-| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`; v1.7: `!arch:<acción>` (`solicitud` espera la tarjeta armada, `ver`, `sintetico` = clic sintético que debe ignorarse, `confirmar`, `cancelar`, `caducada`, `fin`, `resultado`). `!deleg:confirmar` y `!arch:confirmar` son los ÚNICOS caminos sin clic y solo existen con esta variable; v1.8: `!reu:<acción>[:arg]` (`abrir`, `titulo:<t>`, `iniciar`, `activa`, `segs:N`, `consejos:N`, `notas`, `arriba`, `abajo`, `hecho[:tipo]`, `pestanas:0/1`, `pestana:trans/notas/cons`, `consent`, `descartar`, `pedirnotas`, `terminar`, `acta`) |
+| `JARVIS_UI_AUTOTEST` | Solo pruebas: pasos `texto|!mic|!detener|!esperar:ms|!captura:sufijo` que la UI ejecuta al conectar; Mi voz: `!voz`, `!enrolar`, `!frase`, `!activar:0/1`, `!borrar`, `!cerrarvoz`, `!tecla:Escape`; v1.2: `!libre` (espera a que acabe el turno), `!tip:<id>` (fija el detalle de un nodo), `!soltar`, `!grafo` (vuelve a pedirlo), `!lector`, `!cerrarlector`; v1.4: `!deleg:<acción>[:arg]` (`solicitud` espera la tarjeta, `editar`, `escribir:<texto>`, `listo`, `existente`, `nuevo`, `filtro:<t>`, `repo:<n>`, `permisos`, `ver[:destino|fin]`, `confirmar`, `cancelar`, `caducada`, `progreso[:n]`, `detener`, `detener-si`, `fin`, `resultado`, `cerrartira`), `!desarrollo`, `!cerrardesarrollo`; v1.7: `!arch:<acción>` (`solicitud` espera la tarjeta armada, `ver`, `sintetico` = clic sintético que debe ignorarse, `confirmar`, `cancelar`, `caducada`, `fin`, `resultado`). `!deleg:confirmar` y `!arch:confirmar` son los ÚNICOS caminos sin clic y solo existen con esta variable; v1.8: `!reu:<acción>[:arg]` (`abrir`, `titulo:<t>`, `iniciar`, `activa`, `segs:N`, `consejos:N`, `notas`, `arriba`, `abajo`, `hecho[:tipo]`, `pestanas:0/1`, `pestana:trans/notas/cons`, `consent`, `descartar`, `pedirnotas`, `terminar`, `acta`); v1.9: `!art:<acción>[:arg]` (`listo`, `ver`, `abrir[:id]`, `codigo`, `cerrar`, `panel`, `cerrarpanel`, `n:N`),
+`!preg:<acción>[:arg]` (`pregunta`, `opcion:i`, `enviar`, `libre:<t>`, `escribir:<t>`, `respondida`, `sintetico`), `!sis:<acción>` (`solicitud`,
+`sintetico`, `confirmar`, `cancelar`, `fin`, `ver`), `!est:<acción>` (`solicitud`, `confirmar`, `cancelar`, `progreso`, `mitad`, `pausado`, `pausar`,
+`reanudar`, `detener`, `detener-si`, `fin`) y `!aten` (espera a que se haya atendido un `atencion.requerida`). `!sis:confirmar`, `!est:confirmar` y
+`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.9: `hola` también suscribe `artefacto.* atencion.* sistema.* estudio.*`; `VIAS` añade `crear_artefacto`, `preguntar`, `info_sistema`,
+  `cambiar_ajuste`, `estudiar_carpetas`, `consultar_conocimiento`; `TIPOS_NODO` añade `tema`, `persona`, `documento`. `validar` revisa
+  `artefacto.listo` (`Artefacto`: id `[A-Za-z0-9_.-]{1,128}`, título 1..300, tipo `pagina|documento|tabla|diagrama`, formato `html|md` con
+  la extensión de la ruta a juego, origen `jarvis|delegacion`, ruta mostrable sin `..`, `bytes` entero, `creado_ts` opcional),
+  `atencion.requerida` (`Atencion`: tipo corto, `ref_id` ≤ 200, título ≤ 300; `clase_atencion` lo reduce a delegacion/archivos/sistema/
+  estudio/pregunta) y `atencion.resuelta`, `turno.pregunta` (`Pregunta`: ≤ 4 opciones no vacías ni repetidas, sin opciones → campo libre
+  obligatorio y nunca múltiple), `sistema.cambio.solicitud` (`SolicitudSistema`: ajuste id corto, valores número/bool/texto ≤ 64/null,
+  `valor_nuevo` obligatorio) y `sistema.cambio.fin` (`FinSistema`), `estudio.solicitud|progreso|fin` (`actual` solo como ruta RELATIVA:
+  absoluta, `~` o con `..` se descarta; `hechos` ≤ `total`). `parse_linea` deja pasar de 64 KiB (hasta 6 MiB) solo la `resp` de
+  `artefacto.leer`. `enviar_cmd`: de `artefacto.leer` solo sale el id; de `pregunta.responder` el id y la respuesta (texto 1..2000 o 1..4
+  opciones); de `sistema.cambio.responder` y `estudio.responder` solo id/nonce/aprobado; `artefacto.listar`, `estudio.estado|pausar|
+  reanudar|cancelar` van vacíos; las `resp` se validan (`normalizar_artefactos`: descarta las malas y repetidas, del más reciente al más
+  antiguo; `normalizar_leer_artefacto` ≤ 2 MB; `normalizar_resp_sistema`; `normalizar_estado_estudio`). Comando `traer_al_frente` y
+  plugin «guardia-navegacion» (`on_navigation`: solo `tauri:`, `http(s)://tauri.localhost` y `about:`; lo demás se bloquea y se registra
+  «UI navegación BLOQUEADA»). El simulador interno (`JARVIS_UI_SIM=1`) aún no imita la v1.9: usar el bus falso.
 - v1.8: `hola` también suscribe `reunion.*`; `VIAS` añade `reunion_iniciar`/`reunion_terminar`. `validar` revisa `reunion.estado`
   (`EstadoReunion`: `activa` bool; activa exige `reunion_id`, `inicio_ts` > 0 y `fuentes {mic, sistema}`; título ≤ 120;
   `aviso_consentimiento` bool; sin reunión basta `{"activa": false}`), `reunion.transcripcion` (`SegmentoReunion`: hablante
@@ -202,5 +257,18 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   guion de ~2 min acelerado (24 trozos tú/otros, 3 notas, 6 consejos de los 5 tipos y prioridades 1–3), ocupado/invalido, pregunta
   en silencio, terminar → acta + fin + estado inactivo, por voz («acompáñame en la reunión» / «termina la reunión») y cierre
   automático (`--reunion-auto-fin`, motivo `tope`) sin audio del sistema (`--sin-sistema`). `--escala-reunion F` acelera el guion.
+- v1.9 en `cargo test`: `v19_artefactos` (válidos/inválidos, listar ordenado y sin repetidos, leer ≤ 2 MB, líneas grandes solo para
+  `artefacto.leer`), `v19_atencion_y_preguntas` (clases, inválidos, `pregunta.responder`, suscripciones, vías y tipos de nodo nuevos),
+  `v19_sistema` y `v19_estudio`. En `bus_falso.py --probar` (`tests/bus_falso_v19.py`): artefactos de los 4 tipos y uno de ~300 KB, el de la
+  delegación (origen `delegacion`), preguntas simple/múltiple/libre (por botón y por el turno siguiente), info del sistema, ajustes
+  confirmado/cancelado/fallido y fuera de la lista blanca, estudio con pausa por turno y del usuario, fin con nodos tema/persona/documento y
+  cancelación; `atencion.requerida` en cada solicitud. Opciones nuevas: `--con-artefactos`, `--escala-estudio F`, `--atencion-tras S`.
+- `node tests/v19.test.mjs`: CSP y `prepararHtml` (la CSP siempre primero, sin `refresh`/`<base>`), rutas y fechas de artefactos,
+  respuestas de preguntas y cierre por turno, valores legibles de ajustes, %/ETA/rutas/fases del estudio.
+- **Capturas sin tocar la sesión real**: `tests/capturas-anidadas.sh DIR [PREFIJO]` arranca un GNOME Shell 50 **headless** con su propia
+  sesión D-Bus, XDG y runtime temporales (la isla de este repo copiada y apuntando al bus falso), y dentro la app con el autotest
+  (`tests/capturas_v19.py`): A) artefactos, preguntas, sistema y estudio con capturas `PREFIJO-NN-*.png` (snapshot de WebKit) y un
+  servidor en 127.0.0.1:59999 que comprueba que la página del artefacto no logra salir a la red; B) la app minimizada dentro del shell
+  anidado + `--atencion-tras` → la ventana vuelve al frente con la tarjeta resaltada y la píldora ámbar aparece al cambiar de ventana.
 - `node tests/reunion.test.mjs`: tipos y prioridades de consejo, cronómetro, marcas de tiempo, aviso de fuentes, resumen del acta y
   orden/duplicados de consejos. `node tests/md.test.mjs` cubre también las listas de tareas.

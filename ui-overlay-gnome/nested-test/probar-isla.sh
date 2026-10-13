@@ -3,10 +3,10 @@
 #  - sesión D-Bus propia (dbus-run-session): no choca con org.gnome.Shell ni con local.jarvis.Overlay reales
 #  - XDG_* y GSettings (keyfile) propios en un directorio temporal; copia de la extensión (no toca ~/.local)
 #  - bus falso en un socket propio (nunca $XDG_RUNTIME_DIR/jarvis/bus-v1.sock)
-# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS]      (ISLA_TMP=dir para el estado temporal)
+# Uso: nested-test/probar-isla.sh [DIR_CAPTURAS] [--solo-v19]      (ISLA_TMP=dir para el estado temporal)
 set -uo pipefail
 T=$(cd "$(dirname "$0")" && pwd); EXT=$T/../jarvis-overlay@jarvis.local
-CAP=${1:-$T/capturas}; mkdir -p "$CAP"
+CAP=${1:-$T/capturas}; mkdir -p "$CAP"; EXTRA=${2:-}
 W=${ISLA_TMP:-$(mktemp -d -t jarvis-isla-XXXXXX)}; mkdir -p "$W"
 rm -rf "$W/data" "$W/config" "$W/cache" "$W/state"
 mkdir -p "$W/data/gnome-shell/extensions" "$W/config/glib-2.0/settings" "$W/cache" "$W/state"
@@ -33,14 +33,14 @@ app-comando='touch $MARCA'
 KF
 export XDG_DATA_HOME=$W/data XDG_CONFIG_HOME=$W/config XDG_RUNTIME_DIR=$RUN XDG_CACHE_HOME=$W/cache XDG_STATE_HOME=$W/state GSETTINGS_BACKEND=keyfile
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
-export T W CAP SOCK MARCA
+export T W CAP SOCK MARCA EXTRA
 dbus-run-session -- bash -c '
   nice -n 10 gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 --wayland-display jarvis-isla-0 > "$W/shell.log" 2>&1 & S=$!
   for i in $(seq 1 40); do gdbus introspect --session --dest local.jarvis.Overlay --object-path /local/jarvis/Overlay >/dev/null 2>&1 && break; sleep 0.5; done
   export WAYLAND_DISPLAY=jarvis-isla-0 GDK_BACKEND=wayland GDK_DEBUG=no-portals GTK_A11Y=none
   python3 "$T/ventana.py" "Navegador — página de ejemplo" >/dev/null 2>&1 & V=$!
   sleep 2
-  python3 "$T/bus_isla.py" --sock "$SOCK" --capturas "$CAP" --ventana-jarvis "python3 $T/ventana.py Jarvis" --clic-marca "$MARCA" 2>&1 | tee "$W/guion.log"
+  python3 "$T/bus_isla.py" --sock "$SOCK" --capturas "$CAP" --ventana-jarvis "python3 $T/ventana.py Jarvis" --clic-marca "$MARCA" $EXTRA 2>&1 | tee "$W/guion.log"
   kill $V 2>/dev/null
   kill $S; for i in $(seq 1 20); do kill -0 $S 2>/dev/null || break; sleep 0.25; done; kill -9 $S 2>/dev/null; true
 '

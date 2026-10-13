@@ -8,7 +8,8 @@ export default class JarvisOverlayPrefs extends ExtensionPreferences {
         const atajo = new Adw.EntryRow({title: 'Atajo (formato GTK, p. ej. <Super><Alt>j)', text: s.get_strv('atajo').join(','), show_apply_button: true});
         atajo.connect('apply', () => s.set_strv('atajo', atajo.text.split(',').map(x => x.trim()).filter(Boolean)));
         g.add(atajo);
-        for (const [k, t] of [['forzar-atajo', 'Registrar el atajo aunque choque con otro'], ['auto-mostrar', 'Mostrar la isla al hablar con Jarvis']]) {
+        for (const [k, t] of [['forzar-atajo', 'Registrar el atajo aunque choque con otro'], ['auto-mostrar', 'Mostrar la isla al hablar con Jarvis'],
+            ['atencion-al-frente', 'Traer Jarvis al frente cuando necesita tu aprobación']]) {
             const r = new Adw.SwitchRow({title: t}); s.bind(k, r, 'active', Gio.SettingsBindFlags.DEFAULT); g.add(r);
         }
         for (const [k, t] of [['socket-ruta', 'Socket bus-v1 (vacío = predeterminado)'], ['app-comando', 'Comando al hacer clic (vacío = jarvis-app)']]) {

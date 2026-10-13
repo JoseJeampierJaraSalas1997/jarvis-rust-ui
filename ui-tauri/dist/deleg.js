@@ -608,6 +608,7 @@ export function iniciarDeleg({cmd, errorLegible, agregar, logEl, debug, log, alC
       }
     },
     abrir, cerrar, abierto: () => !dlg.hidden,
+    tarjeta: (id) => tarjetas.get(id)?.el || null,   // v1.9: atención inmediata
     obstaculos: () => (tira.hidden ? [] : [tira.getBoundingClientRect()]),
     reservaArriba: () => (tira.hidden ? 0 : Math.max(0, tira.getBoundingClientRect().bottom - 56 + 6)),
     prueba: prueba ? pasoPrueba : null,
