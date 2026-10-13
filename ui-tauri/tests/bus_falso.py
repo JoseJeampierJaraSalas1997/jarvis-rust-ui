@@ -9,10 +9,14 @@ v1.1 (voz del usuario): perfil.estado/activar/borrar, enrolamiento.iniciar/cance
 y turno.hablante. Durante el enrolamiento, escucha.ptt graba muestras: < 0,4 s → sin_voz, < 1,0 s → muy_corta, la 4.ª
 frase falla una vez con inconsistente; el resto se acepta. Con el perfil activo, los turnos de voz alternan verificado /
 rechazado (turno.fin resultado "rechazado", motivo "voz_no_reconocida", sin transcripción).
+v1.2 (cerebro): memoria.grafo (--grafo vacio|ejemplo|grande: solo «yo», 8 nodos o 60 nodos de ejemplo) y memoria.cambio;
+texto.enviar pasa por un router falso que publica turno.intencion: «recuerda que …» → recordar (añade un dato al grafo y
+emite memoria.cambio), «busca …»/«web» → buscar_web (turno.agente inicio/herramienta/fin durante ~4 s), «código» → respuesta
+con un bloque de código; el resto → conversar (eco). Todos los turnos acaban con turno.respuesta (texto_completo + hablado).
 No reproduce audio ni abre el micrófono.
 
 Uso:
-  python3 tests/bus_falso.py [--sock RUTA] [--con-perfil] [--sin-modelo]   # servidor (Ctrl+C para salir)
+  python3 tests/bus_falso.py [--sock RUTA] [--con-perfil] [--sin-modelo] [--grafo vacio|ejemplo|grande]   # servidor
   python3 tests/bus_falso.py --probar           # autoprueba: arranca el servidor y lo ejercita con un cliente
   JARVIS_BUS_SOCK=RUTA ./src-tauri/target/release/ui-tauri
 """
@@ -20,6 +24,74 @@ import argparse, asyncio, json, math, os, secrets, signal, sys, time
 
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
+
+
+RESPUESTA_CODIGO = """Aquí tienes una función en **Python** que cuenta las palabras de un texto:
+
+```python
+from collections import Counter
+
+def contar_palabras(texto: str) -> dict[str, int]:
+    \"\"\"Devuelve cuántas veces aparece cada palabra (sin distinguir mayúsculas).\"\"\"
+    palabras = [p.strip('.,;:¡!¿?"()').lower() for p in texto.split()]
+    return dict(Counter(p for p in palabras if p))
+
+print(contar_palabras("Hola Jarvis, hola mundo"))  # {'hola': 2, 'jarvis': 1, 'mundo': 1}
+```
+
+Notas:
+- `Counter` hace el conteo en una sola pasada.
+- Si quieres ignorar *stopwords*, filtra la lista antes de contar.
+- Para textos enormes conviene leer el archivo por líneas: `for linea in open(ruta, encoding="utf-8")`."""
+
+
+def grafo_inicial(tipo):
+    """Grafo de memoria de ejemplo (contrato app-v1 §v1.2). vacio = solo «yo»; ejemplo = 8 nodos; grande = 60 nodos."""
+    yo = {"id": "yo", "tipo": "yo", "etiqueta": "Jeampier", "detalle": "Tú: el núcleo de lo que Jarvis sabe."}
+    if tipo == "vacio":
+        return [yo], []
+    if tipo == "ejemplo":
+        nodos = [yo,
+                 {"id": "u-1", "tipo": "dato", "etiqueta": "Vive en Lima", "detalle": "Jeampier vive en Lima (Perú)."},
+                 {"id": "u-2", "tipo": "dato", "etiqueta": "Café bien cargado", "detalle": "Por las mañanas toma el café bien cargado, sin azúcar."},
+                 {"id": "u-3", "tipo": "dato", "etiqueta": "Trabaja en AybarCorp", "detalle": "Trabaja en AybarCorp, en el área de tecnología y datos."},
+                 {"id": "s-1", "tipo": "skill", "etiqueta": "resumen-diario", "detalle": "Resume la agenda y los pendientes del día."},
+                 {"id": "s-2", "tipo": "skill", "etiqueta": "busqueda-web", "detalle": "Busca en la web y cita las fuentes."},
+                 {"id": "h-1", "tipo": "sesion", "etiqueta": "Plan de la app Jarvis", "detalle": "Sesión del 10 de octubre."},
+                 {"id": "p-1", "tipo": "proyecto", "etiqueta": "Jarvis", "detalle": "Asistente de voz personal (backend Python + app Tauri)."}]
+        aristas = [{"de": "yo", "a": x, "tipo": "sabe"} for x in ("u-1", "u-2", "u-3")] + \
+                  [{"de": "yo", "a": "s-1", "tipo": "usa"}, {"de": "yo", "a": "s-2", "tipo": "usa"}, {"de": "yo", "a": "p-1", "tipo": "trabaja_en"},
+                   {"de": "h-1", "a": "p-1", "tipo": "sobre"}, {"de": "u-3", "a": "p-1", "tipo": "relacionado"}]
+        return nodos, aristas
+    datos = ["Vive en Lima", "Café bien cargado", "Trabaja en AybarCorp", "Prefiere respuestas breves", "Usa Ubuntu con GNOME",
+             "Su mamá se llama Rosa", "Juega fútbol los sábados", "Alérgico a los mariscos", "Habla español e inglés",
+             "Cumpleaños el 14 de marzo", "Le gusta el rock en español", "Va en bici al trabajo", "Teclado mecánico, switches marrones",
+             "Lee ciencia ficción", "Su perro se llama Toby", "Desayuna pan con palta", "Hincha de Alianza Lima",
+             "Prefiere el modo oscuro", "Aprende Rust", "Toma té por la tarde", "Usa el editor Zed", "Viaja a Cusco en diciembre",
+             "Odia las reuniones largas", "Duerme a las 11 p. m.", "Su hermana vive en Arequipa", "Quiere aprender piano"]
+    skills = ["resumen-diario", "busqueda-web", "redactar-correo", "plan-semanal", "explicar-codigo", "traducir", "recetas",
+              "finanzas-personales", "revisar-pr", "clima", "noticias-tech", "recordatorios", "lista-compras", "aprender-rust"]
+    sesiones = ["Plan de la app Jarvis", "Viaje a Cusco", "Revisión del bus IPC", "Presupuesto de octubre", "Receta de lomo saltado",
+                "Ideas para el cumpleaños", "Depurar el VAD", "Comparar laptops", "Rutina de ejercicio", "Migración a Rust",
+                "Correo al proveedor", "Notas de la reunión de datos"]
+    proyectos = ["Jarvis", "Modelo de datos AybarCorp", "Web pública Aybar", "Maqueta 3D Tigo", "Finanzas personales", "Bici eléctrica", "Blog personal"]
+    nodos, aristas = [yo], []
+    for i, e in enumerate(datos):
+        nodos.append({"id": f"u-{i}", "tipo": "dato", "etiqueta": e, "detalle": f"{e}. (Entrada {i + 1} de USER.md)"})
+        aristas.append({"de": "yo", "a": f"u-{i}", "tipo": "sabe"})
+    for i, e in enumerate(skills):
+        nodos.append({"id": f"s-{i}", "tipo": "skill", "etiqueta": e, "detalle": f"Skill «{e}» (SKILL.md)."})
+        aristas.append({"de": "yo", "a": f"s-{i}", "tipo": "usa"})
+    for i, e in enumerate(proyectos):
+        nodos.append({"id": f"p-{i}", "tipo": "proyecto", "etiqueta": e, "detalle": f"Proyecto: {e}."})
+        aristas.append({"de": "yo", "a": f"p-{i}", "tipo": "trabaja_en"})
+    for i, e in enumerate(sesiones):
+        nodos.append({"id": f"h-{i}", "tipo": "sesion", "etiqueta": e, "detalle": f"Sesión de Hermes: {e} (solo el título)."})
+        aristas.append({"de": f"h-{i}", "a": f"p-{i % len(proyectos)}", "tipo": "sobre"})
+    aristas += [{"de": "u-2", "a": "p-1", "tipo": "relacionado"}, {"de": "u-18", "a": "p-0", "tipo": "relacionado"},
+                {"de": "s-4", "a": "p-0", "tipo": "usada_en"}, {"de": "s-7", "a": "p-4", "tipo": "usada_en"}]
+    assert len(nodos) == 60, len(nodos)
+    return nodos, aristas
 
 
 def ruta_por_defecto():
@@ -65,12 +137,14 @@ class Jarvis:
               "Recuérdame llamar a mamá cuando salga del trabajo.", "¿Cuánto tardo en llegar a la oficina con este tráfico?",
               "Apaga las luces del salón y baja un poco la música."]
 
-    def __init__(self, log, con_perfil=False, modelo_ok=True):
+    def __init__(self, log, con_perfil=False, modelo_ok=True, grafo="ejemplo"):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
         self.modelo_ok, self.enr, self.n_enr, self.n_voz = modelo_ok, None, 0, 0
         self.t_vacio, self.t_sin_voz, self.t_corta = 0.6, 0.4, 1.0
+        self.nodos, self.aristas = grafo_inicial(grafo)
+        self.t_agente = 1.0   # escala de los tiempos del agente (la autoprueba la acorta)
         self.perfil = {"existe": con_perfil, "activo": con_perfil, "frases": 5 if con_perfil else 0, "umbral": 0.6 if con_perfil else None}
 
     def estado_perfil(self):
@@ -132,14 +206,35 @@ class Jarvis:
         self.turno = f"t-{self.n}"
         return self.turno
 
-    async def responder(self, tid, oraciones):
+    async def responder(self, tid, oraciones, completo=None, via="conversar", agente=(), espera=None, nuevo=None):
+        """agente: [(segundos, datos de turno.agente)]; espera: frase hablada mientras trabaja; nuevo: dato a recordar."""
         try:
             self.set_estado("pensando")
-            await asyncio.sleep(0.6)
+            self.pub("turno.intencion", {"turno_id": tid, "via": via})
+            idx = 0
+            if agente:
+                if espera:
+                    self.pub("turno.oracion", {"turno_id": tid, "idx": 0, "texto": espera})
+                    idx = 1
+                self.pub("turno.agente", {"turno_id": tid, "fase": "inicio"})
+                for seg, d in agente:
+                    await asyncio.sleep(seg * self.t_agente)
+                    self.pub("turno.agente", dict(d, turno_id=tid, fase="herramienta"))
+                await asyncio.sleep(1.0 * self.t_agente)
+                if nuevo:
+                    k = len(self.nodos)
+                    self.nodos.append({"id": f"u-n{k}", "tipo": "dato", "etiqueta": nuevo[:40], "detalle": nuevo})
+                    self.aristas.append({"de": "yo", "a": f"u-n{k}", "tipo": "sabe"})
+                    self.pub("memoria.cambio", {})
+                self.pub("turno.agente", {"turno_id": tid, "fase": "fin"})
+            else:
+                await asyncio.sleep(0.6)
             self.set_estado("hablando")
             for i, o in enumerate(oraciones):
-                self.pub("turno.oracion", {"turno_id": tid, "idx": i, "texto": o})
-                await self.envelope(tid, i, 0.5 + 0.03 * len(o))
+                self.pub("turno.oracion", {"turno_id": tid, "idx": idx + i, "texto": o})
+                await self.envelope(tid, idx + i, 0.5 + 0.03 * len(o))
+            hablado = " ".join(([espera] if agente and espera else []) + list(oraciones))
+            self.pub("turno.respuesta", {"turno_id": tid, "texto_completo": completo or " ".join(oraciones), "hablado": hablado})
             self.pub("turno.fin", {"turno_id": tid, "resultado": "ok"})
             self.set_estado("inactivo")
         except asyncio.CancelledError:
@@ -158,10 +253,37 @@ class Jarvis:
             self.pub("tts.envelope", {"turno_id": tid, "oracion_id": f"{tid}.o{idx}", "hz": 50, "latencia_salida_ns": lat, "frames": frames})
             await asyncio.sleep(0.1)
 
+    def router(self, tid, texto):
+        """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
+        low = texto.lower()
+        if low.startswith("recuerda que"):
+            dato = texto[12:].strip().rstrip(".") or "algo"
+            self.log(f"router {tid}: recordar")
+            return self.responder(tid, ["Listo, lo recordaré."], via="recordar",
+                                  agente=[(0.4, {"herramienta": "memory", "detalle": "guardando un dato nuevo"})], nuevo=dato)
+        if "busca" in low or "web" in low:
+            self.log(f"router {tid}: buscar_web")
+            return self.responder(tid, ["Encontré tres resultados relevantes.", "Te dejo el resumen en pantalla."], via="buscar_web",
+                                  espera="Un momento, lo busco.",
+                                  agente=[(0.5, {"herramienta": "web", "detalle": "buscando: " + texto[:60]}),
+                                          (1.5, {"herramienta": "web", "detalle": "leyendo 3 resultados"}),
+                                          (1.0, {"herramienta": "session_search"})],
+                                  completo="Esto es lo que encontré:\n\n1. **Fuente uno** — resumen breve de la primera página.\n"
+                                           "2. **Fuente dos** — datos complementarios: https://ejemplo.org/articulo\n"
+                                           "3. **Fuente tres** — una opinión distinta.\n\n> Resultado del bus falso: no se consultó la web de verdad.")
+        if "código" in low or "codigo" in low or "script" in low:
+            self.log(f"router {tid}: conversar (código)")
+            return self.responder(tid, ["Te escribí una función en Python que cuenta palabras.", "La tienes completa en pantalla."],
+                                  completo=RESPUESTA_CODIGO)
+        corto = texto if len(texto) <= 80 else texto[:80] + "…"
+        return self.responder(tid, [f"Has dicho: «{corto}».", "Te respondo desde el bus de pruebas.", "Fin de la respuesta de eco."])
+
     def cmd(self, nombre, d):
         """Devuelve (ok, datos) o (False, (codigo, mensaje))."""
         if nombre == "ping":
             return True, {}
+        if nombre == "memoria.grafo":
+            return True, {"nodos": self.nodos, "aristas": self.aristas, "actualizado": round(time.time(), 3)}
         if nombre == "estado.get":
             return True, self.estado
         if nombre == "perfil.estado":
@@ -208,9 +330,7 @@ class Jarvis:
             self.log(f"texto.enviar -> {tid} ({len(texto)} car.)")
             self.pub("turno.inicio", {"turno_id": tid, "activacion": "texto"})
             self.pub("turno.transcripcion", {"turno_id": tid, "texto": texto, "stt_s": 0})
-            corto = texto if len(texto) <= 80 else texto[:80] + "…"
-            self.tarea = asyncio.ensure_future(self.responder(tid, [
-                f"Has dicho: «{corto}».", "Te respondo desde el bus de pruebas.", "Fin de la respuesta de eco."]))
+            self.tarea = asyncio.ensure_future(self.router(tid, texto))
             return True, {"turno_id": tid}
         if nombre == "escucha.ptt":
             if self.grabando_desde is None:
@@ -363,15 +483,17 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
     tid = t["datos"]["turno_id"]
     assert (await cmd("texto.enviar", {"texto": "otra"}))["datos"]["codigo"] == "ocupado"
     await hasta("turno.transcripcion", lambda d: d["texto"] == "hola" and d["turno_id"] == tid)
+    await hasta("turno.intencion", lambda d: d["turno_id"] == tid and d["via"] == "conversar")
     await hasta("turno.oracion", lambda d: d["idx"] == 2)
     await hasta("tts.envelope")
+    await hasta("turno.respuesta", lambda d: d["turno_id"] == tid and d["texto_completo"].startswith("Has dicho"))
     await hasta("turno.fin", lambda d: d["resultado"] == "ok")
     await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
     assert (await cmd("escucha.ptt"))["datos"]["grabando"] is True
@@ -382,6 +504,40 @@ async def probar(ruta):
     await hasta("turno.fin", lambda d: d["resultado"] == "cancelado")
     assert (await cmd("modo.set"))["datos"]["codigo"] == "desconocido"
     await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+
+    # v1.2 — cerebro: grafo, recordar (memoria.cambio + nodo nuevo), búsqueda web con progreso y código
+    j.t_agente = 0.05
+    g = (await cmd("memoria.grafo"))["datos"]
+    assert len(g["nodos"]) == 8 and g["nodos"][0]["tipo"] == "yo" and g["actualizado"] > 0, g
+    ids = {n["id"] for n in g["nodos"]}
+    assert all(a["de"] in ids and a["a"] in ids for a in g["aristas"])
+    t = (await cmd("texto.enviar", {"texto": "Recuerda que mi color favorito es el azul."}))["datos"]["turno_id"]
+    await hasta("turno.intencion", lambda d: d["turno_id"] == t and d["via"] == "recordar")
+    await hasta("turno.agente", lambda d: d["fase"] == "herramienta" and d["herramienta"] == "memory")
+    await hasta("memoria.cambio")
+    await hasta("turno.agente", lambda d: d["fase"] == "fin")
+    await hasta("turno.fin", lambda d: d["turno_id"] == t)
+    await hasta("estado.cambio", lambda d: d["estado"] == "inactivo")
+    g = (await cmd("memoria.grafo"))["datos"]
+    assert len(g["nodos"]) == 9 and g["nodos"][-1]["detalle"] == "mi color favorito es el azul", g["nodos"][-1]
+    t = (await cmd("texto.enviar", {"texto": "busca en la web el clima de Lima"}))["datos"]["turno_id"]
+    await hasta("turno.intencion", lambda d: d["via"] == "buscar_web")
+    await hasta("turno.oracion", lambda d: d["turno_id"] == t and d["idx"] == 0 and d["texto"] == "Un momento, lo busco.")
+    await hasta("turno.agente", lambda d: d["fase"] == "inicio")
+    await hasta("turno.agente", lambda d: d.get("herramienta") == "web")
+    await hasta("turno.agente", lambda d: d["fase"] == "fin")
+    rr = (await hasta("turno.respuesta", lambda d: d["turno_id"] == t))["datos"]
+    assert rr["hablado"].startswith("Un momento") and "1. **Fuente uno**" in rr["texto_completo"], rr
+    await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+    t = (await cmd("texto.enviar", {"texto": "escríbeme código para contar palabras"}))["datos"]["turno_id"]
+    rr = (await hasta("turno.respuesta", lambda d: d["turno_id"] == t))["datos"]
+    assert "```python" in rr["texto_completo"] and "```" not in rr["hablado"], rr
+    await hasta("turno.fin", lambda d: d["turno_id"] == t and d["resultado"] == "ok")
+    await asyncio.sleep(0.05)
+    for tipo, n in (("vacio", 1), ("grande", 60)):
+        nodos, aristas = grafo_inicial(tipo)
+        ids = {x["id"] for x in nodos}
+        assert len(nodos) == n and len(ids) == n and all(a["de"] in ids and a["a"] in ids for a in aristas), tipo
 
     # v1.1 — voz del usuario
     eventos.clear()
@@ -445,12 +601,13 @@ def main():
     ap.add_argument("--probar", action="store_true", help="autoprueba del servidor y salir")
     ap.add_argument("--con-perfil", action="store_true", help="arranca con un perfil de voz guardado y activo")
     ap.add_argument("--sin-modelo", action="store_true", help="perfil.estado con modelo_ok:false (reconocimiento no disponible)")
+    ap.add_argument("--grafo", choices=["vacio", "ejemplo", "grande"], default="ejemplo", help="memoria.grafo inicial (solo «yo», 8 o 60 nodos)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
     log = lambda m: print(f"[bus_falso] {m}", file=sys.stderr, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # para que se borre el socket al terminar
     try:
-        asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo))
+        asyncio.run(probar(ruta + ".probar") if a.probar else servir(ruta, log, con_perfil=a.con_perfil, modelo_ok=not a.sin_modelo, grafo=a.grafo))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

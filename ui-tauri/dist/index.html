@@ -154,12 +154,89 @@ body.sin-bus #panel{opacity:.75}
 .vozok{margin-left:8px;padding:0 5px;border:1px solid rgba(0,229,176,.45);border-radius:4px;color:var(--a2);letter-spacing:.06em;font-size:9.5px}
 .aviso.voz{color:#FF9AA4;border-color:rgba(255,77,94,.4);background:rgba(255,77,94,.07)}
 .aviso .dbgv{font-family:var(--mono);font-size:11px;color:var(--tx2)}
+/* ---------- v1.2: grafo real de memoria ---------- */
+#gcapa{position:fixed;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.gl{position:absolute;left:0;top:0;max-width:220px;padding:1px 7px 2px;border-left:2px solid var(--c);border-radius:3px;background:rgba(2,5,10,.74);
+ color:color-mix(in srgb,var(--c) 45%,#E6FBFF);font:500 12px/1.35 var(--ui);letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ transition:opacity .15s,visibility .15s;will-change:transform}
+.gl.off{opacity:0;visibility:hidden}
+.gl.tenue{opacity:.28}
+.gl.foco{color:#fff;background:rgba(4,16,28,.94);box-shadow:0 0 0 1px var(--c),0 0 14px color-mix(in srgb,var(--c) 40%,transparent)}
+.gl.gyo{--c:var(--a1);border:1px solid var(--line2);border-radius:999px;padding:2px 10px;font:600 10.5px/1.3 var(--head);letter-spacing:.22em;text-transform:uppercase;color:var(--tx)}
+#gvacio{position:fixed;z-index:2;transform:translateX(-50%);max-width:min(380px,60vw);padding:8px 16px;border:1px dashed var(--line2);border-radius:8px;
+ background:rgba(2,5,10,.6);color:var(--tx2);font-size:14px;line-height:1.45;text-align:center;pointer-events:none}
+#gvacio b{color:var(--a2);font-weight:600}
+#gley{position:fixed;left:16px;bottom:14px;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-width:calc(100vw - var(--pw) - 64px);
+ padding:7px 13px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12px;color:var(--tx2)}
+#gley b{font:600 10px var(--mono);letter-spacing:.22em;color:var(--a1)}
+.gley-f{display:inline-flex;align-items:center;gap:5px}.gley-f i{font:600 11.5px var(--mono);font-style:normal;color:var(--tx)}
+.gley-f.cero{opacity:.4}
+#gley small{font:10.5px var(--mono);color:#6F8C99}
+.gico{width:12px;height:12px;flex:none}
+#gtip{position:fixed;left:0;top:0;z-index:6;width:max-content;max-width:340px;padding:9px 12px 10px;border:1px solid var(--line2);border-left:3px solid var(--c);
+ border-radius:8px;background:var(--panel2);box-shadow:0 0 0 1px rgba(0,0,0,.5),0 8px 40px rgba(0,0,0,.45),0 0 30px rgba(0,136,255,.15);pointer-events:none}
+#gtip.fijo{pointer-events:auto}
+.gt-h{display:flex;align-items:center;gap:6px;font:600 10px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--c)}
+.gt-x{display:none!important;margin:-4px -6px -4px auto;width:26px!important;height:26px!important}
+#gtip.fijo .gt-x{display:grid!important}
+.gt-t{margin:5px 0 2px;font-size:15px;font-weight:600;line-height:1.35;color:var(--tx);overflow-wrap:anywhere}
+.gt-d{margin-top:4px;max-height:38vh;overflow-y:auto;font-size:13px;line-height:1.5;color:var(--tx2);white-space:pre-wrap;overflow-wrap:anywhere}
+.gt-v{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.45;color:#7F9EAA}
+body.sobre-nodo #escena canvas{cursor:pointer}
+/* ---------- v1.2: vía, agente y respuesta completa ---------- */
+.via{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0 6px 0 4px;height:16px;border:1px solid currentColor;border-radius:4px;
+ font:600 9.5px var(--mono);letter-spacing:.06em;vertical-align:1px;color:var(--a1);opacity:.9}
+.via svg{width:11px;height:11px}
+.via.v-recordar{color:var(--a2)}.via.v-buscar_web{color:#6FA8FF}.via.v-tarea_agente{color:#FFC24A}
+.agente{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:8px;padding:6px 9px;border:1px solid rgba(111,168,255,.35);border-radius:6px;
+ background:rgba(111,168,255,.07);white-space:normal;font-size:13px;color:#BFD6FF}
+.agente .giro{width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:giro 1s linear infinite;flex:none}
+.agente code{font:11px var(--mono);padding:0 5px;border:1px solid rgba(111,168,255,.35);border-radius:3px;color:#9FC0FF}
+.agente small{flex-basis:100%;padding-left:20px;font-size:12px;color:var(--tx2)}
+.burbuja.ancha{max-width:100%;width:100%}
+.txt.md{display:block;white-space:normal}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md-p{margin:0 0 .6em}
+.md-h{margin:.8em 0 .35em;font-weight:700;line-height:1.3;color:#fff}.md-h1{font-size:17px}.md-h2{font-size:16px}.md-h3,.md-h4{font-size:15px;color:var(--a1)}
+.md-lista{margin:.2em 0 .7em;padding-left:1.35em}.md-lista li{margin:.15em 0}.md-lista li::marker{color:var(--a1)}
+.md-cita{margin:.4em 0 .7em;padding:2px 0 2px 10px;border-left:2px solid var(--line2);color:var(--tx2)}
+.md-hr{border:0;border-top:1px solid var(--line);margin:.8em 0}
+.md code.md-c{font:.88em var(--mono);padding:1px 5px;border-radius:4px;background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.18);overflow-wrap:break-word;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.md-link{color:#7FD8FF;text-decoration:underline dotted;text-underline-offset:2px;overflow-wrap:anywhere;cursor:help}
+.md-code{margin:.5em 0 .8em;border:1px solid rgba(0,212,255,.22);border-radius:7px;background:rgba(0,0,0,.5);overflow:hidden}
+.md-code-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px 3px 10px;border-bottom:1px solid rgba(0,212,255,.15);background:rgba(0,212,255,.05)}
+.md-lang{font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--a1)}
+.md-copiar,.mini{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line2);border-radius:5px;background:rgba(0,212,255,.08);
+ font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.md-copiar:hover,.mini:hover{background:rgba(0,212,255,.2);border-color:var(--a1)}
+.md-copiar.ok{color:var(--a2);border-color:var(--a2)}
+.mini svg{width:13px;height:13px}
+.md-code pre{margin:0;padding:10px 12px;overflow-x:auto;max-height:60vh;font:12.5px/1.55 var(--mono);color:#D7F4FF;white-space:pre;tab-size:4;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.md-code pre:focus-visible{outline-offset:-2px}
+.md-tabla{margin:.4em 0 .8em;overflow-x:auto}
+.md-tabla table{border-collapse:collapse;font-size:13.5px}
+.md-tabla th,.md-tabla td{padding:4px 10px;border:1px solid var(--line);text-align:left;vertical-align:top}
+.md-tabla th{background:rgba(0,212,255,.07);color:var(--a1);font-weight:600}
+.acciones{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;white-space:normal}
+.velo{position:fixed;inset:0;z-index:7;background:rgba(2,5,10,.62);backdrop-filter:blur(2px)}
+#lector{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:calc(50% + 24px);transform:translate(-50%,-50%);
+ width:min(960px,calc(100vw - var(--pw) - 72px));height:calc(100vh - 120px);display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line2);
+ border-radius:10px;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 60px rgba(0,136,255,.22);animation:entra .18s ease-out}
+#lector .phead{padding:8px 10px 8px 18px;gap:10px}
+#lector .phead .mini{margin-left:auto}
+#lector-c{flex:1;overflow:auto;padding:18px 24px 24px;font-size:15.5px;line-height:1.6;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+#lector-c .md-code pre{max-height:none;font-size:13.5px}
 /* ---------- depuración (JARVIS_UI_DEBUG=1) ---------- */
 #dbg{position:fixed;left:12px;bottom:10px;z-index:6;font:11px var(--mono);color:#7ff;text-shadow:0 0 4px #0ff;pointer-events:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <div id="escena"></div>
+<div id="gcapa" aria-hidden="true"></div>
+<div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
+<div id="gley" hidden aria-hidden="true"></div>
+<div id="gtip" role="tooltip" hidden></div>
+<p id="gres" class="sr" role="status" aria-live="polite"></p>
 <header id="hdr">
  <div class="marca"><svg viewBox="0 0 90 90" aria-hidden="true"><circle cx="45" cy="45" r="38" fill="none" stroke="#00D4FF" stroke-width="5"/><circle cx="45" cy="45" r="11" fill="#00E5B0"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(-25 45 45)"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(35 45 45)"/></svg><span>JARVIS</span></div>
  <div id="estado" class="chip" role="status" aria-label="Estado de Jarvis"></div>
@@ -209,6 +286,11 @@ body.sin-bus #panel{opacity:.75}
   <button type="button" id="vf-ok" class="btn prim">Hecho</button>
  </div>
  <p class="vpriv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg><span>Tu huella de voz se guarda solo en esta PC y nunca se guarda audio. Es un filtro para que Jarvis te atienda a ti, no un sistema de seguridad.</span></p>
+</section>
+<div id="lector-velo" class="velo" hidden></div>
+<section id="lector" role="dialog" aria-modal="true" aria-labelledby="lector-t" hidden>
+ <div class="phead"><span id="lector-t">RESPUESTA COMPLETA</span><button type="button" id="lector-cp" class="mini"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5H2.5v-8h8V3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>Copiar todo</span></button><button type="button" id="lector-x" class="x" aria-label="Cerrar (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+ <div id="lector-c" class="md"></div>
 </section>
 <div id="dbg" hidden></div>
 <script>if(!location.search&&window.__TAURI__)window.__TAURI__.core.invoke("qs").then(function(q){if(q&&q[0]==="/")location.href=q;else if(q)location.search=q;});</script>

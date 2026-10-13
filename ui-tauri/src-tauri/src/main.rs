@@ -38,6 +38,17 @@ fn estado_conexion(app: State<'_, App>) -> bool {
 /// Error: `"<codigo>: <mensaje>"` (`desconectado`, `timeout`, `ocupado`, `invalido`, `desconocido`…).
 #[tauri::command]
 async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result<Value, String> {
+    let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
+    // v1.2: el grafo de memoria llega validado y normalizado (aristas colgantes descartadas)
+    if nombre == "memoria.grafo" {
+        let g = Grafo::desde(&r).map_err(|e| format!("invalido: {e}"))?;
+        if g.descartadas > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI memoria.grafo: {} aristas descartadas", g.descartadas); }
+        return serde_json::to_value(g).map_err(|e| format!("interno: {e}"));
+    }
+    Ok(r)
+}
+
+async fn enviar_cmd_crudo(app: &State<'_, App>, nombre: String, datos: Value) -> Result<Value, String> {
     match &app.modo {
         Modo::Bus(c) => {
             let c = c.clone();

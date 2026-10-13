@@ -103,10 +103,86 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
                 // con ok:true el umbral es obligatorio; con ok:false puede faltar
                 if bool_req(s, "ok")? || s.datos.get("umbral").is_some_and(|v| !v.is_null()) { num_req(s, "umbral", 0.0, 1.0)?; }
             }
+            // v1.2 — cerebro
+            "turno.intencion" => {
+                // la vía solo se exige como texto: v1.2 usa VIAS, pero el esquema general bus-v1 define
+                // otro enum (gramatica|chat|tool|aclarar); la UI muestra las conocidas y una genérica para el resto
+                txt_req(s, "turno_id")?;
+                if txt_req(s, "via")?.is_empty() { return Err("turno.intencion via vacía".into()); }
+                opt_txt(s, "herramienta")?;
+            }
+            "turno.agente" => {
+                txt_req(s, "turno_id")?;
+                let f = txt_req(s, "fase")?;
+                if !FASES_AGENTE.contains(&f) { return Err(format!("turno.agente fase inválida {f}")); }
+                opt_txt(s, "herramienta")?;
+                opt_txt(s, "detalle")?;
+            }
+            "turno.respuesta" => {
+                txt_req(s, "turno_id")?;
+                txt_req(s, "texto_completo")?;
+                opt_txt(s, "hablado")?;
+            }
+            "memoria.cambio" => {
+                if !(s.datos.is_object() || s.datos.is_null()) { return Err("memoria.cambio con datos no objeto".into()); }
+            }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Vías del router (`turno.intencion`, contrato app-v1 §v1.2). No se rechazan otras (ver `validar`).
+pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente"];
+/// Fases de progreso del agente (`turno.agente`).
+pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
+/// Tipos de nodo de `memoria.grafo`.
+pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto"];
+/// Máximo de nodos que la UI dibuja (el resto se descarta al normalizar).
+pub const MAX_NODOS: usize = 400;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NodoGrafo { pub id: String, pub tipo: String, pub etiqueta: String,
+                       #[serde(skip_serializing_if = "Option::is_none")] pub detalle: Option<String> }
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AristaGrafo { pub de: String, pub a: String, pub tipo: String }
+/// Respuesta de `memoria.grafo` ya validada y normalizada para la webview.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Grafo { pub nodos: Vec<NodoGrafo>, pub aristas: Vec<AristaGrafo>, pub actualizado: Value,
+                   /// aristas descartadas (extremo inexistente, duplicada o bucle)
+                   pub descartadas: usize }
+impl Grafo {
+    /// Valida `resp.datos` de `memoria.grafo`. Nodo sin `id`/`etiqueta` o con `tipo` desconocido → error;
+    /// ids repetidos → se queda el primero; aristas a nodos inexistentes, bucles o repetidas → se descartan.
+    pub fn desde(d: &Value) -> Result<Grafo, String> {
+        let ns = d.get("nodos").and_then(|v| v.as_array()).ok_or("memoria.grafo sin nodos (lista)")?;
+        let mut nodos: Vec<NodoGrafo> = vec![];
+        let mut ids = std::collections::HashSet::new();
+        for (i, n) in ns.iter().enumerate() {
+            let t = |k: &str| n.get(k).and_then(|v| v.as_str());
+            let id = t("id").filter(|x| !x.is_empty()).ok_or_else(|| format!("memoria.grafo nodo {i} sin id"))?;
+            let tipo = t("tipo").ok_or_else(|| format!("memoria.grafo nodo {id} sin tipo"))?;
+            if !TIPOS_NODO.contains(&tipo) { return Err(format!("memoria.grafo nodo {id} tipo inválido {tipo}")); }
+            let etiqueta = t("etiqueta").ok_or_else(|| format!("memoria.grafo nodo {id} sin etiqueta"))?;
+            let detalle = match n.get("detalle") { None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_str().ok_or_else(|| format!("memoria.grafo nodo {id} detalle no es texto"))?.to_string()) };
+            if nodos.len() >= MAX_NODOS || !ids.insert(id.to_string()) { continue; }
+            nodos.push(NodoGrafo { id: id.into(), tipo: tipo.into(), etiqueta: etiqueta.into(), detalle });
+        }
+        let mut aristas: Vec<AristaGrafo> = vec![];
+        let mut descartadas = 0;
+        if let Some(a) = d.get("aristas") {
+            let a = a.as_array().ok_or("memoria.grafo aristas no es lista")?;
+            for e in a {
+                let t = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let (de, a_, tipo) = (t("de"), t("a"), t("tipo"));
+                let rep = aristas.iter().any(|x| (x.de == de && x.a == a_) || (x.de == a_ && x.a == de));
+                if de == a_ || rep || !ids.contains(&de) || !ids.contains(&a_) { descartadas += 1; continue; }
+                aristas.push(AristaGrafo { de, a: a_, tipo });
+            }
+        }
+        Ok(Grafo { nodos, aristas, actualizado: d.get("actualizado").cloned().unwrap_or(Value::Null), descartadas })
+    }
 }
 
 /// Resultados de `turno.fin` (contrato app-v1: añade `vacio` al esquema F1; v1.1 añade `rechazado`).
@@ -142,6 +218,12 @@ pub enum Turno {
     Fin { turno_id: String, resultado: String, motivo: Option<String> },
     /// v1.1: veredicto de la verificación de hablante (turnos de voz con perfil activo).
     Hablante { turno_id: String, verificado: bool, similitud: f64, umbral: f64 },
+    /// v1.2: vía elegida por el router.
+    Intencion { turno_id: String, via: String },
+    /// v1.2: progreso del agente (Hermes).
+    Agente { turno_id: String, fase: String, herramienta: Option<String>, detalle: Option<String> },
+    /// v1.2: respuesta completa para la pantalla (markdown) y lo que se dijo en voz.
+    Respuesta { turno_id: String, texto_completo: String, hablado: Option<String> },
 }
 impl Turno {
     /// Interpreta un evento ya validado; `None` si no es un `turno.*` de conversación.
@@ -157,6 +239,9 @@ impl Turno {
             "turno.fin" => Turno::Fin { turno_id: id, resultado: t("resultado")?, motivo: t("motivo") },
             "turno.hablante" => Turno::Hablante { turno_id: id, verificado: d.get("verificado")?.as_bool()?,
                                                   similitud: d.get("similitud")?.as_f64()?, umbral: d.get("umbral")?.as_f64()? },
+            "turno.intencion" => Turno::Intencion { turno_id: id, via: t("via")? },
+            "turno.agente" => Turno::Agente { turno_id: id, fase: t("fase")?, herramienta: t("herramienta"), detalle: t("detalle") },
+            "turno.respuesta" => Turno::Respuesta { turno_id: id, texto_completo: t("texto_completo")?, hablado: t("hablado") },
             _ => return None,
         })
     }
@@ -203,7 +288,7 @@ pub const ID_HOLA: &str = "ui-hola-1";
 pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*"]}}).to_string()
+                    "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -290,6 +375,8 @@ pub enum Aviso {
     Resp { nombre: String, datos: Value },
     Turno(Turno),
     Enrolamiento(Enrolamiento),
+    /// v1.2: la memoria/skills cambiaron (la UI vuelve a pedir `memoria.grafo`).
+    MemoriaCambio,
 }
 
 /// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
@@ -328,6 +415,7 @@ impl SesionF1 {
                         let o = txt("oracion_id").unwrap_or_default();
                         out.push(Aviso::Envelope { turno_id: txt("turno_id").unwrap_or_default(), sistema: o == ORACION_SISTEMA, oracion_id: o, frames });
                     }
+                    "memoria.cambio" => out.push(Aviso::MemoriaCambio),
                     _ => if let Some(t) = Turno::desde(s) { out.push(Aviso::Turno(t)) }
                          else if let Some(e) = Enrolamiento::desde(s) { out.push(Aviso::Enrolamiento(e)) },
                 }
@@ -397,7 +485,31 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, con: Arc<Conexion>, mut 
 /// Mientras «habla» emite tts.envelope a 50 Hz (1 frame por mensaje, t_mono_ns = ahora) con un pulso
 /// escalón rms=1.0 en los primeros 60 ms de cada segundo par (marcador de latencia).
 pub struct Sim { seq: u64, t0: u64, n: u64, estado: String, grabando: bool, turno: Option<String>, n_ptt: u64,
-                 cola: VecDeque<(u64, &'static str, Value)>, ciclico: bool, ultimo: u64, perfil: PerfilSim }
+                 cola: VecDeque<(u64, &'static str, Value)>, ciclico: bool, ultimo: u64, perfil: PerfilSim,
+                 /// v1.2: grafo de memoria de ejemplo (nodos, aristas); crece con «recuerda que…»
+                 grafo: (Vec<Value>, Vec<Value>) }
+
+/// Grafo de memoria de ejemplo del simulador (v1.2): «yo» + datos, skills, una sesión y un proyecto.
+pub fn grafo_ejemplo() -> (Vec<Value>, Vec<Value>) {
+    let n = |id: &str, tipo: &str, et: &str, det: &str| json!({"id":id,"tipo":tipo,"etiqueta":et,"detalle":det});
+    let nodos = vec![
+        json!({"id":"yo","tipo":"yo","etiqueta":"Jeampier"}),
+        n("dato-1", "dato", "Vive en Lima", "Jeampier vive en Lima (Perú)."),
+        n("dato-2", "dato", "Café bien cargado", "Por las mañanas toma el café bien cargado."),
+        n("dato-3", "dato", "Trabaja en AybarCorp", "Trabaja en AybarCorp, en el área de tecnología."),
+        n("skill-1", "skill", "resumen-diario", "Resume la agenda y los pendientes del día."),
+        n("skill-2", "skill", "busqueda-web", "Busca en la web y cita las fuentes."),
+        n("ses-1", "sesion", "Plan de la app Jarvis", "Sesión del 10 de octubre: diseño de la app de escritorio."),
+        n("proy-1", "proyecto", "Jarvis", "Asistente de voz personal (backend Python + app Tauri)."),
+    ];
+    let a = |de: &str, a: &str, t: &str| json!({"de":de,"a":a,"tipo":t});
+    let aristas = vec![a("yo", "dato-1", "sabe"), a("yo", "dato-2", "sabe"), a("yo", "dato-3", "sabe"), a("yo", "skill-1", "usa"),
+                       a("yo", "skill-2", "usa"), a("yo", "proy-1", "trabaja_en"), a("ses-1", "proy-1", "sobre"), a("dato-3", "proy-1", "relacionado")];
+    (nodos, aristas)
+}
+
+/// Respuesta de ejemplo con un bloque de código (simulador y bus falso).
+pub const RESPUESTA_CODIGO: &str = "Aquí tienes una función en **Python** que cuenta las palabras de un texto:\n\n```python\nfrom collections import Counter\n\ndef contar_palabras(texto: str) -> dict[str, int]:\n    \"\"\"Devuelve cuántas veces aparece cada palabra (sin distinguir mayúsculas).\"\"\"\n    palabras = [p.strip('.,;:¡!¿?\"()').lower() for p in texto.split()]\n    return dict(Counter(p for p in palabras if p))\n\nprint(contar_palabras(\"Hola Jarvis, hola mundo\"))  # {'hola': 2, 'jarvis': 1, 'mundo': 1}\n```\n\nNotas:\n- `Counter` hace el conteo en una sola pasada.\n- Si quieres ignorar *stopwords*, filtra la lista antes de contar.";
 /// Perfil de voz simulado (v1.1).
 #[derive(Default)]
 struct PerfilSim { existe: bool, activo: bool, umbral: Option<f64>, n_voz: u64, n_ses: u64,
@@ -410,7 +522,7 @@ const MS: u64 = 1_000_000;
 impl Sim {
     pub fn new() -> Self {
         let mut s = Self { seq: 0, t0: mono_ns(), n: 0, estado: "inactivo".into(), grabando: false, turno: None, n_ptt: 0,
-                           cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default() };
+                           cola: VecDeque::new(), ciclico: false, ultimo: 0, perfil: PerfilSim::default(), grafo: grafo_ejemplo() };
         let t = s.t0 + 1500 * MS;
         s.demo(t);
         s
@@ -425,8 +537,9 @@ impl Sim {
         s.prog(t, "estado.cambio", json!({"estado":"escuchando","modo":"ptt","motivo":"grabando"}));
         t += 1800 * MS;
         s.prog(t, "turno.transcripcion", json!({"turno_id":id,"texto":"Jarvis, ¿qué tengo pendiente para hoy?","stt_s":0.38}));
+        s.prog(t, "turno.intencion", json!({"turno_id":id,"via":"conversar"}));
         s.respuesta(t, &id, &["Tienes dos cosas pendientes para hoy.", "A las once, la revisión del prototipo de la interfaz.",
-                               "Y por la tarde, terminar el contrato del bus de la app."]);
+                               "Y por la tarde, terminar el contrato del bus de la app."], None);
     }
     fn prog(&mut self, t: u64, nombre: &'static str, datos: Value) { self.cola.push_back((t, nombre, datos)); }
     fn sobre(&mut self, nombre: &str, datos: Value) -> Value {
@@ -435,16 +548,67 @@ impl Sim {
         json!({"v":1,"tipo":"evento","nombre":nombre,"ts":ts,"seq":self.seq,"datos":datos})
     }
     /// Programa pensando → hablando (una oración cada ~1,4 s) → fin ok → inactivo, a partir de `t`.
-    fn respuesta(&mut self, mut t: u64, id: &str, oraciones: &[&str]) {
+    /// `completo`: texto de `turno.respuesta` (si falta, las oraciones unidas).
+    fn respuesta(&mut self, t: u64, id: &str, oraciones: &[&str], completo: Option<&str>) {
         self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
-        t += 900 * MS;
+        self.hablar(t + 900 * MS, id, oraciones, completo);
+    }
+    fn hablar(&mut self, mut t: u64, id: &str, oraciones: &[&str], completo: Option<&str>) {
         self.prog(t, "estado.cambio", json!({"estado":"hablando","modo":"ptt","motivo":"sim"}));
         for (i, o) in oraciones.iter().enumerate() {
             self.prog(t, "turno.oracion", json!({"turno_id":id,"idx":i,"texto":o}));
             t += (600 + 28 * o.chars().count() as u64) * MS;
         }
+        let hablado = oraciones.join(" ");
+        self.prog(t, "turno.respuesta", json!({"turno_id":id,"texto_completo":completo.unwrap_or(&hablado),"hablado":hablado}));
         self.prog(t, "turno.fin", json!({"turno_id":id,"resultado":"ok"}));
         self.prog(t, "estado.cambio", json!({"estado":"inactivo","modo":"ptt","motivo":"sim"}));
+    }
+    /// Router simulado (v1.2) para `texto.enviar`: «recuerda que…» → recordar (añade un nodo y emite
+    /// `memoria.cambio`), «busca…»/«web» → buscar_web (progreso del agente ~3 s), «código» → respuesta con un
+    /// bloque de código, resto → conversar (eco).
+    fn router(&mut self, ahora: u64, id: &str, texto: &str) {
+        let low = texto.to_lowercase();
+        let t = ahora + 150 * MS;
+        let intencion = |via: &str| json!({"turno_id":id,"via":via});
+        let agente = |fase: &str, h: Option<&str>, d: Option<&str>| {
+            let mut v = json!({"turno_id":id,"fase":fase});
+            if let Some(h) = h { v["herramienta"] = json!(h); }
+            if let Some(d) = d { v["detalle"] = json!(d); }
+            v
+        };
+        if let Some(dato) = low.strip_prefix("recuerda que").map(|_| texto[texto.char_indices().nth(12).map(|x| x.0).unwrap_or(0)..].trim().trim_end_matches('.').to_string()) {
+            self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+            self.prog(t, "turno.intencion", intencion("recordar"));
+            self.prog(t + 200 * MS, "turno.agente", agente("inicio", None, None));
+            self.prog(t + 500 * MS, "turno.agente", agente("herramienta", Some("memory"), Some("guardando un dato")));
+            let k = self.grafo.0.len();
+            let nid = format!("dato-sim-{k}");
+            let et: String = dato.chars().take(40).collect();
+            self.grafo.0.push(json!({"id":nid,"tipo":"dato","etiqueta":et,"detalle":dato}));
+            self.grafo.1.push(json!({"de":"yo","a":nid,"tipo":"sabe"}));
+            self.prog(t + 1200 * MS, "memoria.cambio", json!({}));
+            self.prog(t + 1200 * MS, "turno.agente", agente("fin", None, None));
+            self.hablar(t + 1300 * MS, id, &["Listo, lo recordaré."], None);
+        } else if low.contains("busca") || low.contains("web") {
+            self.prog(t, "estado.cambio", json!({"estado":"pensando","modo":"ptt","motivo":"sim"}));
+            self.prog(t, "turno.intencion", intencion("buscar_web"));
+            self.prog(t + 200 * MS, "turno.agente", agente("inicio", None, None));
+            self.prog(t + 600 * MS, "turno.agente", agente("herramienta", Some("web"), Some("buscando en la web")));
+            self.prog(t + 2000 * MS, "turno.agente", agente("herramienta", Some("web"), Some("leyendo 3 resultados")));
+            self.prog(t + 3200 * MS, "turno.agente", agente("fin", None, None));
+            self.hablar(t + 3300 * MS, id, &["Encontré tres resultados relevantes.", "Te dejo el resumen en pantalla."],
+                Some("Encontré esto:\n\n1. **Resultado uno** — resumen breve de la primera fuente.\n2. **Resultado dos** — otra fuente con datos complementarios.\n3. **Resultado tres** — una opinión distinta.\n\n_Modo simulado: no se consultó la web de verdad._"));
+        } else if low.contains("código") || low.contains("codigo") || low.contains("script") {
+            self.prog(t, "turno.intencion", intencion("conversar"));
+            self.respuesta(t, id, &["Te escribí una función en Python que cuenta palabras.", "La tienes completa en pantalla."], Some(RESPUESTA_CODIGO));
+        } else {
+            let n = texto.chars().count();
+            let eco = format!("Recibido: «{}».", if n > 80 { format!("{}…", texto.chars().take(80).collect::<String>()) } else { texto.to_string() });
+            self.prog(t, "turno.intencion", intencion("conversar"));
+            self.respuesta(t, id, &[&eco, "Estoy en modo simulado, así que solo repito lo que escribes.",
+                                     "Con el backend en marcha te responderé de verdad."], None);
+        }
     }
     fn ocupado(&self) -> bool { !self.cola.is_empty() || (self.estado != "inactivo" && !self.grabando) }
     fn nuevo_turno(&mut self) -> String { self.n += 1; let id = format!("t-{}", self.n); self.turno = Some(id.clone()); id }
@@ -462,10 +626,12 @@ impl Sim {
                 let id = self.nuevo_turno();
                 self.prog(ahora, "turno.inicio", json!({"turno_id":id,"activacion":"texto"}));
                 self.prog(ahora, "turno.transcripcion", json!({"turno_id":id,"texto":texto,"stt_s":0}));
-                let eco = format!("Recibido: «{}».", if n > 80 { format!("{}…", texto.chars().take(80).collect::<String>()) } else { texto.clone() });
-                self.respuesta(ahora + 150 * MS, &id, &[&eco, "Estoy en modo simulado, así que solo repito lo que escribes.",
-                                                       "Con el backend en marcha te responderé de verdad."]);
+                self.router(ahora, &id, &texto);
                 Ok(json!({"turno_id": id}))
+            }
+            "memoria.grafo" => {
+                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+                Ok(json!({"nodos": self.grafo.0, "aristas": self.grafo.1, "actualizado": ts}))
             }
             "perfil.estado" => {
                 let p = &self.perfil;
@@ -538,7 +704,8 @@ impl Sim {
                             self.prog(ahora + 300 * MS, "turno.hablante", json!({"turno_id":id,"verificado":true,"similitud":0.81,"umbral":self.perfil.umbral}));
                         }
                         self.prog(ahora + 350 * MS, "turno.transcripcion", json!({"turno_id":id,"texto":"¿Qué hora es?","stt_s":0.35}));
-                        self.respuesta(ahora + 350 * MS, &id, &["Son las diez y cuarto de la mañana.", "Esto es una respuesta simulada."]);
+                        self.prog(ahora + 350 * MS, "turno.intencion", json!({"turno_id":id,"via":"conversar"}));
+                        self.respuesta(ahora + 350 * MS, &id, &["Son las diez y cuarto de la mañana.", "Esto es una respuesta simulada."], None);
                     }
                     Ok(json!({"grabando": false}))
                 } else {
@@ -856,6 +1023,104 @@ mod tests {
         assert_eq!(s.cmd("turno.cancelar", &json!({})).unwrap()["cancelado"], true);
         let fin: Vec<Value> = s.tick();
         assert!(fin.iter().any(|m| m["nombre"] == "turno.fin" && m["datos"]["resultado"] == "cancelado"));
+    }
+    #[test]
+    fn cerebro_eventos_parsean() {
+        let mut ses = SesionF1::default();
+        for via in VIAS {
+            let s = parse_linea(&ev("turno.intencion", json!({"turno_id":"t-1","via":via}))).unwrap();
+            let e = Turno::Intencion { turno_id: "t-1".into(), via: via.to_string() };
+            assert_eq!(Turno::desde(&s), Some(e.clone()));
+            assert!(ses.procesar(&s).contains(&Aviso::Turno(e)));
+        }
+        let s = parse_linea(&ev("turno.agente", json!({"turno_id":"t-1","fase":"herramienta","herramienta":"web","detalle":"leyendo 3 resultados"}))).unwrap();
+        assert_eq!(Turno::desde(&s), Some(Turno::Agente { turno_id: "t-1".into(), fase: "herramienta".into(),
+                                                          herramienta: Some("web".into()), detalle: Some("leyendo 3 resultados".into()) }));
+        let s = parse_linea(&ev("turno.agente", json!({"turno_id":"t-1","fase":"fin","herramienta":null}))).unwrap();
+        assert_eq!(Turno::desde(&s), Some(Turno::Agente { turno_id: "t-1".into(), fase: "fin".into(), herramienta: None, detalle: None }));
+        let s = parse_linea(&ev("turno.respuesta", json!({"turno_id":"t-1","texto_completo":RESPUESTA_CODIGO,"hablado":"Te escribí una función."}))).unwrap();
+        assert_eq!(Turno::desde(&s), Some(Turno::Respuesta { turno_id: "t-1".into(), texto_completo: RESPUESTA_CODIGO.into(), hablado: Some("Te escribí una función.".into()) }));
+        let s = parse_linea(&ev("memoria.cambio", json!({}))).unwrap();
+        assert_eq!(ses.procesar(&s), vec![Aviso::MemoriaCambio]);
+        // hola se suscribe a memoria.*
+        let v: Value = serde_json::from_str(&cmd_hola()).unwrap();
+        assert!(v["datos"]["suscribir"].as_array().unwrap().iter().any(|x| x == "memoria.*"));
+    }
+    #[test]
+    fn cerebro_eventos_invalidos() {
+        // una vía desconocida (p. ej. las del esquema general: chat, tool…) se acepta como texto
+        assert!(parse_linea(&ev("turno.intencion", json!({"turno_id":"t-1","via":"tool","herramienta":"abrir_app"}))).is_ok());
+        for l in [ev("turno.intencion", json!({"turno_id":"t-1","via":3})),                          // vía no texto
+                  ev("turno.intencion", json!({"turno_id":"t-1","via":""})),
+                  ev("turno.intencion", json!({"via":"conversar"})),                                 // sin turno_id
+                  ev("turno.agente", json!({"turno_id":"t-1","fase":"medio"})),                       // fase fuera del enum
+                  ev("turno.agente", json!({"turno_id":"t-1","fase":"herramienta","herramienta":7})), // herramienta no texto
+                  ev("turno.agente", json!({"turno_id":"t-1","fase":"inicio","detalle":["x"]})),
+                  ev("turno.respuesta", json!({"turno_id":"t-1","hablado":"x"})),                     // sin texto_completo
+                  ev("turno.respuesta", json!({"turno_id":"t-1","texto_completo":"x","hablado":1})),
+                  ev("memoria.cambio", json!([1, 2]))] {
+            assert!(parse_linea(&l).is_err(), "{l} debió rechazarse");
+        }
+    }
+    #[test]
+    fn grafo_valida_y_normaliza() {
+        let (n, a) = grafo_ejemplo();
+        let g = Grafo::desde(&json!({"nodos":n,"aristas":a,"actualizado":1.5})).unwrap();
+        assert_eq!(g.nodos.len(), 8);
+        assert_eq!(g.aristas.len(), 8);
+        assert_eq!(g.descartadas, 0);
+        for t in TIPOS_NODO { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
+        // solo «yo», sin aristas
+        let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Jeampier"}],"aristas":[],"actualizado":0})).unwrap();
+        assert_eq!((g.nodos.len(), g.aristas.len()), (1, 0));
+        // ids repetidos, aristas a nodos inexistentes, bucles y duplicadas → se descartan
+        let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"J"},{"id":"d","tipo":"dato","etiqueta":"x","detalle":null},
+                                              {"id":"d","tipo":"skill","etiqueta":"otra"}],
+                                     "aristas":[{"de":"yo","a":"d","tipo":"sabe"},{"de":"d","a":"yo","tipo":"sabe"},{"de":"yo","a":"zz","tipo":"x"},{"de":"d","a":"d","tipo":"x"}]})).unwrap();
+        assert_eq!(g.nodos.len(), 2);
+        assert_eq!(g.nodos[1].tipo, "dato");
+        assert_eq!(g.aristas, vec![AristaGrafo { de: "yo".into(), a: "d".into(), tipo: "sabe".into() }]);
+        assert_eq!(g.descartadas, 3);
+        assert_eq!(g.actualizado, Value::Null);
+        // errores
+        for d in [json!({}), json!({"nodos":{}}), json!({"nodos":[{"tipo":"dato","etiqueta":"x"}]}),
+                  json!({"nodos":[{"id":"a","tipo":"persona","etiqueta":"x"}]}), json!({"nodos":[{"id":"a","tipo":"dato"}]}),
+                  json!({"nodos":[{"id":"a","tipo":"dato","etiqueta":"x","detalle":3}]}), json!({"nodos":[],"aristas":"no"})] {
+            assert!(Grafo::desde(&d).is_err(), "{d} debió rechazarse");
+        }
+        // tope de nodos
+        let muchos: Vec<Value> = (0..MAX_NODOS + 50).map(|i| json!({"id":format!("n{i}"),"tipo":"dato","etiqueta":"x"})).collect();
+        assert_eq!(Grafo::desde(&json!({"nodos":muchos})).unwrap().nodos.len(), MAX_NODOS);
+    }
+    #[test]
+    fn sim_cerebro() {
+        let mut s = Sim::new();
+        s.cola.clear(); s.estado = "inactivo".into();
+        let g = Grafo::desde(&s.cmd("memoria.grafo", &json!({})).unwrap()).unwrap();
+        assert_eq!(g.nodos.len(), 8);
+        // recordar: intención, agente inicio → fin, memoria.cambio y un nodo nuevo en el grafo
+        s.cmd("texto.enviar", &json!({"texto":"Recuerda que mi color favorito es el azul."})).unwrap();
+        let m = vaciar(&mut s);
+        let nombres: Vec<&str> = m.iter().map(|x| x["nombre"].as_str().unwrap()).collect();
+        assert!(m.iter().any(|x| x["nombre"] == "turno.intencion" && x["datos"]["via"] == "recordar"));
+        let fases: Vec<&str> = m.iter().filter(|x| x["nombre"] == "turno.agente").map(|x| x["datos"]["fase"].as_str().unwrap()).collect();
+        assert_eq!(fases, vec!["inicio", "herramienta", "fin"]);
+        assert!(nombres.contains(&"memoria.cambio"));
+        let pos = |n: &str| nombres.iter().position(|x| *x == n).unwrap();
+        assert!(pos("turno.respuesta") < pos("turno.fin"));
+        let g = Grafo::desde(&s.cmd("memoria.grafo", &json!({})).unwrap()).unwrap();
+        assert_eq!(g.nodos.len(), 9);
+        assert!(g.nodos.iter().any(|n| n.detalle.as_deref() == Some("mi color favorito es el azul")), "{:?}", g.nodos.last());
+        // búsqueda web y código
+        s.cmd("texto.enviar", &json!({"texto":"busca en la web el clima"})).unwrap();
+        let m = vaciar(&mut s);
+        assert!(m.iter().any(|x| x["nombre"] == "turno.intencion" && x["datos"]["via"] == "buscar_web"));
+        assert!(m.iter().any(|x| x["nombre"] == "turno.agente" && x["datos"]["herramienta"] == "web"));
+        s.cmd("texto.enviar", &json!({"texto":"escríbeme código para contar palabras"})).unwrap();
+        let m = vaciar(&mut s);
+        let r = m.iter().find(|x| x["nombre"] == "turno.respuesta").unwrap();
+        assert!(r["datos"]["texto_completo"].as_str().unwrap().contains("```python"));
+        assert!(!r["datos"]["hablado"].as_str().unwrap().contains("```"));
     }
     #[test]
     fn sim_valido() {

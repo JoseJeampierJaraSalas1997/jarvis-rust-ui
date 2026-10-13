@@ -1,8 +1,12 @@
 // App Jarvis: conversación (turno.*), estado (estado.cambio), esfera reactiva (tts.envelope) y controles
 // (texto.enviar, escucha.ptt, turno.cancelar) sobre el bus-v1 vía el núcleo Rust (contrato app-v1).
 // v1.1: panel «Mi voz» (voz.js: perfil.*, enrolamiento.*) y verificación de hablante (turno.hablante).
+// v1.2 «Cerebro»: grafo REAL de memoria (grafo.js: memoria.grafo / memoria.cambio), respuesta completa en markdown
+// seguro (md.js: turno.respuesta), vía del router (turno.intencion) y progreso del agente (turno.agente).
 import {iniciarEscena} from './escena.js';
 import {iniciarVoz} from './voz.js';
+import {iniciarGrafo} from './grafo.js';
+import {renderMarkdown, copiarTexto} from './md.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
@@ -45,9 +49,11 @@ function bandasTTS(t, id) {
 }
 
 // ---------- escena ----------
+let grafo = null;   // grafo.js (se crea cuando existe cmd)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
+  alLayout: () => grafo?.colocar(),
   alFrame: cfg.debug ? frameDebug : null,
 });
 new ResizeObserver(() => escena.encuadre()).observe($('panel'));
@@ -110,6 +116,102 @@ const MOTIVOS = {sin_voz: 'no detecté voz', vacio: 'no se entendió nada', cort
   stt_vacio: 'no se entendió nada', timeout: 'se agotó el tiempo', cancelado: 'cancelado'};
 const motivoLegible = (m) => MOTIVOS[m] || (m ? String(m).replace(/_/g, ' ') : 'sin detalle');
 
+// ---------- v1.2: vía del router, progreso del agente y respuesta completa ----------
+const VIAS = {
+  conversar: {etq: 'Conversación', ico: '<path d="M2.5 3.5h11v7H7l-3 2.5v-2.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'},
+  recordar: {etq: 'Memoria', ico: '<circle cx="8" cy="8" r="2" fill="currentColor"/><circle cx="3" cy="4" r="1.3" fill="currentColor"/><circle cx="13" cy="4.5" r="1.3" fill="currentColor"/><circle cx="12" cy="12.5" r="1.3" fill="currentColor"/><path d="M4 4.7L6.5 7M12 5.4L9.6 7.2M11.3 11.6L9.4 9.4" stroke="currentColor" stroke-width="1.1"/>'},
+  buscar_web: {etq: 'Búsqueda web', ico: '<circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.6 8h10.8M8 2.4c-2.2 3-2.2 8.2 0 11.2M8 2.4c2.2 3 2.2 8.2 0 11.2" fill="none" stroke="currentColor" stroke-width="1.1"/>'},
+  tarea_agente: {etq: 'Tarea', ico: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'},
+};
+// vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
+const VIAS_ALIAS = {chat: 'conversar', tool: 'tarea_agente', gramatica: ['Comando', 'tarea_agente'], aclarar: ['Aclaración', 'conversar']};
+function infoVia(v) {
+  if (VIAS[v]) return {clave: v, ...VIAS[v]};
+  const a = VIAS_ALIAS[v];
+  if (typeof a === 'string') return {clave: a, ...VIAS[a]};
+  if (a) return {clave: a[1], ...VIAS[a[1]], etq: a[0]};
+  return {clave: 'otra', etq: String(v || '').replace(/_/g, ' '), ico: VIAS.conversar.ico};
+}
+function marcarVia(tr) {
+  if (!tr.via || tr.rechazado) return;
+  const el = jarvisDe(tr), q = el.querySelector('.quien');
+  let chip = q.querySelector('.via');
+  if (!chip) { chip = document.createElement('span'); q.appendChild(chip); }
+  const v = infoVia(tr.via);
+  chip.className = 'via v-' + v.clave;
+  chip.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${v.ico}</svg><span></span>`;
+  chip.lastChild.textContent = v.etq;
+  chip.title = 'Vía elegida por Jarvis: ' + v.etq;
+}
+const HERRAMIENTAS = {web: 'Buscando en la web…', search: 'Buscando en la web…', memory: 'Guardando en la memoria…', skills: 'Consultando sus skills…',
+  session_search: 'Revisando conversaciones anteriores…', todo: 'Organizando la tarea…', vision: 'Analizando la imagen…'};
+const INICIO_VIA = {buscar_web: 'Buscando en la web…', recordar: 'Guardando en la memoria…', tarea_agente: 'Trabajando en la tarea…'};
+function progresoAgente(tr, d) {
+  if (tr.rechazado) return;
+  if (d.fase === 'fin') { quitarAgente(tr); return; }
+  const el = jarvisDe(tr);
+  let ln = el.querySelector('.agente');
+  if (!ln) {
+    ln = document.createElement('div'); ln.className = 'agente'; ln.setAttribute('role', 'status');
+    ln.innerHTML = '<span class="giro" aria-hidden="true"></span><span class="ag-t"></span><code class="ag-h" hidden></code><small class="ag-d" hidden></small>';
+    el.insertBefore(ln, el.querySelector('.txt').nextSibling);
+  }
+  const h = d.herramienta ? String(d.herramienta) : '';
+  const txt = d.fase === 'herramienta' && h ? (HERRAMIENTAS[h] || `Usando «${h.replace(/_/g, ' ')}»…`)
+    : (INICIO_VIA[infoVia(tr.via).clave] || ln.querySelector('.ag-t').textContent || 'Trabajando…');
+  ln.querySelector('.ag-t').textContent = txt;
+  const hc = ln.querySelector('.ag-h'); hc.hidden = !h; hc.textContent = h;
+  const dd = ln.querySelector('.ag-d'); dd.hidden = !d.detalle; dd.textContent = d.detalle || '';
+  alFondo();
+}
+function quitarAgente(tr) { tr.jarvis?.querySelector('.agente')?.remove(); }
+const LARGA = 700;
+function mostrarCompleta(tr, texto) {
+  if (tr.rechazado || typeof texto !== 'string' || !texto.trim()) return;
+  tr.completo = texto;
+  const el = jarvisDe(tr);
+  quitarAgente(tr);
+  const t = el.querySelector('.txt');
+  t.replaceChildren(renderMarkdown(texto));
+  t.classList.add('md');
+  const conCodigo = /(^|\n)\s{0,3}(```|~~~)/.test(texto);
+  el.classList.toggle('ancha', conCodigo || texto.length > LARGA);
+  if ((conCodigo || texto.length > LARGA) && !el.querySelector('.acciones')) {
+    const a = document.createElement('div'); a.className = 'acciones';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'mini';
+    b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Ver en grande';
+    b.addEventListener('click', () => abrirLector(tr));
+    const c = document.createElement('button'); c.type = 'button'; c.className = 'mini';
+    c.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5H2.5v-8h8V3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>Copiar todo</span>';
+    c.addEventListener('click', async () => { const ok = await copiarTexto(texto); c.lastChild.textContent = ok ? 'Copiado ✓' : 'No se pudo copiar'; setTimeout(() => { c.lastChild.textContent = 'Copiar todo'; }, 1800); });
+    a.append(b, c); el.appendChild(a);
+  }
+  // una respuesta larga se lee desde el principio: se desplaza a su inicio, no al final
+  requestAnimationFrame(() => {
+    if (el.offsetHeight > log.clientHeight * 0.75) log.scrollTop = Math.max(0, el.offsetTop - log.offsetTop - 12);
+    else alFondo(true);
+  });
+}
+// lector a pantalla grande para respuestas largas o con código
+let lectorDe = null, focoAntes = null;
+function abrirLector(tr) {
+  if (!tr.completo) return;
+  lectorDe = tr; focoAntes = document.activeElement;
+  $('lector-c').replaceChildren(renderMarkdown(tr.completo));
+  $('lector-velo').hidden = false; $('lector').hidden = false;
+  $('lector-c').scrollTop = 0;
+  $('lector-x').focus();
+}
+function cerrarLector() {
+  if ($('lector').hidden) return false;
+  $('lector').hidden = true; $('lector-velo').hidden = true; lectorDe = null;
+  (focoAntes && document.contains(focoAntes) ? focoAntes : $('txt')).focus();
+  return true;
+}
+$('lector-x').addEventListener('click', cerrarLector);
+$('lector-velo').addEventListener('click', cerrarLector);
+$('lector-cp').addEventListener('click', async () => { if (!lectorDe) return; const b = $('lector-cp'); const ok = await copiarTexto(lectorDe.completo); b.lastChild.textContent = ok ? 'Copiado ✓' : 'No se pudo copiar'; setTimeout(() => { b.lastChild.textContent = 'Copiar todo'; }, 1800); });
+
 function onTurno(nombre, d) {
   const id = d.turno_id; if (!id) return;
   const tr = turno(id);
@@ -133,7 +235,13 @@ function onTurno(nombre, d) {
     if (d.verificado) marcarVoz(tr); else rechazarVoz(tr);
   } else if (nombre === 'turno.oracion') {
     tr.oraciones[d.idx] = d.texto;
-    setTexto(jarvisDe(tr), tr.oraciones.filter((x) => x != null).join(' '));
+    if (!tr.completo) setTexto(jarvisDe(tr), tr.oraciones.filter((x) => x != null).join(' '));
+  } else if (nombre === 'turno.intencion') {
+    tr.via = d.via; marcarVia(tr);
+  } else if (nombre === 'turno.agente') {
+    progresoAgente(tr, d);
+  } else if (nombre === 'turno.respuesta') {
+    mostrarCompleta(tr, d.texto_completo);
   } else if (nombre === 'turno.fin') {
     cerrarTurno(id, d.resultado, d.motivo);
   }
@@ -141,7 +249,8 @@ function onTurno(nombre, d) {
 }
 function cerrarTurno(id, resultado, motivo) {
   const tr = turno(id);
-  const conTexto = tr.oraciones.some((x) => x);
+  quitarAgente(tr);
+  const conTexto = !!tr.completo || tr.oraciones.some((x) => x);
   if (tr.jarvis && !conTexto) { tr.jarvis.remove(); tr.jarvis = null; }
   if (resultado === 'rechazado') {
     rechazarVoz(tr);
@@ -156,7 +265,7 @@ function cerrarTurno(id, resultado, motivo) {
     aviso(`No pude completar la respuesta (${motivoLegible(motivo)})`);
   }
   if (turnoActivo === id) turnoActivo = null;
-  if (cfg.debug) T.core.invoke('log_ui', {linea: `turno ${id} fin=${resultado}${motivo ? ' motivo=' + motivo : ''}${tr.hablante ? ` voz=${tr.hablante.verificado ? 'verificada' : 'rechazada'} sim=${tr.hablante.similitud}` : ''} usuario=${tr.usuario ? JSON.stringify(cfg.debug_text ? tr.usuario.querySelector('.txt').textContent : tr.usuario.querySelector('.txt').textContent.length + ' car.') : '-'} jarvis=${conTexto ? (cfg.debug_text ? JSON.stringify(tr.oraciones.join(' ')) : tr.oraciones.length + ' oraciones') : '-'} burbujas=${log.querySelectorAll('.burbuja').length} avisos=${log.querySelectorAll('.aviso').length}`});
+  if (cfg.debug) T.core.invoke('log_ui', {linea: `turno ${id} fin=${resultado}${motivo ? ' motivo=' + motivo : ''}${tr.hablante ? ` voz=${tr.hablante.verificado ? 'verificada' : 'rechazada'} sim=${tr.hablante.similitud}` : ''} usuario=${tr.usuario ? JSON.stringify(cfg.debug_text ? tr.usuario.querySelector('.txt').textContent : tr.usuario.querySelector('.txt').textContent.length + ' car.') : '-'} jarvis=${conTexto ? (cfg.debug_text ? JSON.stringify(tr.completo || tr.oraciones.join(' ')) : tr.oraciones.length + ' oraciones' + (tr.completo ? ` +completa ${tr.completo.length} car.` : '')) : '-'}${tr.via ? ' via=' + tr.via : ''} burbujas=${log.querySelectorAll('.burbuja').length} avisos=${log.querySelectorAll('.aviso').length}`});
   if (cfg.captura && !cfg.captura_ms && !capturaPorPasos && !cerrarTurno.capturado && resultado === 'ok' && (!cfg.autotest || tr.activacion === 'texto')) { cerrarTurno.capturado = true; setTimeout(() => T.core.invoke('captura'), 1200); }
 }
 
@@ -176,7 +285,7 @@ function setEstado(nuevo, motivo) {
   pintarEstado(); actualizarControles();
   // si el backend no manda turno.fin (versión antigua), no dejar el turno colgado
   clearTimeout(tInactivo);
-  if (estado === 'inactivo' && turnoActivo) { const id = turnoActivo; tInactivo = setTimeout(() => { if (turnoActivo === id && estado === 'inactivo') { turnoActivo = null; const tr = turnos.get(id); if (tr?.jarvis && !tr.oraciones.some((x) => x)) { tr.jarvis.remove(); tr.jarvis = null; } actualizarControles(); } }, 4000); }
+  if (estado === 'inactivo' && turnoActivo) { const id = turnoActivo; tInactivo = setTimeout(() => { if (turnoActivo === id && estado === 'inactivo') { turnoActivo = null; const tr = turnos.get(id); if (tr) quitarAgente(tr); if (tr?.jarvis && !tr.completo && !tr.oraciones.some((x) => x)) { tr.jarvis.remove(); tr.jarvis = null; } actualizarControles(); } }, 4000); }
 }
 function setConexion(c) {
   conectado = c;
@@ -187,7 +296,7 @@ function setConexion(c) {
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
-  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); }
+  if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -216,6 +325,14 @@ async function autotest() {
     if (cfg.debug) T.core.invoke('log_ui', {linea: `tecla ${p.slice(7)} → panel Mi voz ${voz.abierto() ? 'abierto' : 'cerrado'}, foco en #${document.activeElement?.id || '-'}`});
     return setTimeout(autotest, 300);
   }
+  // v1.2: «!tip:<id>» fija el detalle de un nodo del grafo, «!soltar» lo cierra, «!grafo» lo vuelve a pedir,
+  // «!libre» espera a que Jarvis termine el turno, «!lector» abre la última respuesta en grande, «!cerrarlector»
+  if (p.startsWith('!tip:')) { if (!grafo.n()) return setTimeout(autotest, 300); pasos.shift(); grafo.fijar(p.slice(5)); return setTimeout(autotest, 300); }
+  if (p === '!soltar') { pasos.shift(); grafo.soltar(); return setTimeout(autotest, 200); }
+  if (p === '!grafo') { pasos.shift(); grafo.recargar(); return setTimeout(autotest, 500); }
+  if (p === '!libre') { if (ocupado() || grabando || enviando || turnoActivo) return setTimeout(autotest, 300); pasos.shift(); return setTimeout(autotest, 200); }
+  if (p === '!lector') { pasos.shift(); const ult = [...turnos.values()].reverse().find((x) => x.completo); if (ult) abrirLector(ult); return setTimeout(autotest, 300); }
+  if (p === '!cerrarlector') { pasos.shift(); cerrarLector(); return setTimeout(autotest, 200); }
   if (p === '!detener') { pasos.shift(); await detener(); return setTimeout(autotest, 150); }
   if (p === '!mic') { if (ocupado() && !grabando) return setTimeout(autotest, 400); pasos.shift(); await alternarMic(); return setTimeout(autotest, 150); }
   if (ocupado() || grabando || enviando) return setTimeout(autotest, 400);
@@ -243,6 +360,8 @@ const ERRORES = {ocupado: 'Jarvis está ocupado; espera a que termine o pulsa De
 function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim(); return ERRORES[cod] || s; }
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
 const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug});
+grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
 
 async function enviarTexto() {
   const texto = norm($('txt').value) && $('txt').value.trim();
@@ -280,6 +399,16 @@ $('mic').addEventListener('click', alternarMic);
 $('stop').addEventListener('click', detener);
 addEventListener('keydown', (e) => {
   if (voz.abierto()) return;   // el panel Mi voz gestiona su teclado (Esc cierra, Ctrl+Espacio graba la frase)
+  if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
+    if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
+    else if (e.key === 'Tab') {
+      const f = [...$('lector').querySelectorAll('button, pre[tabindex]')].filter((x) => x.offsetParent);
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1)?.focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0]?.focus(); }
+    }
+    return;
+  }
+  if (e.key === 'Escape' && grafo.fijado()) { e.preventDefault(); grafo.soltar(); return; }
   if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); alternarMic(); }
   else if (e.key === 'Escape' && (ocupado() || grabando)) { e.preventDefault(); detener(); }
 });
@@ -300,6 +429,7 @@ if (T) {
       ultEnv = monoAhora();
     } else if (n.startsWith('turno.')) onTurno(n, d);
     else if (n.startsWith('enrolamiento.')) voz.evento(n, d);
+    else if (n.startsWith('memoria.')) grafo.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
 } else setConexion(false);
