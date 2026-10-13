@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Bus-v1 FALSO + guion de prueba de la isla holográfica (solo para GNOME Shell anidado/headless).
+
+Sirve NDJSON en un socket propio (se niega a usar el real bus-v1.sock), espera a que la extensión haga `hola`
+y reproduce la secuencia del contrato app-v1 §v1.5: despertar → escuchando → transcripción → pensando →
+hablando (oraciones + tts.envelope a 50 Hz con t_mono_ns reales) → fin; luego un rechazado, la prueba de foco
+(ventana «Jarvis»), animaciones reducidas, clic y reconexión. En cada paso pide una captura a la sesión anidada
+(org.gnome.Shell.Screenshot, sesión D-Bus aislada) y lee el Diagnostico de la extensión (sin textos del usuario).
+
+Uso (dentro de la sesión aislada, ver probar-isla.sh):
+  python3 bus_isla.py --sock RUTA --capturas DIR [--prefijo isla-] [--ventana CMD...]
+"""
+import argparse, asyncio, json, math, os, shlex, subprocess, sys, time
+
+P = argparse.ArgumentParser()
+P.add_argument("--sock", required=True)
+P.add_argument("--capturas", required=True)
+P.add_argument("--prefijo", default="isla-")
+P.add_argument("--ventana-jarvis", default="", help="comando que abre una ventana con título «Jarvis»")
+P.add_argument("--clic-marca", default="", help="archivo que crea app-comando al hacer clic")
+A = P.parse_args()
+
+if os.path.basename(A.sock) == "bus-v1.sock":
+    sys.exit("bus_isla: me niego a usar el socket real bus-v1.sock")
+
+clientes = []
+conectado = asyncio.Event()
+resultados = []
+
+
+def log(m):
+    print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+
+
+def gdbus(*args):
+    r = subprocess.run(["gdbus", "call", "--session", *args], capture_output=True, text=True, timeout=10)
+    return r.stdout.strip() or r.stderr.strip()
+
+
+def diag():
+    out = gdbus("--dest", "local.jarvis.Overlay", "--object-path", "/local/jarvis/Overlay", "--method",
+                "org.freedesktop.DBus.Properties.Get", "local.jarvis.Overlay", "Diagnostico")
+    try:
+        s = out[out.index("'") + 1:out.rindex("'")]
+        return json.loads(s)
+    except Exception:
+        return {"error": out}
+
+
+def evaluar(js):
+    return gdbus("--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.gnome.Shell.Eval", js)
+
+
+def captura(nombre):
+    ruta = os.path.join(A.capturas, f"{A.prefijo}{nombre}.png")
+    out = gdbus("--dest", "org.gnome.Shell.Screenshot", "--object-path", "/org/gnome/Shell/Screenshot", "--method",
+                "org.gnome.Shell.Screenshot.Screenshot", "false", "false", ruta)
+    d = diag()
+    log(f"captura {nombre}: {'ok' if '(true' in out else out} diag={json.dumps(d)}")
+    return d
+
+
+def cpu_shell():
+    """Tiempo de CPU (s) acumulado por el gnome-shell anidado."""
+    try:
+        pid = subprocess.run(["pgrep", "-f", "^gnome-shell --headless.*jarvis-isla-0"], capture_output=True, text=True).stdout.split()[0]
+        campos = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+        return (int(campos[11]) + int(campos[12])) / os.sysconf("SC_CLK_TCK")
+    except Exception:
+        return float("nan")
+
+
+async def medir_cpu(nombre, seg):
+    a = cpu_shell(); await asyncio.sleep(seg); b = cpu_shell()
+    log(f"CPU gnome-shell anidado ({nombre}, {seg:.0f} s): {100 * (b - a) / seg:.2f} % de un núcleo")
+
+
+def comprobar(nombre, cond, detalle=""):
+    resultados.append((nombre, bool(cond)))
+    log(f"{'OK  ' if cond else 'FALLO'} {nombre} {detalle}")
+
+
+def pub(nombre, datos):
+    for c in list(clientes):
+        c["seq"] += 1
+        linea = json.dumps({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": c["seq"],
+                            "datos": datos}, ensure_ascii=False) + "\n"
+        try:
+            c["w"].write(linea.encode())
+        except Exception:
+            pass
+
+
+async def atender(r, w):
+    c = {"w": w, "seq": 0, "hola": False}
+    try:
+        while True:
+            linea = await r.readline()
+            if not linea:
+                break
+            try:
+                m = json.loads(linea)
+            except Exception:
+                continue
+            if m.get("nombre") == "hola" and m.get("tipo") == "cmd":
+                d = m.get("datos") or {}
+                ok = d.get("cliente") and d.get("version")
+                w.write((json.dumps({"v": 1, "tipo": "resp" if ok else "error", "nombre": "hola", "ref": m.get("id"),
+                                     "datos": {"v": 1, "sesion": "falso", "backend": "bus-isla",
+                                               "estado": {"estado": "inactivo", "modo": "wake"}}}) + "\n").encode())
+                log(f"hola de {d.get('cliente')} {d.get('version')} subs={d.get('suscribir')}")
+                clientes.append(c)
+                conectado.set()
+    finally:
+        if c in clientes:
+            clientes.remove(c)
+        w.close()
+
+
+async def envelope(tid, idx, dur):
+    """tts.envelope a 50 Hz, lotes de 5, con t_mono_ns = instante de reproducción (CLOCK_MONOTONIC)."""
+    lat = 40_000_000
+    t0 = time.monotonic_ns() + lat
+    n = int(dur * 50)
+    for k in range(0, n, 5):
+        frames = []
+        for j in range(k, min(n, k + 5)):
+            t = j / 50
+            rms = max(0.0, min(1.0, 0.15 + 0.75 * abs(math.sin(t * 7.3)) * abs(math.sin(t * 1.9 + 1))))
+            frames.append({"t_mono_ns": t0 + j * 20_000_000, "rms": round(rms, 4)})
+        pub("tts.envelope", {"turno_id": tid, "oracion_id": f"{tid}.o{idx}", "hz": 50, "latencia_salida_ns": lat,
+                             "frames": frames})
+        await asyncio.sleep(0.1)
+
+
+async def esperar(pred, seg=6.0):
+    fin = time.monotonic() + seg
+    while time.monotonic() < fin:
+        d = diag()
+        if pred(d):
+            return d
+        await asyncio.sleep(0.2)
+    return diag()
+
+
+async def servir():
+    os.makedirs(os.path.dirname(A.sock), mode=0o700, exist_ok=True)
+    if os.path.exists(A.sock):
+        os.unlink(A.sock)
+    old = os.umask(0o177)
+    try:
+        srv = await asyncio.start_unix_server(atender, path=A.sock, limit=64 * 1024)
+    finally:
+        os.umask(old)
+    log(f"bus falso en {A.sock}")
+    return srv
+
+
+async def guion():
+    srv = await servir()
+    try:
+        await asyncio.wait_for(conectado.wait(), 30)
+    except asyncio.TimeoutError:
+        log("la extensión no se conectó en 30 s"); return
+    # sin el aviso «modo no seguro» (lo provoca la extensión de prueba) ni la vista de actividades
+    evaluar("Main.overview.hide(); Main.messageTray.getSources().forEach(s => s.destroy()); true")
+    await asyncio.sleep(1.5)
+
+    d = captura("00-reposo")
+    comprobar("reposo: isla oculta y sin timers", not d.get("visible") and not d.get("timeline") and d.get("temporizadores") == [], json.dumps(d))
+
+    await medir_cpu("reposo, isla oculta", 10)
+
+    # 1) despertar → escuchando
+    pub("despertar.detectado", {"turno_id": "t-1", "frase": "jarvis", "confianza": 0.93, "hablante_ok": True, "latencia_ms": 180})
+    pub("turno.inicio", {"turno_id": "t-1", "activacion": "oneshot"})
+    pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+    await asyncio.sleep(0.9)
+    d = captura("01-escuchando")
+    comprobar("escuchando: visible, compacta, animando", d.get("visible") and d.get("vista") == "compacta" and d.get("timeline"))
+
+    await medir_cpu("escuchando, orbe animado", 5)
+
+    # 2) pensando (sin y con transcripción)
+    pub("estado.cambio", {"estado": "pensando", "modo": "wake", "motivo": "transcribiendo"})
+    await asyncio.sleep(0.8)
+    captura("02-pensando")
+    pub("turno.transcripcion", {"turno_id": "t-1", "texto": "¿Qué tiempo va a hacer mañana en Lima y necesito llevar paraguas para la reunión de la tarde?", "stt_s": 0.42})
+    await asyncio.sleep(0.8)
+    d = captura("03-pensando-transcripcion")
+    comprobar("pensando con transcripción: vista doble", d.get("vista") == "doble")
+
+    # 3) hablando con envelope
+    pub("estado.cambio", {"estado": "hablando", "modo": "wake"})
+    oraciones = ["Mañana en Lima estará nublado por la mañana, con unos 19 grados.",
+                 "Por la tarde puede caer una garúa ligera, así que mejor lleva un paraguas pequeño."]
+    pub("turno.oracion", {"turno_id": "t-1", "idx": 0, "texto": oraciones[0], "hablada": True})
+    tarea = asyncio.create_task(envelope("t-1", 0, 2.6))
+    await asyncio.sleep(0.9)
+    d = captura("04-hablando")
+    comprobar("hablando: vista expandida", d.get("vista") == "expandida" and d.get("w", 0) >= 480, f"h={d.get('h')}")
+    await tarea
+    pub("turno.oracion", {"turno_id": "t-1", "idx": 1, "texto": "```tabla del pronóstico```", "hablada": False})
+    pub("turno.oracion", {"turno_id": "t-1", "idx": 2, "texto": oraciones[1], "hablada": True})
+    tarea = asyncio.create_task(envelope("t-1", 2, 2.4))
+    await asyncio.sleep(1.0)
+    captura("05-hablando-2")
+    await tarea
+
+    # 4) fin → se contrae a los ~4 s
+    pub("turno.fin", {"turno_id": "t-1", "resultado": "ok"})
+    pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+    await asyncio.sleep(0.6)
+    d = captura("06-fin")
+    comprobar("fin: sigue visible con la respuesta", d.get("visible") and d.get("fase") == "fin")
+    await asyncio.sleep(2.9)
+    d = diag()
+    comprobar("fin: aún visible a los 3,5 s", d.get("visible"))
+    await asyncio.sleep(0.25)
+    captura("07-contrayendose")
+    await asyncio.sleep(1.2)
+    d = captura("08-oculta-tras-fin")
+    comprobar("tras fin: oculta, sin timeline ni temporizadores", not d.get("visible") and not d.get("timeline") and d.get("temporizadores") == [], json.dumps(d))
+
+    # 5) rechazado
+    pub("despertar.rechazado", {"motivo": "voz_no_reconocida"})
+    await asyncio.sleep(0.5)
+    d = captura("09-rechazado")
+    comprobar("rechazado: visible, fase rechazado", d.get("visible") and d.get("fase") == "rechazado")
+    d = await esperar(lambda d: not d.get("visible"), 4)
+    comprobar("rechazado: desaparece solo", not d.get("visible") and d.get("temporizadores") == [])
+
+    # 6) la app Jarvis enfocada → la isla no se muestra
+    if A.ventana_jarvis:
+        p = subprocess.Popen(shlex.split(A.ventana_jarvis))
+        await asyncio.sleep(2.5)
+        foco = evaluar("global.display.focus_window ? global.display.focus_window.get_title() : 'ninguna'")
+        pub("despertar.detectado", {"turno_id": "t-2", "frase": "jarvis", "confianza": 0.9})
+        pub("estado.cambio", {"estado": "escuchando", "modo": "wake", "motivo": "grabando"})
+        await asyncio.sleep(0.7)
+        d = captura("10-app-jarvis-enfocada")
+        comprobar("app Jarvis enfocada: isla no visible", not d.get("visible") and d.get("fase") == "escuchando", f"foco={foco}")
+        p.terminate(); p.wait(5)
+        await asyncio.sleep(0.5)
+        log("foco tras cerrar: " + evaluar("global.display.focus_window ? global.display.focus_window.get_title() : 'ninguna'"))
+        d = await esperar(lambda d: d.get("visible"), 4)
+        comprobar("al cerrar la app: la isla reaparece (turno en curso)", d.get("visible"))
+        pub("turno.fin", {"turno_id": "t-2", "resultado": "vacio", "motivo": "sin_voz"})
+        pub("estado.cambio", {"estado": "inactivo", "modo": "wake"})
+        await asyncio.sleep(0.4)
+        captura("11-vacio")
+        await esperar(lambda d: not d.get("visible"), 4)
+
+    # 7) clic → app-comando
+    if A.clic_marca:
+        pub("despertar.detectado", {"turno_id": "t-3", "frase": "jarvis", "confianza": 0.9})
+        await asyncio.sleep(0.8)
+        js = ("(() => { const Clutter = imports.gi.Clutter; const s = Clutter.get_default_backend().get_default_seat();"
+              " const v = s.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);"
+              " const m = Main.layoutManager.primaryMonitor; const x = m.x + m.width / 2, y = m.y + Main.panel.height + 28;"
+              " const t = GLib.get_monotonic_time();"
+              " v.notify_absolute_motion(t, x, y);"
+              " v.notify_button(t + 20000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);"
+              " v.notify_button(t + 80000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);"
+              " return 'clic'; })()")
+        log(f"clic virtual: {evaluar(js)}")
+        await asyncio.sleep(1.5)
+        comprobar("clic en la isla ejecuta app-comando", os.path.exists(A.clic_marca))
+        pub("estado.cambio", {"estado": "inactivo"})
+        pub("turno.fin", {"turno_id": "t-3", "resultado": "cancelado"})
+        await esperar(lambda d: not d.get("visible"), 6)
+
+    # 8) animaciones reducidas: sin timeline, isla estática
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "false"])
+    await asyncio.sleep(0.8)
+    pub("despertar.detectado", {"turno_id": "t-4", "frase": "jarvis", "confianza": 0.9})
+    await asyncio.sleep(0.5)
+    d = captura("12-reducir-animaciones")
+    comprobar("reducir animaciones: visible sin timeline", d.get("visible") and not d.get("timeline") and d.get("animaciones") is False, json.dumps(d))
+    pub("turno.fin", {"turno_id": "t-4", "resultado": "cancelado"})
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "true"])
+    await esperar(lambda d: not d.get("visible"), 6)
+
+    # 9) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
+    srv.close()
+    for c in list(clientes):
+        c["w"].close()
+    await srv.wait_closed()
+    if os.path.exists(A.sock):
+        os.unlink(A.sock)
+    await asyncio.sleep(3.0)
+    d = diag()
+    comprobar("bus caído: extensión desconectada", not d.get("conectado"), json.dumps(d))
+    conectado.clear()
+    t0 = time.monotonic()
+    srv = await servir()
+    try:
+        await asyncio.wait_for(conectado.wait(), 35)
+        comprobar("reconexión tras recrear el socket", True, f"{time.monotonic() - t0:.2f} s")
+    except asyncio.TimeoutError:
+        comprobar("reconexión tras recrear el socket", False)
+    srv.close()
+
+    ok = sum(1 for _, b in resultados if b)
+    log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
+    for n, b in resultados:
+        if not b:
+            log(f"  falló: {n}")
+
+
+def montaje():
+    """Recorte de la franja superior de cada captura en una sola imagen (si hay Pillow)."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return
+    import glob
+    fs = sorted(f for f in glob.glob(os.path.join(A.capturas, f"{A.prefijo}[0-9]*.png")))
+    if not fs:
+        return
+    W, H = 600, 172
+    m = Image.new("RGB", (W * 2, H * ((len(fs) + 1) // 2)), "#111")
+    d = ImageDraw.Draw(m)
+    for i, f in enumerate(fs):
+        im = Image.open(f)
+        x0 = (im.width - W) // 2
+        x, y = (i % 2) * W, (i // 2) * H
+        m.paste(im.crop((x0, 28, x0 + W, 178)), (x, y + 22))
+        d.text((x + 8, y + 5), os.path.basename(f), fill="white")
+    m.save(os.path.join(A.capturas, f"{A.prefijo}montaje.png"))
+
+
+asyncio.run(guion())
+montaje()

@@ -1,8 +1,10 @@
 {
   "uuid": "jarvis-overlay@jarvis.local",
-  "name": "Jarvis Overlay",
-  "description": "Overlay siempre encima con el estado de Jarvis (escuchando/pensando/hablando) y reacción al RMS del TTS. Lee bus-v1 (Unix socket JSONL) con fallback D-Bus.",
-  "shell-version": ["50"],
+  "name": "Jarvis Isla",
+  "description": "Isla holográfica estilo Dynamic Island arriba al centro: aparece al decir «Jarvis», muestra el estado, la transcripción y la respuesta hablada con un orbe reactivo a la voz. Lee bus-v1 (Unix socket NDJSON) con fallback D-Bus.",
+  "shell-version": [
+    "50"
+  ],
   "settings-schema": "org.gnome.shell.extensions.jarvis-overlay",
-  "version": 1
+  "version": 2
 }

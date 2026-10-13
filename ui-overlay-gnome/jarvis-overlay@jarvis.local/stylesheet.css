@@ -1,1 +1,52 @@
-#jarvis-overlay { }
+/* Isla holográfica de Jarvis — negro profundo, borde y brillo cian sutiles */
+.jarvis-isla {
+    background-color: #000;
+    border-radius: 22px;
+    border: 1px solid rgba(0, 220, 255, 0.22);
+    box-shadow: 0 2px 18px 0 rgba(0, 200, 255, 0.22);
+}
+.jarvis-isla:hover {
+    border-color: rgba(0, 230, 255, 0.45);
+}
+.jarvis-isla.expandida {
+    border-radius: 26px;
+}
+.jarvis-isla.ambar {
+    border-color: rgba(255, 184, 56, 0.55);
+    box-shadow: 0 2px 18px 0 rgba(255, 170, 40, 0.35);
+}
+.jarvis-isla-fila {
+    padding: 0 20px 0 8px;
+    spacing: 10px;
+}
+.jarvis-isla.expandida .jarvis-isla-fila {
+    padding: 12px 20px 12px 8px;
+}
+.jarvis-isla-orbe {
+    margin: 0;
+}
+.jarvis-isla-col {
+    spacing: 1px;
+}
+.jarvis-isla-estado {
+    font-size: 14px;
+    font-weight: 600;
+    color: #e8fbff;
+    text-shadow: 0 0 6px rgba(0, 212, 255, 0.55);
+}
+.jarvis-isla-estado.pequena {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: rgba(0, 222, 255, 0.85);
+    text-shadow: none;
+}
+.jarvis-isla.ambar .jarvis-isla-estado {
+    color: #ffe2a8;
+    text-shadow: 0 0 6px rgba(255, 176, 48, 0.6);
+}
+.jarvis-isla-texto {
+    font-size: 14px;
+    font-weight: 400;
+    color: rgba(240, 250, 255, 0.94);
+}

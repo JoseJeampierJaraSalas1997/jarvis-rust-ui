@@ -1,22 +1,19 @@
-// Jarvis Overlay (GNOME Shell 50, ESM). Overlay no interactivo (click-through) en Main.layoutManager.uiGroup,
-// por encima de todas las ventanas y visible en todos los workspaces.
+// Jarvis Overlay — «isla holográfica» estilo Dynamic Island (GNOME Shell 50, ESM, Wayland).
+// Píldora negra arriba al centro (bajo el panel) con un orbe holográfico cian; se expande al hablar.
+// Datos: bus-v1 (Unix socket NDJSON, contrato app-v1 §v1.5) con fallback D-Bus local.jarvis.Overlay.
+// Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import Pango from 'gi://Pango';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
-const ESTADOS = ['inactivo', 'escuchando', 'pensando', 'hablando', 'urgente', 'pausado', 'error'];
-// archivo de icono (paquete «Umbral»): pensando -> procesando
-const ICONO = {inactivo: 'inactivo', escuchando: 'escuchando', pensando: 'procesando', hablando: 'hablando',
-    urgente: 'urgente', pausado: 'pausado', error: 'error'};
-const ETIQUETA = {inactivo: 'Inactivo', escuchando: 'Escuchando…', pensando: 'Pensando…', hablando: 'Hablando',
-    urgente: 'Urgente', pausado: 'Pausado', error: 'Error'};
-const COLOR = {inactivo: '#00D4FF', escuchando: '#00E5B0', pensando: '#0088FF', hablando: '#00D4FF',
-    urgente: '#FF6B4A', pausado: '#7a8a99', error: '#E8B84A'};
+import * as Util from 'resource:///org/gnome/shell/misc/util.js';
+import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION} from './isla.js';
+import {Orbe} from './orbe.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="SetEstado"><arg type="s" direction="in" name="estado"/></method>
@@ -25,130 +22,306 @@ const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="Alternar"/>
   <property name="Estado" type="s" access="read"/>
   <property name="FuenteActiva" type="s" access="read"/>
+  <property name="Diagnostico" type="s" access="read"/>
 </interface></node>`;
 
-// Normaliza mensajes bus-v1 (y alias state_changed / rms) -> {estado} | {rms}
-export function interpretar(obj) {
-    if (!obj || typeof obj !== 'object') return null;
-    const n = obj.nombre ?? obj.type ?? obj.event, d = obj.datos ?? obj.data ?? obj;
-    if (obj.v !== undefined && obj.v !== 1) return null;
-    if (n === 'estado.cambio' || n === 'state_changed') {
-        const e = d.estado ?? d.state;
-        return ESTADOS.includes(e) ? {estado: e} : null;
-    }
-    if (n === 'tts.envelope') {
-        const f = Array.isArray(d.frames) && d.frames.length ? d.frames[d.frames.length - 1] : null;
-        return f && typeof f.rms === 'number' ? {rms: Math.min(1, Math.max(0, f.rms))} : null;
-    }
-    if (n === 'rms' && typeof d.rms === 'number') return {rms: Math.min(1, Math.max(0, d.rms))};
-    if (n === 'hola' && obj.tipo === 'resp' && d.estado?.estado) return ESTADOS.includes(d.estado.estado) ? {estado: d.estado.estado} : null;
-    return null;
-}
+// Geometría (px lógicos)
+const ALTO_COMPACTA = 44, ALTO_DOBLE = 60, ANCHO_DOBLE = 420, ANCHO_EXPANDIDA = 500, ALTO_MAX = 156;
+const ORBE_PEQ = 30, ORBE_GRANDE = 40, PAD_IZQ = 8, HUECO = 10, PAD_DER = 20, PAD_V = 12;
+const MARGEN_PANEL = 6, HOLGURA = 14;   // borde (2 px) + redondeo de la medida de Pango
+// Movimiento: «spring» = EASE_OUT_BACK (rebote leve) para crecer; contracción sin rebote
+const T_MORPH = 320, T_SALIDA = 260;
+
+const APP_JARVIS = ['ui-tauri', 'local.jarvis.app', 'jarvis'];
 
 export default class JarvisOverlay extends Extension {
     enable() {
         this._s = this.getSettings();
-        this._estado = 'inactivo'; this._rmsObj = 0; this._rms = 0; this._fuente = 'ninguna';
+        this._modelo = new ModeloIsla();
+        this._cola = []; this._nivel = 0; this._nivelObj = 0; this._tPrev = 0; this._tUltEnv = 0;
+        this._fuente = 'ninguna'; this._mostrada = false; this._vista = null;
+        this._st = St.Settings.get();
         this._construir();
         this._conectarAtajo();
         this._exportarDbus();
-        this._backoff = 250; this._conectarBus();
+        this._backoff = 250; this._conectarBus(); this._vigilarSocket();
         this._sigs = [this._s.connect('changed::atajo', () => this._conectarAtajo()),
             this._s.connect('changed::forzar-atajo', () => this._conectarAtajo()),
-            this._s.connect('changed::socket-ruta', () => this._reconectar(0)),
-            this._s.connect('changed::tamano', () => this._ubicar()),
-            this._s.connect('changed::posicion', () => this._ubicar())];
-        this._monSig = Main.layoutManager.connect('monitors-changed', () => this._ubicar());
+            this._s.connect('changed::socket-ruta', () => { this._vigilarSocket(); this._reconectar(0); })];
+        this._monSig = Main.layoutManager.connect('monitors-changed', () => this._recolocar());
+        this._focoSig = global.display.connect('notify::focus-window', () => this._actualizarVisibilidad());
+        this._animSig = this._st.connect('notify::enable-animations', () => this._sincronizarAnimacion());
     }
 
     disable() {
         this._sigs?.forEach(id => this._s.disconnect(id)); this._sigs = null;
         if (this._monSig) Main.layoutManager.disconnect(this._monSig); this._monSig = 0;
+        if (this._focoSig) global.display.disconnect(this._focoSig); this._focoSig = 0;
+        if (this._animSig) this._st.disconnect(this._animSig); this._animSig = 0;
         if (this._atajoActivo) Main.wm.removeKeybinding('atajo'); this._atajoActivo = false;
-        for (const k of ['_tAnim', '_tOcultar', '_tReco']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
+        for (const k of ['_tSalida', '_tReco']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
+        this._monitor?.cancel(); this._monitor = null;
         this._cerrarBus();
         if (this._dbus) { this._dbus.unexport(); this._dbus = null; }
         if (this._nombreId) { Gio.bus_unown_name(this._nombreId); this._nombreId = 0; }
-        this._raiz?.destroy(); this._raiz = null; this._s = null;
+        this._tl?.stop(); this._tl = null;
+        this._isla?.destroy(); this._orbeObj = null; this._isla = null;
+        this._modelo = null; this._cola = null; this._s = null; this._st = null;
     }
 
-    // ---------- UI ----------
+    // ================= UI =================
     _construir() {
-        this._raiz = new St.Widget({reactive: false, can_focus: false, track_hover: false, visible: false,
-            layout_manager: new Clutter.BinLayout(), name: 'jarvis-overlay'});
-        this._halo = new St.Widget({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this._icono = new St.Icon({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this._etq = new St.Label({reactive: false, x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END,
-            style: 'font-weight:600;font-size:13px;color:#E6FBFF;text-shadow:0 0 6px #00D4FF;'});
-        this._raiz.add_child(this._halo); this._raiz.add_child(this._icono); this._raiz.add_child(this._etq);
-        Main.layoutManager.uiGroup.add_child(this._raiz);   // sobre window_group: encima de cualquier ventana, todos los workspaces
-        Main.layoutManager.uiGroup.set_child_above_sibling(this._raiz, null);
-        this._ubicar(); this._pintarEstado();
+        this._isla = new St.Widget({name: 'jarvis-isla', style_class: 'jarvis-isla', reactive: true, track_hover: true,
+            can_focus: false, visible: false, opacity: 0, layout_manager: new Clutter.BinLayout()});
+        this._isla.set_pivot_point(0.5, 0);
+        // el recorte va en la fila (no en la isla): así la sombra/brillo no se corta en las esquinas
+        const fila = new St.BoxLayout({style_class: 'jarvis-isla-fila', x_expand: true, y_expand: true,
+            y_align: Clutter.ActorAlign.FILL, clip_to_allocation: true});
+        this._orbeObj = new Orbe(ORBE_PEQ);
+        this._orbe = this._orbeObj.actor;
+        const col = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
+            y_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'jarvis-isla-col'});
+        this._etqEstado = new St.Label({style_class: 'jarvis-isla-estado', y_align: Clutter.ActorAlign.CENTER});
+        this._etqTexto = new St.Label({style_class: 'jarvis-isla-texto', visible: false});
+        for (const l of [this._etqEstado, this._etqTexto]) l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        col.add_child(this._etqEstado); col.add_child(this._etqTexto);
+        fila.add_child(this._orbe); fila.add_child(col);
+        this._isla.add_child(fila);
+
+        // clic (ratón o toque) → abrir la app. GNOME 50 ya no tiene Clutter.ClickAction.
+        this._isla.connect('button-press-event', () => { this._pulsada = true; return Clutter.EVENT_STOP; });
+        this._isla.connect('button-release-event', (_a, e) => {
+            const ok = this._pulsada && e.get_button() === Clutter.BUTTON_PRIMARY; this._pulsada = false;
+            if (ok) this._abrirApp();
+            return Clutter.EVENT_STOP;
+        });
+        this._isla.connect('touch-event', (_a, e) => {
+            if (e.type() === Clutter.EventType.TOUCH_END) this._abrirApp();
+            return Clutter.EVENT_STOP;
+        });
+        this._isla.connect('leave-event', () => { this._pulsada = false; return Clutter.EVENT_PROPAGATE; });
+        this._isla.connect('notify::hover', () => {
+            if (!this._mostrada) return;
+            const s = this._isla.hover ? 1.03 : 1;
+            this._isla.ease({scale_x: s, scale_y: s, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        });
+
+        Main.layoutManager.uiGroup.add_child(this._isla);   // sobre window_group: encima de cualquier ventana
     }
 
-    _ubicar() {
-        if (!this._raiz) return;
-        const t = this._s.get_int('tamano'), m = Main.layoutManager.primaryMonitor; if (!m) return;
-        const W = t * 1.6, H = t * 1.6 + 24;
-        this._raiz.set_size(W, H);
-        this._halo.set_size(t * 1.2, t * 1.2); this._halo.set_pivot_point(0.5, 0.5);
-        this._icono.icon_size = t * 0.7;
-        const pos = this._s.get_string('posicion');
-        let x = m.x + (m.width - W) / 2, y = m.y + (m.height - H) / 2;
-        if (pos === 'arriba') y = m.y + 48;
-        if (pos === 'abajo-derecha') { x = m.x + m.width - W - 24; y = m.y + m.height - H - 24; }
-        this._raiz.set_position(Math.round(x), Math.round(y));
+    _monitorPrincipal() { return Main.layoutManager.primaryMonitor; }
+
+    _yIsla() {
+        const m = this._monitorPrincipal();
+        const panel = Main.panel?.visible ? Main.panel.height : 0;
+        return m.y + panel + MARGEN_PANEL;
     }
 
-    _pintarEstado() {
-        const e = this._estado, c = COLOR[e] ?? '#00D4FF';
-        const f = Gio.File.new_for_path(`${this.path}/icons/tray-${ICONO[e]}-color-oscuro.svg`);
-        this._icono.gicon = new Gio.FileIcon({file: f});
-        this._etq.text = ETIQUETA[e] ?? e;
-        this._halo.style = `border-radius:9999px;border:3px solid ${c};background-color:rgba(2,5,10,0.55);box-shadow:0 0 24px ${c};`;
+    // Qué se ve según la fase: {vista, estado, texto, ambar}
+    _contenido() {
+        const md = this._modelo, tr = md.transcripcion, resp = md.respuesta;
+        switch (md.fase) {
+        case 'escuchando':
+            return tr ? {vista: 'doble', estado: 'TE ESCUCHO', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Te escucho…'};
+        case 'pensando':
+            return tr ? {vista: 'doble', estado: 'PENSANDO…', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Pensando…'};
+        case 'hablando':
+            if (resp) return {vista: 'expandida', estado: 'JARVIS', texto: colaTexto(resp)};
+            return tr ? {vista: 'doble', estado: 'RESPONDIENDO…', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Respondiendo…'};
+        case 'fin':
+            if (md.vacio && !resp) return {vista: 'compacta', estado: 'No te escuché'};
+            if (resp) return {vista: 'expandida', estado: 'JARVIS', texto: colaTexto(resp)};
+            return tr ? {vista: 'doble', estado: 'JARVIS', texto: `«${tr}»`} : {vista: 'compacta', estado: 'Listo'};
+        case 'rechazado':
+            return {vista: 'compacta', estado: 'No reconocí tu voz', ambar: true};
+        case 'aviso':
+            return {vista: 'compacta', estado: 'Jarvis en espera'};
+        }
+        return null;
     }
 
-    _mostrar(v) {
-        if (!this._raiz) return;
-        if (v) {
-            Main.layoutManager.uiGroup.set_child_above_sibling(this._raiz, null);
-            this._raiz.show();
-            if (!this._tAnim) this._tAnim = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => this._animar());
-        } else {
-            this._raiz.hide();
-            if (this._tAnim) { GLib.source_remove(this._tAnim); this._tAnim = 0; }   // sin trabajo con el overlay oculto
+    _ponerTexto(l, t) {
+        if (l.text === t) return;
+        l.remove_transition('opacity');
+        l.opacity = 0; l.text = t;
+        l.ease({opacity: 255, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+    }
+
+    // Calcula el tamaño objetivo midiendo los textos ya puestos
+    _medir(c) {
+        const m = this._monitorPrincipal(), maxW = Math.max(240, m.width - 32);
+        const orbe = c.vista === 'expandida' ? ORBE_GRANDE : ORBE_PEQ;
+        const fijo = PAD_IZQ + orbe + HUECO + PAD_DER;
+        if (c.vista === 'compacta') {
+            const [, nat] = this._etqEstado.get_preferred_width(-1);
+            return {w: Math.min(maxW, Math.max(150, Math.ceil(fijo + nat + HOLGURA))), h: ALTO_COMPACTA, orbe};
+        }
+        if (c.vista === 'doble') {
+            const [, nat] = this._etqTexto.get_preferred_width(-1);
+            return {w: Math.min(maxW, Math.max(240, Math.min(ANCHO_DOBLE, Math.ceil(fijo + nat + HOLGURA)))), h: ALTO_DOBLE, orbe};
+        }
+        const w = Math.min(maxW, ANCHO_EXPANDIDA);
+        const [, hEst] = this._etqEstado.get_preferred_height(w - fijo);
+        const [, hTxt] = this._etqTexto.get_preferred_height(w - fijo);
+        return {w, h: Math.min(ALTO_MAX, Math.max(ALTO_DOBLE, Math.ceil(2 * PAD_V + hEst + hTxt + 2))), orbe};
+    }
+
+    _render(animar = true) {
+        const c = this._contenido();
+        if (!c || !this._mostrada) return;
+        const exp = c.vista === 'expandida';
+        this._isla.style_class = 'jarvis-isla' + (c.ambar ? ' ambar' : '') + (exp ? ' expandida' : '');
+        this._etqEstado.style_class = 'jarvis-isla-estado' + (c.vista === 'compacta' ? '' : ' pequena');
+        this._ponerTexto(this._etqEstado, c.estado);
+        const ct = this._etqTexto.clutter_text;
+        ct.line_wrap = exp; ct.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        ct.ellipsize = exp ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+        this._etqTexto.visible = !!c.texto;
+        if (c.texto) this._ponerTexto(this._etqTexto, c.texto);
+
+        const g = this._medir(c), m = this._monitorPrincipal();
+        const x = Math.round(m.x + (m.width - g.w) / 2), y = this._yIsla();
+        const crece = g.w > this._isla.width + 1 || g.h > this._isla.height + 1;
+        const d = animar ? T_MORPH : 0;
+        const modo = crece ? Clutter.AnimationMode.EASE_OUT_BACK : Clutter.AnimationMode.EASE_OUT_CUBIC;
+        this._isla.ease({x, y, width: g.w, height: g.h, duration: d, mode: modo});
+        this._orbe.ease({width: g.orbe, height: g.orbe, duration: d, mode: modo});
+        this._vista = c.vista;
+        this._orbeObj.ambar = !!c.ambar;
+    }
+
+    _recolocar() { if (this._mostrada) this._render(false); }
+
+    _appEnfocada() {
+        const w = global.display.focus_window;
+        if (!w) return false;
+        const ids = [w.get_wm_class(), w.get_wm_class_instance(), w.get_gtk_application_id(), w.get_sandboxed_app_id?.()]
+            .filter(Boolean).map(s => s.toLowerCase());
+        return ids.some(i => APP_JARVIS.includes(i)) || w.get_title() === 'Jarvis';
+    }
+
+    _actualizarVisibilidad(animar = true) {
+        if (!this._isla) return;
+        const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || this._modelo.fase === 'aviso');
+        const puede = !Main.sessionMode.isLocked && !this._appEnfocada();
+        if (quiere && puede) this._mostrarIsla(animar);
+        else this._ocultarIsla(animar && puede);
+    }
+
+    _mostrarIsla(animar) {
+        if (!this._mostrada) {
+            this._mostrada = true;
+            const m = this._monitorPrincipal(), y = this._yIsla();
+            this._isla.remove_all_transitions();
+            Main.layoutManager.uiGroup.set_child_above_sibling(this._isla, null);
+            // nace como una gota pequeña y se estira (morph)
+            this._isla.set_position(Math.round(m.x + (m.width - 84) / 2), y);
+            this._isla.set_size(84, 34);
+            this._isla.set_scale(0.9, 0.9); this._isla.opacity = 0;
+            this._isla.show();
+            this._isla.ease({opacity: 255, scale_x: 1, scale_y: 1, duration: animar ? 220 : 0, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            this._sincronizarAnimacion();
+        }
+        this._render(animar);
+    }
+
+    _ocultarIsla(animar) {
+        if (!this._mostrada) return;
+        this._mostrada = false; this._vista = null;
+        const m = this._monitorPrincipal(), w = 96;
+        this._isla.remove_all_transitions();
+        const fin = () => {
+            if (this._mostrada || !this._isla) return;
+            this._isla.hide();
+            this._sincronizarAnimacion();
+        };
+        if (!animar) { this._isla.opacity = 0; fin(); return; }
+        this._isla.ease({x: Math.round(m.x + (m.width - w) / 2), width: w, height: 32, opacity: 0, scale_x: 0.92, scale_y: 0.92,
+            duration: T_SALIDA, mode: Clutter.AnimationMode.EASE_IN_CUBIC, onStopped: fin});
+    }
+
+    // Timeline sincronizado con el reloj de cuadros del compositor; solo existe con la isla visible
+    _sincronizarAnimacion() {
+        const activa = this._mostrada && this._st.enable_animations;
+        if (activa && !this._tl) {
+            this._tPrev = GLib.get_monotonic_time();
+            this._tl = new Clutter.Timeline({actor: this._orbe, duration: 1000, repeat_count: -1});
+            this._tl.connect('new-frame', () => this._cuadro());
+            this._tl.start();
+        } else if (!activa && this._tl) {
+            this._tl.stop(); this._tl = null;
+            this._nivel = 0; this._cola.length = 0;
+            this._orbeObj.reposo();
         }
     }
 
-    _animar() {
-        // attack ~15 ms / release ~80 ms a 60 Hz (coef. por frame de 16 ms)
-        const obj = this._estado === 'hablando' ? this._rmsObj : 0;
-        const k = obj > this._rms ? 0.65 : 0.18;
-        this._rms += (obj - this._rms) * k;
-        const base = this._estado === 'pensando' ? 1 + 0.04 * Math.sin(GLib.get_monotonic_time() / 2e5) : 1;
-        const s = base + this._rms * 0.35;
-        this._halo.set_scale(s, s);
-        this._halo.opacity = Math.round(150 + 105 * Math.min(1, this._rms * 1.5));
-        return GLib.SOURCE_CONTINUE;
+    _cuadro() {
+        const ahora = GLib.get_monotonic_time();
+        const dt = Math.min(0.1, Math.max(0, (ahora - this._tPrev) / 1e6)); this._tPrev = ahora;
+        const fase = this._modelo.fase;
+        const r = rmsAhora(this._cola, ahora);
+        if (r !== null) { this._nivelObj = r; this._tUltEnv = ahora; }
+        if (ahora - this._tUltEnv > 250000 || (fase !== 'hablando' && fase !== 'fin')) this._nivelObj = 0;
+        // ataque rápido (~30 ms) / caída suave (~150 ms), independiente de los Hz del monitor
+        const tau = this._nivelObj > this._nivel ? 0.03 : 0.15;
+        this._nivel += (this._nivelObj - this._nivel) * (1 - Math.exp(-dt / tau));
+        this._orbeObj.cuadro(fase, this._nivel, dt);
     }
 
-    _aplicar(r) {
-        if (!r) return;
-        if (r.rms !== undefined) { this._rmsObj = r.rms; return; }
-        if (r.estado && r.estado !== this._estado) {
-            this._estado = r.estado; this._pintarEstado();
-            if (this._tOcultar) { GLib.source_remove(this._tOcultar); this._tOcultar = 0; }
-            if (this._s.get_boolean('auto-mostrar')) {
-                if (r.estado !== 'inactivo') this._mostrar(true);
-                else {
-                    const ms = this._s.get_int('ocultar-tras-ms');
-                    if (ms > 0) this._tOcultar = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { this._tOcultar = 0; this._mostrar(false); return GLib.SOURCE_REMOVE; });
-                }
-            }
+    // ================= Lógica =================
+    _aplicar(ev) {
+        if (!ev || !this._modelo) return;
+        if (ev.tipo === 'envelope') {
+            if (!this._tl) return;   // oculta o sin animaciones: se descarta (no se acumula nada)
+            for (const f of ev.frames) this._cola.push(f);
+            if (this._cola.length > 200) this._cola.splice(0, this._cola.length - 200);
+            return;
         }
+        if (ev.tipo === 'hola-error') { this._cerrarBus(); this._fuente = 'dbus'; this._reconectar(); return; }
+        if (ev.tipo === 'hola' || ev.inicial) { this._backoff = 250; return; }   // foto inicial: no abre la isla
+        const antes = this._modelo.fase;
+        if (!this._modelo.aplicar(ev)) return;
+        if (this._modelo.fase !== antes) this._programarSalida();
+        this._actualizarVisibilidad();
     }
 
-    // ---------- Atajo ----------
+    _programarSalida() {
+        if (this._tSalida) { GLib.source_remove(this._tSalida); this._tSalida = 0; }
+        const f = this._modelo.fase;
+        let ms = 0;
+        if (f === 'fin') ms = this._modelo.vacio ? DURACION.finVacio : (this._s.get_int('ocultar-tras-ms') || DURACION.fin);
+        else if (f === 'rechazado') ms = DURACION.rechazado;
+        else if (f === 'aviso') ms = DURACION.aviso;
+        if (!ms) return;
+        this._tSalida = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._tSalida = 0;
+            this._modelo.fase = 'oculta'; this._modelo.reiniciar();
+            this._actualizarVisibilidad();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _alternar() {
+        if (this._mostrada) {
+            if (this._tSalida) { GLib.source_remove(this._tSalida); this._tSalida = 0; }
+            this._modelo.fase = 'oculta'; this._modelo.reiniciar();
+        } else if (this._modelo.fase === 'oculta') {
+            this._modelo.fase = 'aviso'; this._programarSalida();
+        }
+        this._actualizarVisibilidad();
+    }
+
+    _abrirApp() {
+        let argv;
+        const cmd = this._s.get_string('app-comando').trim();
+        try {
+            argv = cmd ? GLib.shell_parse_argv(cmd)[1]
+                : [GLib.build_filenamev([GLib.get_home_dir(), 'jarvis-personal', 'wt-app', 'scripts', 'jarvis-app'])];
+        } catch (e) { console.warn('[jarvis-overlay] app-comando inválido'); return; }
+        Util.spawn(argv);
+    }
+
+    // ================= Atajo =================
     _conflictos(accels) {
         const norm = a => a.toLowerCase().replace(/\s/g, '');
         const objetivo = new Set(accels.map(norm)), hall = [];
@@ -175,52 +348,74 @@ export default class JarvisOverlay extends Extension {
         if (this._atajoActivo) { Main.wm.removeKeybinding('atajo'); this._atajoActivo = false; }
         const accels = this._s.get_strv('atajo'); if (!accels.length) return;
         const c = this._conflictos(accels);
-        this._conflictosAtajo = c;
         if (c.length && !this._s.get_boolean('forzar-atajo')) {
             console.warn(`[jarvis-overlay] atajo ${accels} NO registrado: choca con ${c.join(', ')}. Cambia 'atajo' o activa 'forzar-atajo'.`);
             return;
         }
-        Main.wm.addKeybinding('atajo', this._s, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.ALL,
-            () => this._mostrar(!this._raiz.visible));
+        Main.wm.addKeybinding('atajo', this._s, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.ALL, () => this._alternar());
         this._atajoActivo = true;
     }
 
-    // ---------- Bus-v1 (Unix socket JSONL) ----------
+    // ================= Bus-v1 (Unix socket NDJSON) =================
     _ruta() {
         const r = this._s.get_string('socket-ruta');
         return r || GLib.build_filenamev([GLib.get_user_runtime_dir(), 'jarvis', 'bus-v1.sock']);
     }
 
+    // inotify sobre la ruta del socket: reconecta en cuanto el backend lo crea (sin sondear)
+    _vigilarSocket() {
+        this._monitor?.cancel(); this._monitor = null;
+        try {
+            this._monitor = Gio.File.new_for_path(this._ruta()).monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._monitor.connect('changed', (_m, _f, _o, tipo) => {
+                if (!this._conn && !this._conectando && tipo === Gio.FileMonitorEvent.CREATED) {
+                    this._backoff = 250; this._reconectar(150);
+                }
+            });
+        } catch (e) { this._monitor = null; }
+    }
+
     _conectarBus() {
         this._tReco = 0;
-        const cli = new Gio.SocketClient();
-        const addr = Gio.UnixSocketAddress.new(this._ruta());
-        this._cancel = new Gio.Cancellable();
-        cli.connect_async(addr, this._cancel, (c, res) => {
-            try { this._conn = c.connect_finish(res); }
-            catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
-            this._backoff = 250; this._fuente = 'socket';
-            const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'overlay-hola-1',
-                datos: {cliente: 'gnome-overlay', version: '1', v_soportadas: [1], suscribir: ['estado.*', 'tts.*']}}) + '\n';
-            try { this._conn.get_output_stream().write_bytes(new GLib.Bytes(new TextEncoder().encode(hola)), null); } catch (e) {}
+        if (this._conn || this._conectando) return;
+        this._conectando = true;
+        const cli = new Gio.SocketClient();   // sin «timeout»: también cortaría las lecturas en reposo
+        const cancel = this._cancel = new Gio.Cancellable();
+        cli.connect_async(Gio.UnixSocketAddress.new(this._ruta()), cancel, (c, res) => {
+            this._conectando = false;
+            if (cancel.is_cancelled()) return;
+            try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
+            this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
+            const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
+                version: '2', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*']}}) + '\n';
+            this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
+                (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
-            this._leer();
+            this._leer(cancel);
         });
     }
 
-    _leer() {
-        if (!this._in) return;
-        this._in.read_line_async(GLib.PRIORITY_DEFAULT, this._cancel, (s, res) => {
+    _leer(cancel) {
+        if (!this._in || cancel.is_cancelled()) return;
+        this._in.read_line_async(GLib.PRIORITY_DEFAULT, cancel, (s, res) => {
+            if (cancel.is_cancelled()) return;
             let linea;
             try { [linea] = s.read_line_finish_utf8(res); } catch (e) { linea = null; }
-            if (linea === null) { this._cerrarBus(); this._fuente = 'dbus'; this._reconectar(); return; }
-            if (linea.length <= 65536) { try { this._aplicar(interpretar(JSON.parse(linea))); } catch (e) {} }
-            this._leer();
+            if (linea === null) { this._perdida(); return; }
+            if (linea.length <= 65536) { try { this._aplicar(interpretar(JSON.parse(linea))); } catch (e) { /* línea inválida: se ignora */ } }
+            this._leer(cancel);
         });
+    }
+
+    _perdida() {
+        this._cerrarBus(); this._fuente = 'dbus';
+        // el backend cayó a mitad de un turno: cerrar la isla con normalidad
+        if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
+        this._reconectar();
     }
 
     _cerrarBus() {
-        this._cancel?.cancel(); this._cancel = null;
+        this._cancel?.cancel(); this._cancel = null; this._conectando = false;
         try { this._conn?.close(null); } catch (e) {}
         this._conn = null; this._in = null;
     }
@@ -229,20 +424,32 @@ export default class JarvisOverlay extends Extension {
         if (!this._s) return;
         if (this._tReco) GLib.source_remove(this._tReco);
         if (ms === 0) this._cerrarBus();
-        const t = ms ?? this._backoff; this._backoff = Math.min(this._backoff * 2, 5000);
+        const t = ms ?? this._backoff;
+        if (ms === undefined) this._backoff = Math.min(this._backoff * 2, 30000);   // 0,25 s … 30 s (+ inotify)
         this._tReco = GLib.timeout_add(GLib.PRIORITY_DEFAULT, t, () => { this._conectarBus(); return GLib.SOURCE_REMOVE; });
     }
 
-    // ---------- Fallback D-Bus (sesión): local.jarvis.Overlay ----------
+    // ================= Fallback D-Bus (sesión): local.jarvis.Overlay =================
     _exportarDbus() {
         const self = this;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(DBUS_XML, {
-            SetEstado(e) { if (self._fuente !== 'socket') self._aplicar({estado: e}); },
-            SetRms(r) { if (self._fuente !== 'socket') self._aplicar({rms: Math.min(1, Math.max(0, r))}); },
-            Mostrar(v) { self._mostrar(v); },
-            Alternar() { self._mostrar(!self._raiz.visible); },
-            get Estado() { return self._estado; },
+            SetEstado(e) {
+                if (self._fuente !== 'socket') self._aplicar({tipo: 'estado', estado: e, motivo: e === 'escuchando' ? 'grabando' : undefined});
+            },
+            SetRms(r) {
+                if (self._fuente !== 'socket') self._aplicar({tipo: 'envelope', frames: [{t: null, rms: Math.min(1, Math.max(0, r))}]});
+            },
+            Mostrar(v) { if (v !== self._mostrada) self._alternar(); },
+            Alternar() { self._alternar(); },
+            get Estado() { return self._modelo?.fase ?? 'oculta'; },
             get FuenteActiva() { return self._fuente; },
+            // sin textos del usuario
+            get Diagnostico() {
+                return JSON.stringify({fase: self._modelo?.fase, visible: !!self._isla?.visible, mostrada: self._mostrada,
+                    vista: self._vista, timeline: !!self._tl, temporizadores: ['_tSalida', '_tReco'].filter(k => self[k]),
+                    fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
+                    w: self._isla?.width, h: self._isla?.height});
+            },
         });
         this._dbus.export(Gio.DBus.session, '/local/jarvis/Overlay');
         this._nombreId = Gio.bus_own_name(Gio.BusType.SESSION, 'local.jarvis.Overlay', Gio.BusNameOwnerFlags.NONE, null, null, null);

@@ -1,0 +1,3 @@
+nested-test/capturas/*
+!nested-test/capturas/isla-montaje.png
+nested-test/*.log

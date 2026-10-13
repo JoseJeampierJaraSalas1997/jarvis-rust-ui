@@ -3,7 +3,7 @@
   <schema id="org.gnome.shell.extensions.jarvis-overlay" path="/org/gnome/shell/extensions/jarvis-overlay/">
     <key name="atajo" type="as">
       <default>['&lt;Super&gt;space']</default>
-      <summary>Atajo para mostrar/ocultar el overlay</summary>
+      <summary>Atajo para mostrar/ocultar la isla</summary>
     </key>
     <key name="forzar-atajo" type="b">
       <default>false</default>
@@ -12,24 +12,19 @@
     </key>
     <key name="auto-mostrar" type="b">
       <default>true</default>
-      <summary>Mostrar automáticamente cuando el estado deja de ser inactivo</summary>
+      <summary>Mostrar la isla automáticamente al despertar / escuchar / pensar / hablar</summary>
     </key>
     <key name="ocultar-tras-ms" type="i">
       <default>4000</default>
-      <summary>Ocultar tras N ms de volver a inactivo (0 = nunca)</summary>
+      <summary>Contraer la isla N ms después de terminar el turno (0 = 4000)</summary>
     </key>
     <key name="socket-ruta" type="s">
       <default>''</default>
       <summary>Ruta del socket bus-v1 (vacío = $XDG_RUNTIME_DIR/jarvis/bus-v1.sock)</summary>
     </key>
-    <key name="tamano" type="i">
-      <default>160</default>
-      <summary>Tamaño del logo en px</summary>
-    </key>
-    <key name="posicion" type="s">
-      <choices><choice value="centro"/><choice value="arriba"/><choice value="abajo-derecha"/></choices>
-      <default>'abajo-derecha'</default>
-      <summary>Posición en el monitor principal</summary>
+    <key name="app-comando" type="s">
+      <default>''</default>
+      <summary>Comando que abre la app Jarvis al hacer clic (vacío = ~/jarvis-personal/wt-app/scripts/jarvis-app)</summary>
     </key>
   </schema>
 </schemalist>
