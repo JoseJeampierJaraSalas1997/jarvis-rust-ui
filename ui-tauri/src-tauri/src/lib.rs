@@ -1,6 +1,6 @@
 //! Núcleo IPC bus-v1 (sin dependencias de Tauri): tipos, validación ligera,
 //! cliente Unix socket JSONL con reconexión y emisor simulado de tts.envelope a 50 Hz.
-//! Esquema: wt-backend/jarvis/ipc/schema/bus-v1.schema.json
+//! Contrato F1: wt-bus docs/ipc/contrato-f1.md (d6185ee). Esquema: jarvis/ipc/schema/bus-v1.schema.json
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -9,7 +9,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
+/// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
+pub const ESTADOS_F1: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "error"];
 pub const MAX_LINEA: usize = 64 * 1024;
+/// oracion_id de las frases de sistema (saludos, «Un momento…»), turno_id "sistema-N".
+pub const ORACION_SISTEMA: &str = "0";
 
 /// Reloj monotónico del sistema (CLOCK_MONOTONIC), mismo reloj que `t_mono_ns` del backend.
 pub fn mono_ns() -> u64 {
@@ -31,7 +35,13 @@ pub struct Sobre {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FrameEnv { pub t_mono_ns: u64, pub rms: f64, #[serde(default)] pub bandas: Vec<f64> }
+pub struct FrameEnv {
+    /// Instante CLOCK_MONOTONIC en que el tramo suena (latencia_salida_ns ya sumada).
+    pub t_mono_ns: u64,
+    pub rms: f64,
+    /// Opcional en el esquema; F1 no lo emite.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub bandas: Option<Vec<f64>>,
+}
 
 /// Validación ligera de lo que la UI consume (el esquema completo lo valida el backend/pytest).
 pub fn validar(s: &Sobre) -> Result<(), String> {
@@ -68,22 +78,89 @@ pub fn parse_linea(l: &str) -> Result<Sobre, String> {
     Ok(s)
 }
 
-pub fn ruta_socket() -> PathBuf {
-    if let Ok(p) = std::env::var("JARVIS_BUS_SOCK") { return p.into(); }
-    let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(rt).join("jarvis/bus-v1.sock")
+/// `JARVIS_BUS_SOCK` o `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock`. Sin fallback a /tmp (contrato §2).
+pub fn ruta_socket() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("JARVIS_BUS_SOCK") { return Some(p.into()); }
+    std::env::var("XDG_RUNTIME_DIR").ok().filter(|r| !r.is_empty()).map(|rt| PathBuf::from(rt).join("jarvis/bus-v1.sock"))
 }
 
+pub const ID_HOLA: &str = "ui-hola-1";
+/// Primer comando de la conexión (hay que enviarlo antes de 5 s). Envía los tres campos que exige el esquema.
 pub fn cmd_hola() -> String {
-    json!({"v":1,"tipo":"cmd","nombre":"hola","id":"ui-hola-1",
-           "datos":{"cliente":"ui-rust","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
-                    "suscribir":["estado.*","tts.*","turno.*"]}}).to_string()
+    json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
+           "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
+                    "suscribir":["estado.*","tts.*"]}}).to_string()
+}
+
+pub fn cmd(nombre: &str, id: &str) -> String {
+    json!({"v":1,"tipo":"cmd","nombre":nombre,"id":id,"datos":{}}).to_string()
+}
+
+/// Lo que la UI debe hacer con cada mensaje de una conexión F1.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Aviso {
+    /// Respuesta a hola. `resync`: la sesión cambió respecto a la conexión anterior (reinicio del servidor).
+    Saludo { sesion: String, backend: Option<String>, estado: Value, resync: bool },
+    Estado { estado: String, motivo: Option<String>, modo: Option<String> },
+    Envelope { turno_id: String, oracion_id: String, sistema: bool, frames: Vec<FrameEnv> },
+    /// Salto de seq: se perdieron `perdidos` eventos (cola llena en el servidor).
+    Hueco { esperado: u64, recibido: u64, perdidos: u64 },
+    Error { nombre: String, codigo: String, mensaje: String },
+    Resp { nombre: String, datos: Value },
+}
+
+/// Estado de una conexión F1: seq (por conexión, empieza en 1) y sesión.
+#[derive(Debug, Default)]
+pub struct SesionF1 { pub sesion: Option<String>, ultimo_seq: u64, pub huecos: u64, pub perdidos: u64, pub saludado: bool }
+impl SesionF1 {
+    /// Llamar al reconectar: seq vuelve a 1; la sesión se conserva para detectar reinicios.
+    pub fn nueva_conexion(&mut self) { self.ultimo_seq = 0; self.saludado = false; }
+    pub fn procesar(&mut self, s: &Sobre) -> Vec<Aviso> {
+        let mut out = vec![];
+        let d = &s.datos;
+        let txt = |k: &str| d.get(k).and_then(|v| v.as_str()).map(String::from);
+        match s.tipo.as_str() {
+            "resp" if s.nombre == "hola" => {
+                let ses = txt("sesion").unwrap_or_default();
+                let resync = self.sesion.as_deref().is_some_and(|a| a != ses);
+                self.sesion = Some(ses.clone());
+                self.saludado = true;
+                out.push(Aviso::Saludo { sesion: ses, backend: txt("backend"), estado: d.get("estado").cloned().unwrap_or(Value::Null), resync });
+            }
+            "resp" => out.push(Aviso::Resp { nombre: s.nombre.clone(), datos: d.clone() }),
+            "error" => out.push(Aviso::Error { nombre: s.nombre.clone(), codigo: txt("codigo").unwrap_or_default(), mensaje: txt("mensaje").unwrap_or_default() }),
+            "evento" => {
+                if let Some(q) = s.seq {
+                    if self.ultimo_seq != 0 && q > self.ultimo_seq + 1 {
+                        let p = q - self.ultimo_seq - 1;
+                        self.huecos += 1; self.perdidos += p;
+                        out.push(Aviso::Hueco { esperado: self.ultimo_seq + 1, recibido: q, perdidos: p });
+                    }
+                    self.ultimo_seq = self.ultimo_seq.max(q);
+                }
+                match s.nombre.as_str() {
+                    "estado.cambio" => out.push(Aviso::Estado { estado: txt("estado").unwrap_or_default(), motivo: txt("motivo"), modo: txt("modo") }),
+                    "tts.envelope" => {
+                        let frames: Vec<FrameEnv> = serde_json::from_value(d.get("frames").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+                        let o = txt("oracion_id").unwrap_or_default();
+                        out.push(Aviso::Envelope { turno_id: txt("turno_id").unwrap_or_default(), sistema: o == ORACION_SISTEMA, oracion_id: o, frames });
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        out
+    }
 }
 
 /// Bucle cliente: conecta, envía `hola`, lee JSONL y entrega (sobre, t_recv_mono_ns). Backoff 250 ms → 5 s.
+/// Por conexión: `hola` inmediato; detecta saltos de seq y cambio de sesión (los registra en `log`).
 pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, mut on: F, mut log: impl FnMut(String)) -> ! {
     let mut espera = Duration::from_millis(250);
+    let mut ses = SesionF1::default();
     loop {
+        ses.nueva_conexion();
         match UnixStream::connect(&ruta) {
             Ok(mut st) => {
                 espera = Duration::from_millis(250);
@@ -92,7 +169,20 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, mut on: F, mut log: impl
                 for linea in BufReader::new(st).lines() {
                     let Ok(l) = linea else { break };
                     let t = mono_ns();
-                    match parse_linea(&l) { Ok(s) => on(s, t), Err(e) => log(format!("descartado: {e}")) }
+                    match parse_linea(&l) {
+                        Ok(s) => {
+                            for a in ses.procesar(&s) {
+                                match a {
+                                    Aviso::Hueco { esperado, recibido, perdidos } => log(format!("hueco seq: esperaba {esperado}, llegó {recibido} ({perdidos} perdidos)")),
+                                    Aviso::Saludo { sesion, resync: true, .. } => log(format!("sesión nueva {sesion}: re-sincronizar")),
+                                    Aviso::Error { nombre, codigo, mensaje } => log(format!("error {nombre}: {codigo} {mensaje}")),
+                                    _ => {}
+                                }
+                            }
+                            on(s, t)
+                        }
+                        Err(e) => log(format!("descartado: {e}")),
+                    }
                 }
                 log("desconectado".into());
             }
