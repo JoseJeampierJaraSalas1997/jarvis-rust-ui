@@ -11,6 +11,10 @@
 // reunión). El widget muestra la tarea en curso y un aviso al terminar; clic → la app en el panel de tareas (pedido_panel).
 // v1.16: pantalla flotante — la ventana `jarvis-holo` de la app (Tauri) se pone siempre encima (`make_above`) y en todos los
 // escritorios (`stick`), y su posición se recuerda (Wayland no deja hacerlo a la app). Ver holo.js.
+// v1.17 B: control del escritorio — el backend manda `escritorio.orden` por el bus y la extensión (que vive en el compositor) lista,
+// enfoca, mueve, minimiza, maximiza y cierra ventanas, teclea, hace atajos, clics y desplaza, y captura; responde `escritorio.resultado`.
+// Solo acepta órdenes del socket local con el mismo uid; nunca teclea con la pantalla bloqueada ni en diálogos de contraseña; borde
+// cian y aviso mientras controla; Esc cancela (cmd `pc.cancelar`). Al conectar: cmd `escritorio.registrar`. Ver control.js y escritorio.js.
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -26,6 +30,7 @@ import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION, TIPOS_CONSEJO, m
 import {Orbe} from './orbe.js';
 import {VistaWidget} from './vista-widget.js';
 import {esHolo, posicionValida, posicionInicial} from './holo.js';
+import {ControlEscritorio} from './control.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="SetEstado"><arg type="s" direction="in" name="estado"/></method>
@@ -67,6 +72,7 @@ export default class JarvisOverlay extends Extension {
         this._focoSig = global.display.connect('notify::focus-window', () => this._actualizarVisibilidad());
         this._animSig = this._st.connect('notify::enable-animations', () => this._sincronizarAnimacion());
         this._iniciarHolo();   // v1.16
+        try { this._control = new ControlEscritorio(this); } catch (e) { this._control = null; console.warn(`[jarvis-overlay] control: no disponible (${e.name})`); }   // v1.17 B
     }
 
     disable() {
@@ -75,6 +81,7 @@ export default class JarvisOverlay extends Extension {
         if (this._focoSig) global.display.disconnect(this._focoSig); this._focoSig = 0;
         if (this._animSig) this._st.disconnect(this._animSig); this._animSig = 0;
         this._pararHolo();
+        this._control?.destroy(); this._control = null;   // v1.17 B
         if (this._atajoActivo) Main.wm.removeKeybinding('atajo'); this._atajoActivo = false;
         for (const k of ['_tSalida', '_tReco', '_tReloj', '_tCaduca']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
         this._monitor?.cancel(); this._monitor = null;
@@ -583,9 +590,15 @@ export default class JarvisOverlay extends Extension {
             this._conectando = false;
             if (cancel.is_cancelled()) return;
             try { this._conn = c.connect_finish(res); } catch (e) { this._fuente = 'dbus'; this._reconectar(); return; }
+            // v1.17 B: las órdenes de escritorio solo valen si al otro lado del socket está un proceso de nuestro mismo usuario
+            this._parConfiable = false;
+            try {
+                const par = this._conn.get_socket().get_credentials();
+                this._parConfiable = par.get_unix_user() === new Gio.Credentials().get_unix_user();
+            } catch (e) { /* sin SO_PEERCRED: no se aceptan órdenes */ }
             this._fuente = 'socket';   // el backoff se reinicia al recibir la respuesta a «hola»
             const hola = JSON.stringify({v: 1, tipo: 'cmd', nombre: 'hola', id: 'isla-hola-1', datos: {cliente: 'gnome-isla',
-                version: '5', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
+                version: '7', v_soportadas: [1], suscribir: ['estado.*', 'tts.*', 'turno.*', 'despertar.*', 'reunion.*',
                     // v1.9: atención inmediata y los eventos que la resuelven
                     'atencion.*', 'delegacion.*', 'archivos.*', 'sistema.*', 'estudio.*',
                     // v1.10: progreso de los flujos de trabajo para el widget
@@ -595,7 +608,9 @@ export default class JarvisOverlay extends Extension {
                     // v1.14: comando peligroso del ejecutor (caducidad de la píldora de aprobación)
                     'ejecutor.solicitud',
                     // v1.15: manos libres permanente (línea «Te escucho siempre» del widget)
-                    'conversacion.*']}}) + '\n';
+                    'conversacion.*',
+                    // v1.17 B: control del escritorio (el backend manda las órdenes solo a esta conexión)
+                    'escritorio.orden']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
@@ -628,6 +643,13 @@ export default class JarvisOverlay extends Extension {
             if (linea.length <= 65536) {
                 let obj = null;
                 try { obj = JSON.parse(linea); } catch (e) { /* línea inválida: se ignora */ }
+                // v1.17 B: al aceptar el `hola`, la extensión se registra como la que controla el escritorio
+                if (obj && obj.tipo === 'resp' && obj.nombre === 'hola' && this._parConfiable) this._control?.registrar(this.metadata?.version ?? 7);
+                // v1.17 B: órdenes de escritorio — solo eventos de este socket con el par de nuestro uid; nunca van a la isla ni al widget
+                if (obj && obj.tipo === 'evento' && typeof obj.nombre === 'string' && obj.nombre.startsWith('escritorio.')) {
+                    try { this._escritorio(obj); } catch (e) { console.warn(`[jarvis-overlay] control: ${e.name}`); }
+                    obj = null;
+                }
                 if (obj) {   // (sin el mensaje del error en el log: podría llevar textos del usuario)
                     const ev = interpretar(obj);
                     try { this._aplicar(ev); } catch (e) { console.warn(`[jarvis-overlay] isla: ${e.name} ${e.stack?.split('\n')[0] ?? ''}`); }
@@ -638,9 +660,19 @@ export default class JarvisOverlay extends Extension {
         });
     }
 
+    // v1.17 B
+    _escritorio(obj) {
+        if (!this._control) return;
+        if (!this._parConfiable) { console.warn('[jarvis-overlay] control: orden de un par no confiable, descartada'); return; }
+        const d = obj.datos && typeof obj.datos === 'object' ? obj.datos : {};
+        if (obj.nombre === 'escritorio.orden') this._control.orden(d);
+        else if (obj.nombre === 'escritorio.fin' || (obj.nombre === 'escritorio.estado' && d.activo === false)) this._control.fin();
+    }
+
     _perdida() {
         this._cerrarBus(); this._fuente = 'dbus';
         this._widget?.desconectado();
+        this._control?.fin();   // v1.17 B: sin backend no hay control
         // el backend cayó a mitad de un turno: cerrar la isla con normalidad
         if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
         // sin backend no hay reunión que mostrar (al reconectar se pide reunion.estado)
@@ -691,7 +723,8 @@ export default class JarvisOverlay extends Extension {
                     tarea: self._modelo?.fase === 'tarea', pedidoPanel: self._ultimoPedido ?? null,   // v1.12
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
                     w: self._isla?.width, h: self._isla?.height,
-                    widget: self._widget?.diagnostico() ?? null});   // v1.10 C
+                    widget: self._widget?.diagnostico() ?? null,   // v1.10 C
+                    control: self._control?.diagnostico() ?? null, parConfiable: !!self._parConfiable});   // v1.17 B
             },
         });
         this._dbus.export(Gio.DBus.session, '/local/jarvis/Overlay');

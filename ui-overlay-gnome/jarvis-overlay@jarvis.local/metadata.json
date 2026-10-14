@@ -1,10 +1,10 @@
 {
   "uuid": "jarvis-overlay@jarvis.local",
   "name": "Jarvis Isla",
-  "description": "Isla holográfica estilo Dynamic Island arriba al centro: aparece al decir «Jarvis», muestra el estado, la transcripción y la respuesta hablada con un orbe reactivo a la voz. Widget de escritorio persistente (plegable y arrastrable) con el estado, la hora, el último intercambio, las aprobaciones pendientes, el progreso (también de las tareas en segundo plano y del especialista que trabaja, con aviso al terminar) y botones de micrófono, reunión y app, e indicador de manos libres («Te escucho siempre»). Lee bus-v1 (Unix socket NDJSON) con fallback D-Bus.",
+  "description": "Isla holográfica estilo Dynamic Island arriba al centro: aparece al decir «Jarvis», muestra el estado, la transcripción y la respuesta hablada con un orbe reactivo a la voz. Widget de escritorio persistente (plegable y arrastrable) con el estado, la hora, el último intercambio, las aprobaciones pendientes, el progreso (también de las tareas en segundo plano y del especialista que trabaja, con aviso al terminar) y botones de micrófono, reunión y app, e indicador de manos libres («Te escucho siempre»). Control del escritorio para Jarvis (v1.17): ventanas, teclado, ratón y capturas por órdenes del bus local, con borde cian y Esc para parar. Lee bus-v1 (Unix socket NDJSON) con fallback D-Bus.",
   "shell-version": [
     "50"
   ],
   "settings-schema": "org.gnome.shell.extensions.jarvis-overlay",
-  "version": 6
+  "version": 7
 }
