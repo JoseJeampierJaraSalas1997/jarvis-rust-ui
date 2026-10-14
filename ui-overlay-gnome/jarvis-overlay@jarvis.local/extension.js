@@ -9,6 +9,8 @@
 // aprobaciones, progreso de estudio/flujo/reunión y botones (escucha.ptt, reunión, abrir app); plegable y arrastrable.
 // v1.12: tareas en segundo plano — la isla no muestra nada durante la tarea; al terminar bien, destello «Tarea lista» (no en
 // reunión). El widget muestra la tarea en curso y un aviso al terminar; clic → la app en el panel de tareas (pedido_panel).
+// v1.16: pantalla flotante — la ventana `jarvis-holo` de la app (Tauri) se pone siempre encima (`make_above`) y en todos los
+// escritorios (`stick`), y su posición se recuerda (Wayland no deja hacerlo a la app). Ver holo.js.
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -23,6 +25,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import {ModeloIsla, interpretar, colaTexto, rmsAhora, DURACION, TIPOS_CONSEJO, mmss} from './isla.js';
 import {Orbe} from './orbe.js';
 import {VistaWidget} from './vista-widget.js';
+import {esHolo, posicionValida, posicionInicial} from './holo.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="SetEstado"><arg type="s" direction="in" name="estado"/></method>
@@ -63,6 +66,7 @@ export default class JarvisOverlay extends Extension {
         this._monSig = Main.layoutManager.connect('monitors-changed', () => this._recolocar());
         this._focoSig = global.display.connect('notify::focus-window', () => this._actualizarVisibilidad());
         this._animSig = this._st.connect('notify::enable-animations', () => this._sincronizarAnimacion());
+        this._iniciarHolo();   // v1.16
     }
 
     disable() {
@@ -70,6 +74,7 @@ export default class JarvisOverlay extends Extension {
         if (this._monSig) Main.layoutManager.disconnect(this._monSig); this._monSig = 0;
         if (this._focoSig) global.display.disconnect(this._focoSig); this._focoSig = 0;
         if (this._animSig) this._st.disconnect(this._animSig); this._animSig = 0;
+        this._pararHolo();
         if (this._atajoActivo) Main.wm.removeKeybinding('atajo'); this._atajoActivo = false;
         for (const k of ['_tSalida', '_tReco', '_tReloj', '_tCaduca']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
         this._monitor?.cancel(); this._monitor = null;
@@ -259,9 +264,65 @@ export default class JarvisOverlay extends Extension {
 
     _esJarvis(w) {
         if (!w) return false;
+        if (this._esHoloW(w)) return false;   // v1.16: la pantalla flotante no es «la app» (ni para enfocarla ni para ocultar la isla)
         const ids = [w.get_wm_class(), w.get_wm_class_instance(), w.get_gtk_application_id(), w.get_sandboxed_app_id?.()]
             .filter(Boolean).map(s => s.toLowerCase());
         return ids.some(i => APP_JARVIS.includes(i)) || w.get_title() === 'Jarvis';
+    }
+
+    // ---------------- v1.16: pantalla flotante (jarvis-holo) ----------------
+    _esHoloW(w) {
+        try { return esHolo({titulo: w.get_title(), wmClass: w.get_wm_class(), instancia: w.get_wm_class_instance()}); } catch { return false; }
+    }
+    _iniciarHolo() {
+        this._holoVistas = new Map();   // MetaWindow → [señales]
+        this._holoColocadas = new WeakSet();   // ya colocadas (una vez por ventana mapeada)
+        this._holoRuta = GLib.build_filenamev([GLib.get_user_config_dir(), 'jarvis-ui', 'holo-pos.json']);
+        this._holoSig = global.display.connect('window-created', (_d, w) => this._vigilarHolo(w));
+        for (const a of global.get_window_actors()) this._vigilarHolo(a.meta_window);
+    }
+    _pararHolo() {
+        if (this._holoSig) global.display.disconnect(this._holoSig); this._holoSig = 0;
+        for (const [w, sigs] of this._holoVistas || []) sigs.forEach(id => { try { w.disconnect(id); } catch {} });
+        this._holoVistas = null;
+        if (this._tHoloPos) { GLib.source_remove(this._tHoloPos); this._tHoloPos = 0; }
+    }
+    // El título puede llegar después de crearse la ventana: se vigila `notify::title` hasta reconocerla.
+    _vigilarHolo(w) {
+        if (!w || this._holoVistas?.has(w)) return;
+        const sigs = [];
+        this._holoVistas.set(w, sigs);
+        const probar = () => { if (this._esHoloW(w)) this._aplicarHolo(w); };
+        sigs.push(w.connect('notify::title', probar));
+        sigs.push(w.connect('shown', probar));
+        sigs.push(w.connect('position-changed', () => { if (this._esHoloW(w)) this._guardarPosHolo(w); }));
+        sigs.push(w.connect('unmanaged', () => { this._holoVistas?.delete(w); }));
+        probar();
+    }
+    _aplicarHolo(w) {
+        if (!w.is_above()) w.make_above();
+        if (!w.is_on_all_workspaces()) w.stick();
+        if (this._holoColocadas.has(w)) return;
+        this._holoColocadas.add(w);
+        const wa = w.get_work_area_current_monitor(), r = w.get_frame_rect();
+        const area = {x: wa.x, y: wa.y, w: wa.width, h: wa.height};
+        let pos = null;
+        try { const [ok, b] = GLib.file_get_contents(this._holoRuta); if (ok) pos = posicionValida(new TextDecoder().decode(b), area, {w: r.width, h: r.height}); } catch {}
+        pos = pos || posicionInicial(area, {w: r.width, h: r.height});
+        w.move_frame(true, pos.x, pos.y);
+        console.log(`[jarvis-overlay] holo: siempre encima + en todos los escritorios (above=${w.is_above()} stick=${w.is_on_all_workspaces()}) en ${pos.x},${pos.y}`);
+    }
+    _guardarPosHolo(w) {
+        if (this._tHoloPos) GLib.source_remove(this._tHoloPos);
+        this._tHoloPos = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+            this._tHoloPos = 0;
+            try {
+                const r = w.get_frame_rect();
+                GLib.mkdir_with_parents(GLib.path_get_dirname(this._holoRuta), 0o700);
+                GLib.file_set_contents(this._holoRuta, JSON.stringify({x: r.x, y: r.y}));
+            } catch (e) { console.log(`[jarvis-overlay] holo: no pude guardar la posición: ${e.message}`); }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _appEnfocada() { return this._esJarvis(global.display.focus_window); }

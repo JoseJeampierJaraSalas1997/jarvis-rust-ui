@@ -23,6 +23,9 @@ pub use v112::*;
 /// v1.13: equipo de especialistas (contrato app-v1 §v1.13).
 pub mod v113;
 pub use v113::*;
+/// v1.16: galería multimedia y pantalla flotante holográfica (contrato app-v1 §v1.16).
+pub mod v116;
+pub use v116::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -173,6 +176,9 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("palabra.") => { PalabraEv::validar(n, &s.datos)?; }
             // v1.12 — tareas del agente en segundo plano
             n if n.starts_with("tarea.") => { TareaEv::validar(n, &s.datos)?; }
+            // v1.16 — galería multimedia y pantalla flotante
+            n if n.starts_with("medios.") => { MediosEv::validar(n, &s.datos)?; }
+            n if n.starts_with("holo.") => { HoloEv::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -1260,7 +1266,8 @@ pub fn parse_linea(l: &str) -> Result<Sobre, String> {
     // v1.9: solo la `resp` de `artefacto.leer` puede pasar de 64 KiB (contenido ≤ 2 MB)
     if l.len() > MAX_LINEA_ARTEFACTO { return Err("línea > 6 MiB".into()); }
     let s: Sobre = serde_json::from_str(l).map_err(|e| e.to_string())?;
-    if l.len() > MAX_LINEA && !(s.tipo == "resp" && s.nombre == "artefacto.leer") { return Err("línea > 64 KiB".into()); }
+    // v1.16: la lista de medios (≤ 200 con rutas y títulos) también puede pasar de 64 KiB
+    if l.len() > MAX_LINEA && !(s.tipo == "resp" && (s.nombre == "artefacto.leer" || s.nombre == "medios.lista")) { return Err("línea > 64 KiB".into()); }
     validar(&s)?;
     Ok(s)
 }
@@ -1277,7 +1284,9 @@ pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
-                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*"]}}).to_string()
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*",
+                                  // v1.16: galería y pantalla flotante; el modo continuo (v1.15) y los procesos (v1.14) para la ventana holo
+                                  "medios.*","holo.*","conversacion.*","ejecutor.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
