@@ -87,6 +87,16 @@ derecha del monitor principal (sobre el área de trabajo):
   enfoca o lanza la app, que abre su panel de tareas al arrancar o al ganar el foco (`pedido_panel` de la app; caduca a los 30 s).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v112` (capturas `v112-isla-*`).
 
+## Equipo de especialistas (v1.13)
+
+- **Widget**: si la tarea en curso es de un especialista, la fila dice quién trabaja con un **punto de su color**: «Investigador · precios
+  de paneles… · web · 01:12»; en una mesa, quién habla ahora: «Mesa: habla Marketing (2/3)» (y «Mesa: síntesis» al final, sin color). El
+  aviso de fin: «✓ Investigador respondió», «✕ Marketing no pudo responder», «✓ La mesa terminó: síntesis lista». Nombres y colores salen de
+  `equipo.listar`, que el widget pide al conectar junto a `tarea.listar` (un backend sin él responde error: se ignora; sin catálogo, el id
+  legible). Ids y colores se validan (`^[a-z0-9][a-z0-9_-]{0,63}$`, `#rrggbb`); `Diagnostico.widget.tarea` lleva solo ids y color.
+- La isla no cambia: la consulta y la mesa son tareas v1.12 (destello «Tarea lista» al terminar bien).
+- Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v113` (capturas `v113-isla-*`).
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.

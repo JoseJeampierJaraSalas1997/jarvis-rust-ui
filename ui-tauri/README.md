@@ -190,6 +190,32 @@ acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_termina
 - **Abrir desde la extensión**: la extensión deja `$XDG_RUNTIME_DIR/jarvis-ui/abrir-panel` = `{"panel":"tareas","ts"}` y enfoca o lanza la
   app; la app lo lee (y borra) al arrancar y cada vez que gana el foco (comando `pedido_panel`, solo si tiene ≤ 30 s).
 
+**v1.13 — equipo de especialistas** (§v1.13; `dist/equipo.js`, `dist/especialistas.js`, `dist/v113.css`; cada especialista con su color):
+- **Botón «Equipo»** en la cabecera (punto del color del que trabaja) → panel con `equipo.listar`: tarjetas agrupadas en **Negocio, Día a
+  día, Creatividad, Ingeniería** (y Otros: por id conocido, `ing-*`, icono o rol) con icono (palabra del perfil → trazo SVG propio; desconocido
+  → persona), nombre, rol, nº de skills y estado **Libre / Trabajando: <tarea> / En cola**. **Preguntar** cierra el panel, pone «@id » en la
+  caja de texto y la enfoca (la mención explícita del backend es `@id`: coincide con el nombre en los de una palabra). **Mesa**: modo
+  selección (casilla en cada tarjeta, 2–4), pedido y **Convocar mesa** → `texto.enviar` con «Mesa con @a, @b y @c: <pedido>» (el backend
+  reconoce las menciones y la palabra «mesa»). Sin especialistas: cómo crearlos; backend sin `equipo.listar`: el botón no aparece.
+- **Autocompletar «@»** en la caja de texto (listbox ARIA, `aria-activedescendant`): ↑/↓, Intro o Tab elige, Esc cierra (capturados en el
+  formulario antes del Intro = enviar y del Esc = detener); filtra por id, nombre, palabra o rol, sin tildes.
+- **Conversación**: vías `consultar_especialista` (Especialista) y `mesa_especialistas` (Mesa); la burbuja de la tarea dice quién trabaja
+  («Investigador está trabajando…», avatar, nombre en su color, rol; la cabecera de la burbuja lleva su nombre) y al terminar «Investigador
+  respondió» + resumen + Ver respuesta. **Mesa**: participantes en orden (✓ ya habló · ● habla ahora, de `tarea.progreso.especialista`),
+  «Consultando a Marketing (2/3)», «Jarvis prepara la síntesis…» y al final **SÍNTESIS** (primera frase) + «Ver síntesis y respuestas»
+  (`texto_completo` en el lector). El aviso hablado «Investigador respondió. …» (frase de sistema) también se marca con su color.
+  El panel de tareas muestra el especialista (o los de la mesa) bajo el título.
+- **Grafo**: nodos `especialista` (sector propio arriba) con su color en la esfera y su icono en la etiqueta y en el detalle; leyenda
+  «Equipo N»; sus tareas recientes son nodos `tarea` enlazados.
+
+**Consumo (v1.13, `dist/fotogramas.js`)**: la esfera ya no se pinta siempre a 60 fps. Ventana oculta → 0 (bucle parado); sin foco y en
+reposo (inactivo, pausado, error) → 0 (queda el último fotograma); reposo con foco → 20 fps y, si nadie toca la app en 30 s, 12 fps;
+pensando → 30; escuchando / hablando / urgente → 60 (también sin foco: Jarvis contesta mientras miras otra ventana). «Reducir animaciones»:
+imagen fija en reposo y ≤ 30 activa; bajo consumo ≤ 30. Tras cada cambio se pintan 1,5 s más (las transiciones terminan). Por debajo de
+60 fps el bucle espera con `setTimeout` (no pide un rAF por refresco). Foco: `onFocusChanged` de Tauri + focus/blur; minimizada:
+`isMinimized`/`isVisible` cada 2 s (en Wayland el cliente no sabe que está minimizado: ahí lo cubre la pérdida de foco). Medición headless:
+`GUION=medir_cpu.py tests/capturas-anidadas.sh DIR PREFIJO`.
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -205,10 +231,17 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 `!preg:<acción>[:arg]` (`pregunta`, `opcion:i`, `enviar`, `libre:<t>`, `escribir:<t>`, `respondida`, `sintetico`), `!sis:<acción>` (`solicitud`,
 `sintetico`, `confirmar`, `cancelar`, `fin`, `ver`), `!est:<acción>` (`solicitud`, `confirmar`, `cancelar`, `progreso`, `mitad`, `pausado`, `pausar`,
 `reanudar`, `detener`, `detener-si`, `fin`) y `!aten` (espera a que se haya atendido un `atencion.requerida`). `!sis:confirmar`, `!est:confirmar` y
-`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable; v1.12: `!tar:<acción>[:arg]` (`panel`, `cerrarpanel`, `curso[:n]`, `cola`, `herramienta[:h]`, `fase:f`, `fin[:resultado]`, `nfin:n`, `cancelar[:i]`, `cancelar-no`, `cancelar-si`, `ver[:i]`, `verburbuja`, `burbuja`) y `!pedido` (consulta `pedido_panel`) |
+`!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable; v1.12: `!tar:<acción>[:arg]` (`panel`, `cerrarpanel`, `curso[:n]`, `cola`, `herramienta[:h]`, `fase:f`, `fin[:resultado]`, `nfin:n`, `cancelar[:i]`, `cancelar-no`, `cancelar-si`, `ver[:i]`, `verburbuja`, `burbuja`) y `!pedido` (consulta `pedido_panel`); v1.13: `!tar:habla:id|sintesis`, `!equ:<acción>[:arg]` (`panel`, `cerrarpanel`, `cargado[:n]`, `estado:id,est`, `preguntar:id`, `mesa`, `elegir:id`, `pedido:<t>`, `convocar`, `escribir:<t>`, `ac[:n]`, `tecla:<key>`, `caja:<t>`, `vaciar`) y `!ventana:sinfoco|foco` (simula el foco: el shell headless no tiene teclado) |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.13 (`src-tauri/src/v113.rs`): `equipo.listar` sale vacío y su respuesta se normaliza (id `^[a-z0-9][a-z0-9_-]{0,63}$`, nombre ≤ 60, rol ≤ 160,
+  icono palabra ≤ 32, color `#rrggbb`, skills entero ≥ 0, estado libre|trabajando|en_cola, `tarea_id` solo si no está libre; mal formados
+  descartados, ≤ 64). `tarea.inicio|progreso|fin` y `tarea.listar` admiten `especialista` (id válido), `especialistas` (1–4, distintos) y
+  `via`; un id con ruta o una mesa de 5 se rechazan. Vías `consultar_especialista`/`mesa_especialistas`; nodo `especialista` con `icono` y
+  `color` (inválidos → se omiten). Arreglo de v1.12 visto con los fixtures reales: `tarea.listar` del backend manda `estado: "ejecutando"`
+  en curso y `estado` (no `resultado`) en recientes: antes se descartaban; ahora se aceptan. Id de tarea: solo letras, cifras, `-` y `_`
+  (`../k-1` se rechaza). Pruebas con los fixtures reales de `wt-app/jarvis/ipc/schema/fixtures` (válidos e inválidos; `JARVIS_FIXTURES`).
 - v1.12 (`src-tauri/src/v112.rs`): `hola` también suscribe `tarea.*`. `TareaEv` valida `tarea.inicio` (id sin espacios ≤ 100, título ≤ 300
   —sin título, «Tarea»—, `tipo` slug, `turno_id`/`inicio_ts` aditivos), `tarea.progreso` (`fase` ≤ 80, `herramienta` ≤ 120, `detalle` ≤ 2000)
   y `tarea.fin` (`resultado` ok|error|cancelada|tiempo_agotado, `resumen` obligatorio ≤ 4000, `texto_completo` ≤ 1 MB, `duracion_s`). A

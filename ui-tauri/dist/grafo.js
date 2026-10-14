@@ -3,6 +3,9 @@
 // no caben se ocultan y aparecen al pasar el ratón), «yo», leyenda por tipo, texto de grafo vacío y el
 // tooltip/panel con el `detalle` del nodo (hover = vista previa, clic = fijado; Esc o clic fuera lo cierra).
 // Todo el texto del backend entra con textContent (nunca HTML).
+// v1.13: nodos `especialista` (equipo de especialistas) con el color y el icono de cada uno (validados en Rust) y entrada «Equipo» en la
+// leyenda; sus tareas recientes son nodos `tarea` enlazados a él.
+import {iconoSvg, colorDe} from './especialistas.js';
 
 export const TIPOS = {
   yo:       {nombre: 'Tú',       plural: 'Tú',        col: '#E6FBFF', forma: 'yo'},
@@ -15,11 +18,14 @@ export const TIPOS = {
   tema:      {nombre: 'Tema',      plural: 'Temas',      col: '#FF6FB5', forma: 'estrella'},
   persona:   {nombre: 'Persona',   plural: 'Personas',   col: '#9BE36B', forma: 'persona'},
   documento: {nombre: 'Documento', plural: 'Documentos', col: '#C9D6DF', forma: 'doc'},
+  especialista: {nombre: 'Especialista', plural: 'Equipo', col: '#8FB4FF', forma: 'equipo'},   // v1.13 (cada uno con su color)
 };
-const NUEVOS_V19 = ['tema', 'persona', 'documento'];
-const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea', 'tema', 'persona', 'documento'];
+const NUEVOS_V19 = ['tema', 'persona', 'documento', 'especialista'];
+const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea', 'tema', 'persona', 'documento', 'especialista'];
 // prioridad para mostrar etiqueta cuando no caben todas
-const PRIO = {proyecto: 0, tarea: 1, tema: 2, persona: 3, dato: 4, documento: 5, skill: 6, sesion: 7};
+const PRIO = {especialista: 0, proyecto: 0, tarea: 1, tema: 2, persona: 3, dato: 4, documento: 5, skill: 6, sesion: 7};
+/** Color de un nodo: el suyo (especialista) o el de su tipo. */
+const colNodo = (n) => (n?.tipo === 'especialista' && n.color ? colorDe(n.color) : TIPOS[n?.tipo]?.col || '#9FC3CF');
 const MAX_ETQ = 26;
 
 export function icono(forma, col) {
@@ -33,6 +39,7 @@ export function icono(forma, col) {
     persona: '<circle cx="6" cy="3.6" r="2.3"/><path d="M1.6 11a4.4 4.4 0 018.8 0z"/>',
     doc: '<path d="M2.6 1h4.6l2.2 2.2V11H2.6z"/>',
     yo: '<circle cx="6" cy="6" r="4.5" fill="none" stroke-width="1.4"/><circle cx="6" cy="6" r="1.8"/>',
+    equipo: '<circle cx="4" cy="4" r="1.9"/><circle cx="8.6" cy="4.4" r="1.5"/><path d="M.6 10.8a3.4 3.4 0 016.8 0zM6.6 10.8c.2-1.9 1.2-3 2.6-3s2.3 1 2.4 3z"/>',
   }[forma];
   return `<svg class="gico" viewBox="0 0 12 12" aria-hidden="true" fill="${col}" stroke="${col}">${f}</svg>`;
 }
@@ -81,9 +88,12 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
       let el = etq.get(n.id);
       if (!el) { el = document.createElement('div'); capa.appendChild(el); etq.set(n.id, el); el._w = 0; }
       const t = corta(n.etiqueta);
-      if (el.textContent !== t) { el.textContent = t; el._w = 0; }
+      if (n.tipo === 'especialista') {   // v1.13: icono + nombre en su color
+        const k = `${n.icono || ''}|${t}`;
+        if (el._k !== k) { el.innerHTML = iconoSvg(n.icono) + '<span></span>'; el.lastChild.textContent = t; el._k = k; el._w = 0; }
+      } else if (el.textContent !== t || el._k) { el.textContent = t; el._k = null; el._w = 0; }
       el.className = 'gl t-' + n.tipo;
-      el.style.setProperty('--c', TIPOS[n.tipo]?.col || '#9FC3CF');
+      el.style.setProperty('--c', colNodo(n));
     }
     for (const [id, el] of etq) if (!vivos.has(id)) { el.remove(); etq.delete(id); }
     const yo = g?.nodos.find((n) => n.tipo === 'yo');
@@ -210,8 +220,8 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
     const T = TIPOS[n.tipo] || TIPOS.dato;
     if (!soloPos || tip.dataset.id !== id) {
       tip.dataset.id = id;
-      tip.style.setProperty('--c', T.col);
-      tip.innerHTML = `<div class="gt-h">${icono(T.forma, T.col)}<span class="gt-tipo"></span><button type="button" class="x gt-x" aria-label="Cerrar detalle del nodo (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div><div class="gt-t"></div><div class="gt-d"></div><div class="gt-v"></div>`;
+      tip.style.setProperty('--c', colNodo(n));
+      tip.innerHTML = `<div class="gt-h">${n.tipo === 'especialista' ? iconoSvg(n.icono, 'gico').replace('<svg ', `<svg style="color:${colNodo(n)}" `) : icono(T.forma, T.col)}<span class="gt-tipo"></span><button type="button" class="x gt-x" aria-label="Cerrar detalle del nodo (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div><div class="gt-t"></div><div class="gt-d"></div><div class="gt-v"></div>`;
       tip.querySelector('.gt-tipo').textContent = n.tipo === 'yo' ? 'Tú · núcleo' : T.nombre;
       tip.querySelector('.gt-t').textContent = n.etiqueta || '—';
       const d = tip.querySelector('.gt-d');

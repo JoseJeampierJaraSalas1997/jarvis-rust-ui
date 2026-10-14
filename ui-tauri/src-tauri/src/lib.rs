@@ -20,6 +20,9 @@ pub use v111::*;
 /// v1.12: tareas del agente en segundo plano (contrato app-v1 §v1.12).
 pub mod v112;
 pub use v112::*;
+/// v1.13: equipo de especialistas (contrato app-v1 §v1.13).
+pub mod v113;
+pub use v113::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -183,19 +186,25 @@ pub const VIAS: &[&str] = &["conversar", "recordar", "buscar_web", "tarea_agente
                             // v1.9
                             "crear_artefacto", "preguntar", "info_sistema", "cambiar_ajuste", "estudiar_carpetas", "consultar_conocimiento",
                             // v1.10
-                            "flujo_crear", "flujo_ejecutar", "flujo_listar", "flujo_editar"];
+                            "flujo_crear", "flujo_ejecutar", "flujo_listar", "flujo_editar",
+                            // v1.13: equipo de especialistas
+                            "consultar_especialista", "mesa_especialistas"];
 /// Fases de progreso del agente (`turno.agente`).
 pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// Tipos de nodo de `memoria.grafo`.
 /// v1.4 añade `tarea` (una por delegación a Claude Code).
 /// v1.9 añade `tema`, `persona` y `documento` (estudio de carpetas).
-pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea", "tema", "persona", "documento"];
+/// v1.13 añade `especialista` (con `icono` y `color`).
+pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea", "tema", "persona", "documento", "especialista"];
 /// Máximo de nodos que la UI dibuja (el resto se descarta al normalizar).
 pub const MAX_NODOS: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NodoGrafo { pub id: String, pub tipo: String, pub etiqueta: String,
-                       #[serde(skip_serializing_if = "Option::is_none")] pub detalle: Option<String> }
+                       #[serde(skip_serializing_if = "Option::is_none")] pub detalle: Option<String>,
+                       /// v1.13: icono (palabra) y color `#rrggbb` de un especialista; inválidos → se omiten (la UI usa los del tipo)
+                       #[serde(skip_serializing_if = "Option::is_none")] pub icono: Option<String>,
+                       #[serde(skip_serializing_if = "Option::is_none")] pub color: Option<String> }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AristaGrafo { pub de: String, pub a: String, pub tipo: String }
 /// Respuesta de `memoria.grafo` ya validada y normalizada para la webview.
@@ -219,7 +228,9 @@ impl Grafo {
             let detalle = match n.get("detalle") { None | Some(Value::Null) => None,
                 Some(v) => Some(v.as_str().ok_or_else(|| format!("memoria.grafo nodo {id} detalle no es texto"))?.to_string()) };
             if nodos.len() >= MAX_NODOS || !ids.insert(id.to_string()) { continue; }
-            nodos.push(NodoGrafo { id: id.into(), tipo: tipo.into(), etiqueta: etiqueta.into(), detalle });
+            let icono = t("icono").map(str::trim).filter(|x| icono_ok(x)).map(str::to_lowercase);
+            let color = t("color").filter(|x| color_ok(x)).map(str::to_lowercase);
+            nodos.push(NodoGrafo { id: id.into(), tipo: tipo.into(), etiqueta: etiqueta.into(), detalle, icono, color });
         }
         let mut aristas: Vec<AristaGrafo> = vec![];
         let mut descartadas = 0;
@@ -2672,7 +2683,7 @@ mod tests {
         assert_eq!(g.nodos.len(), 8);
         assert_eq!(g.aristas.len(), 8);
         assert_eq!(g.descartadas, 0);
-        for t in TIPOS_NODO.iter().filter(|t| !["tarea", "tema", "persona", "documento"].contains(*t)) { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
+        for t in TIPOS_NODO.iter().filter(|t| !["tarea", "tema", "persona", "documento", "especialista"].contains(*t)) { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
         // solo «yo», sin aristas
         let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Jeampier"}],"aristas":[],"actualizado":0})).unwrap();
         assert_eq!((g.nodos.len(), g.aristas.len()), (1, 0));

@@ -4,6 +4,7 @@
 // Consumo en reposo ≈ 0: el orbe solo tiene Clutter.Timeline con actividad (escuchando/pensando/hablando y animaciones activas);
 // el único temporizador permanente es el reloj, que se despierta una vez por minuto, alineado al cambio de minuto (y solo con la
 // tarjeta desplegada y visible). El cronómetro de la reunión (1 Hz) existe solo con reunión + tarjeta desplegada y visible.
+// v1.13: en la fila de la tarea, quién trabaja (especialista o mesa) con un punto de su color.
 // v1.12: fila de la tarea en segundo plano en curso (título · fase · cronómetro; el mismo temporizador de 1 Hz, solo con una tarea en
 // curso y la tarjeta desplegada y visible) y aviso breve al terminar (✓ / ✕). Clic en cualquiera → la app en el panel de tareas.
 import GLib from 'gi://GLib';
@@ -123,8 +124,9 @@ export class VistaWidget {
         // v1.12: tarea en segundo plano (clic → app en el panel de tareas) y aviso al terminar
         this._btnTarea = new St.Button({style_class: 'jarvis-widget-tarea', x_expand: true, x_align: Clutter.ActorAlign.FILL,
             accessible_name: 'Tarea en segundo plano: abrir el panel de tareas de Jarvis'});
-        const cajaTarea = new St.BoxLayout({style_class: 'jarvis-widget-tarea-caja'});
-        cajaTarea.add_child(new St.Widget({style_class: 'jarvis-widget-punto tarea', y_align: Clutter.ActorAlign.CENTER}));
+        const cajaTarea = new St.BoxLayout({style_class: 'jarvis-widget-tarea-caja', x_expand: true});   // v1.13: a la izquierda aunque el texto sea corto
+        this._puntoTarea = new St.Widget({style_class: 'jarvis-widget-punto tarea', y_align: Clutter.ActorAlign.CENTER});
+        cajaTarea.add_child(this._puntoTarea);
         this._etqTarea = etiqueta('jarvis-widget-prog tarea', {y_align: Clutter.ActorAlign.CENTER, x_expand: true});
         cajaTarea.add_child(this._etqTarea);
         this._etqTareaCrono = new St.Label({style_class: 'jarvis-widget-prog tarea crono', y_align: Clutter.ActorAlign.CENTER});
@@ -330,7 +332,11 @@ export class VistaWidget {
     }
     desconectado() { if (this.modelo) { this.modelo.desconectado(); this._render(); } }
     /** v1.12: al conectar, las tareas que ya estaban en marcha (`tarea.listar`; un backend sin el comando responde error: se ignora). */
-    pedirTareas() { if (this.modelo && this._ext?._conn) this._ext._enviar(this.modelo.comandoTareas()); }
+    pedirTareas() {
+        if (!this.modelo || !this._ext?._conn) return;
+        this._ext._enviar(this.modelo.comandoEquipo());   // v1.13: nombres y colores del equipo (un backend sin él responde error: se ignora)
+        this._ext._enviar(this.modelo.comandoTareas());
+    }
 
     /** v1.12: fila de la tarea (título · fase recortados; cronómetro y «(+N)» aparte, siempre visibles). */
     _pintarTarea() {
@@ -338,6 +344,7 @@ export class VistaWidget {
         this._btnTarea.visible = !!p;
         if (!p) return;
         this._etqTarea.text = p.texto;
+        this._puntoTarea.set_style(p.color ? `background-color: ${p.color};` : null);   // v1.13: color del especialista (validado #rrggbb)
         this._etqTareaCrono.text = [p.crono, p.extra.trim()].filter(Boolean).join(' ');
         this._etqTareaCrono.visible = !!this._etqTareaCrono.text;
     }
@@ -466,7 +473,8 @@ export class VistaWidget {
             estudio: md?.estudio ? {pct: md.estudio.pct, fin: md.estudio.fin, pausado: md.estudio.pausado} : null,
             reunion: !!md?.reunion,
             tarea: md ? {n: md.tareas.size, cola: md.tarea?.estado === 'en_cola', fin: md.tareaFin ? (md.tareaFin.ok ? 'ok' : 'mal') : null,
-                fila: !!this._btnTarea?.visible} : null,   // v1.12 (sin títulos)
+                fila: !!this._btnTarea?.visible, especialista: md.tarea?.esp ?? null, mesa: md.tarea?.esps?.length ?? 0,
+                color: md.partesTarea(Date.now())?.color ?? null, equipo: md.equipo.size} : null,   // v1.12 (sin títulos); v1.13: quién (ids)
             botones: {tarea: rect(this._btnTarea), tareaFin: rect(this._btnTareaFin), ptt: rect(this._btnPtt), reunion: rect(this._btnReunion), app: rect(this._btnApp), plegar: rect(this._btnPlegar),
                 pendientes: rect(this._btnPend), burbuja: rect(this._burbuja), tarjeta: rect(this._tarjeta)}};
     }

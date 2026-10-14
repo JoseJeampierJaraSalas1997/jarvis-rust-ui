@@ -45,7 +45,9 @@ respuestas salen solo en pantalla (turno.oracion hablada:false, sin «hablando»
 v1.9 y v1.10: ver bus_falso_v19.py (artefactos, preguntas, sistema, estudio, atención) y bus_falso_v110.py (carpetas del estudio
 y flujos de trabajo: --con-flujos, --escala-flujo F, --estudio-sin-carpetas). v1.11: ver bus_falso_v111.py (palabra «Jarvis»
 propia: --con-palabra, --palabra-no-activable, --escala-palabra F, --palabra-corta). v1.12: ver bus_falso_v112.py (tareas en segundo
-plano: «investiga …» / «… en segundo plano»; --con-tareas, --tarea-en-curso, --tarea-sin-turno, --escala-tarea F).
+plano: «investiga …» / «… en segundo plano»; --con-tareas, --tarea-en-curso, --tarea-sin-turno, --escala-tarea F). v1.13: ver
+bus_falso_v113.py (equipo de especialistas: «@investigador …», «pregúntale al analista …», «@a @b …» = mesa; --con-equipo,
+--sin-equipo, --equipo-desconocido).
 No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
@@ -61,6 +63,7 @@ from bus_falso_v19 import V19, probar_v19  # noqa: E402  (v1.9: artefactos, preg
 from bus_falso_v110 import V110, probar_v110  # noqa: E402  (v1.10: carpetas del estudio y flujos de trabajo)
 from bus_falso_v111 import V111, probar_v111  # noqa: E402  (v1.11: palabra «Jarvis» propia)
 from bus_falso_v112 import V112, probar_v112  # noqa: E402  (v1.12: tareas del agente en segundo plano)
+from bus_falso_v113 import V113, probar_v113  # noqa: E402  (v1.13: equipo de especialistas)
 
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
@@ -300,7 +303,7 @@ class Cliente:
         self.enviar({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": self.seq, "datos": datos})
 
 
-class Jarvis(V19, V110, V111, V112):
+class Jarvis(V19, V110, V111, V112, V113):
     """Estado de un Jarvis de mentira, compartido por todos los clientes."""
 
     FRASES = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
@@ -341,7 +344,8 @@ class Jarvis(V19, V110, V111, V112):
                  escala_reunion=1.0, sin_sistema=False, reunion_auto_fin=False, con_artefactos=False, escala_estudio=1.0, atencion_tras=0.0,
                  con_flujos=False, escala_flujo=1.0, estudio_sin_carpetas=False,
                  con_palabra=False, palabra_no_activable=False, escala_palabra=1.0, palabra_corta=False,
-                 con_tareas=False, tarea_en_curso=False, tarea_sin_turno=False, escala_tarea=1.0):
+                 con_tareas=False, tarea_en_curso=False, tarea_sin_turno=False, escala_tarea=1.0,
+                 con_equipo=False, sin_equipo=False, equipo_desconocido=False):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -363,6 +367,7 @@ class Jarvis(V19, V110, V111, V112):
         self.iniciar_v111(con_palabra=con_palabra, palabra_no_activable=palabra_no_activable, escala_palabra=escala_palabra,
                           palabra_corta=palabra_corta)
         self.iniciar_v112(con_tareas=con_tareas, escala_tarea=escala_tarea, tarea_sin_turno=tarea_sin_turno, tarea_en_curso=tarea_en_curso)
+        self.iniciar_v113(con_equipo=con_equipo, sin_equipo=sin_equipo, equipo_desconocido=equipo_desconocido)
         self.atencion_tras = atencion_tras
         if con_historial:
             self.historial = historial_ejemplo()
@@ -826,6 +831,9 @@ class Jarvis(V19, V110, V111, V112):
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
+        r = self.router_v113(tid, texto)  # v1.13: equipo de especialistas (antes que v1.12: «@investigador investiga…» es una consulta)
+        if r is not None:
+            return r
         r = self.router_v112(tid, texto)  # v1.12: tareas en segundo plano (el turno no espera al agente)
         if r is not None:
             return r
@@ -919,6 +927,9 @@ class Jarvis(V19, V110, V111, V112):
         if r is not None:
             return r
         r = self.cmd_v112(nombre, d)
+        if r is not None:
+            return r
+        r = self.cmd_v113(nombre, d)
         if r is not None:
             return r
         if nombre.startswith("reunion."):
@@ -1410,6 +1421,10 @@ async def probar(ruta):
     eventos.clear()
     await probar_v112(j, cmd, hasta, eventos)
 
+    # v1.13 — equipo de especialistas (consulta, mesa, estados, desconocido, error)
+    eventos.clear()
+    await probar_v113(j, cmd, hasta, eventos)
+
     # v1.1 — voz del usuario
     eventos.clear()
     p0 = (await cmd("perfil.estado"))["datos"]
@@ -1515,6 +1530,9 @@ def main():
     ap.add_argument("--tarea-en-curso", action="store_true", help="v1.12: arranca con una tarea lenta en marcha (sin turno)")
     ap.add_argument("--tarea-sin-turno", action="store_true", help="v1.12: tarea.inicio sin turno_id (solo los campos del contrato)")
     ap.add_argument("--escala-tarea", type=float, default=1.0, help="v1.12: factor de tiempo de las tareas (1 = ~13 s la lenta)")
+    ap.add_argument("--con-equipo", action="store_true", help="v1.13: los 13 especialistas (y 2 tareas suyas) en memoria.grafo")
+    ap.add_argument("--sin-equipo", action="store_true", help="v1.13: equipo.listar con el catálogo vacío")
+    ap.add_argument("--equipo-desconocido", action="store_true", help="v1.13: equipo.listar no existe (backend anterior)")
     ap.add_argument("--estudio-sin-carpetas", action="store_true", help="v1.10: estudio.solicitud con el formato v1.9 (sin carpetas)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
@@ -1532,7 +1550,9 @@ def main():
                                                                           con_palabra=a.con_palabra, palabra_no_activable=a.palabra_no_activable,
                                                                           escala_palabra=a.escala_palabra, palabra_corta=a.palabra_corta,
                                                                           con_tareas=a.con_tareas, tarea_en_curso=a.tarea_en_curso,
-                                                                          tarea_sin_turno=a.tarea_sin_turno, escala_tarea=a.escala_tarea))
+                                                                          tarea_sin_turno=a.tarea_sin_turno, escala_tarea=a.escala_tarea,
+                                                                          con_equipo=a.con_equipo, sin_equipo=a.sin_equipo,
+                                                                          equipo_desconocido=a.equipo_desconocido))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

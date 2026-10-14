@@ -20,7 +20,8 @@ de 1 Hz solo mientras dura); tarea lenta con reintento → fin ok → destello �
 error y con tiempo agotado → «✕» sin destello; en reunión, sin destello; durante un turno, el destello espera al final; un
 atencion.requerida tarea.fin no abre la píldora ámbar; clic en la fila o en el aviso → app-comando + pedido de abrir el panel de tareas
 ($XDG_RUNTIME_DIR/jarvis-ui/abrir-panel del runtime TEMPORAL); al reconectar, tarea.listar recupera la tarea en curso.
---solo-v112 hace solo el reposo y esto (capturas v112-*).
+--solo-v112 hace solo el reposo y esto (capturas v112-*). v1.13: el widget pide equipo.listar y, en la fila de la tarea, dice qué
+especialista trabaja (con su color) o quién habla en la mesa; --solo-v113 (capturas v113-isla-*).
 
 Uso (dentro de la sesión aislada, ver probar-isla.sh):
   python3 bus_isla.py --sock RUTA --capturas DIR [--prefijo isla-] [--ventana CMD...]
@@ -37,6 +38,7 @@ P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la r
 P.add_argument("--solo-v19", action="store_true", help="solo el reposo y la atención inmediata (v1.9)")
 P.add_argument("--solo-v110", action="store_true", help="solo el reposo y el widget de escritorio (v1.10 C)")
 P.add_argument("--solo-v112", action="store_true", help="solo el reposo y las tareas en segundo plano (v1.12)")
+P.add_argument("--solo-v113", action="store_true", help="solo el reposo y el especialista en la fila de tarea del widget (v1.13)")
 P.add_argument("--schemas", default="", help="directorio de esquemas de la copia de la extensión (gsettings --schemadir)")
 A = P.parse_args()
 
@@ -49,6 +51,9 @@ reunion_activa = {}
 comandos = []                       # v1.10: comandos recibidos (nombre, id)
 falso = {"grabando": False, "ptt_ocupado": False}
 tareas_listado = []                 # v1.12: lo que responde tarea.listar (en_curso)
+EQUIPO = [{"id": "investigador", "nombre": "Investigador", "rol": "Investiga en la web y resume con fuentes", "icono": "lupa", "color": "#16a34a", "skills": 2, "estado": "libre"},
+          {"id": "marketing", "nombre": "Marketing", "rol": "Campañas, contenidos y posicionamiento", "icono": "megafono", "color": "#db2777", "skills": 3, "estado": "libre"},
+          {"id": "analista-aybar", "nombre": "Analista Aybar", "rol": "Analiza la operación de AybarCorp", "icono": "grafico", "color": "#2563eb", "skills": 4, "estado": "libre"}]
 conectado = asyncio.Event()
 resultados = []
 
@@ -146,6 +151,11 @@ async def atender(r, w):
                 comandos.append(("tarea.listar", m.get("id")))
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "tarea.listar", "ref": m.get("id"),
                                      "datos": {"en_curso": tareas_listado, "recientes": []}}, ensure_ascii=False) + "\n").encode())
+            elif m.get("tipo") == "cmd" and m.get("nombre") == "equipo.listar":
+                # v1.13: el widget pide el catálogo del equipo al conectar (nombres y colores)
+                comandos.append(("equipo.listar", m.get("id")))
+                w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "equipo.listar", "ref": m.get("id"),
+                                     "datos": {"especialistas": EQUIPO}}, ensure_ascii=False) + "\n").encode())
             elif m.get("tipo") == "cmd" and m.get("nombre") == "reunion.estado":
                 # v1.8: la isla pide el estado de la reunión al conectar
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "reunion.estado", "ref": m.get("id"),
@@ -675,6 +685,44 @@ async def widget_v110():
     await medir_cpu("reposo final con el widget", 8)
 
 
+async def equipo_v113():
+    """v1.13: en la fila de tarea del widget, el especialista que trabaja (con su color) y, en la mesa, quién habla ahora."""
+    V = "v113-isla-"
+    comprobar("el widget pide equipo.listar al conectar", any(c[0] == "equipo.listar" and str(c[1]).startswith("widget-equipo-") for c in comandos), str(comandos))
+    gset("widget-plegado", "false")
+    await esperar(lambda d: not d.get("visible"), 8)
+    # 1) consulta: «Investigador · precios de paneles… · web» con su punto verde
+    pub("tarea.inicio", {"tarea_id": "k-e1a2b3c4", "titulo": "Investigador: precios de paneles solares en Lima", "tipo": "agente",
+                         "via": "consultar_especialista", "especialista": "investigador", "inicio_ts": round(time.time() - 42, 3)})
+    pub("tarea.progreso", {"tarea_id": "k-e1a2b3c4", "fase": "herramienta", "herramienta": "web_search", "especialista": "investigador"})
+    w = await esperar_w(lambda w: (w.get("tarea") or {}).get("especialista") == "investigador", 3)
+    t = w.get("tarea") or {}
+    comprobar("consulta: la fila dice qué especialista trabaja, con su color", t.get("fila") and t.get("color") == "#16a34a" and t.get("equipo") == 3, json.dumps(t))
+    comprobar("consulta: la isla no muestra nada", not diag().get("visible"))
+    await asyncio.sleep(1.2)
+    captura("01-widget-especialista-trabajando", V)
+    pub("tarea.fin", {"tarea_id": "k-e1a2b3c4", "resultado": "ok", "resumen": "Encontré tres proveedores.", "especialista": "investigador"})
+    await esperar_w(lambda w: (w.get("tarea") or {}).get("fin") == "ok", 3)
+    # 2) mesa: quién habla ahora (i/n) con su color; la síntesis sin color
+    es = ["analista-aybar", "marketing"]
+    pub("tarea.inicio", {"tarea_id": "k-m1a2b3c4", "titulo": "Mesa (Analista Aybar, Marketing): ¿lanzamos la preventa?", "tipo": "agente",
+                         "via": "mesa_especialistas", "especialistas": es})
+    pub("tarea.progreso", {"tarea_id": "k-m1a2b3c4", "fase": "ejecutando", "especialista": "marketing", "especialistas": es, "detalle": "Consultando a Marketing (2/2)"})
+    w = await esperar_w(lambda w: (w.get("tarea") or {}).get("especialista") == "marketing", 3)
+    t = w.get("tarea") or {}
+    comprobar("mesa: habla Marketing (color de Marketing)", t.get("mesa") == 2 and t.get("color") == "#db2777", json.dumps(t))
+    await asyncio.sleep(1.2)
+    captura("02-widget-mesa-habla", V)
+    pub("tarea.progreso", {"tarea_id": "k-m1a2b3c4", "fase": "ejecutando", "especialistas": es, "detalle": "Jarvis prepara la síntesis"})
+    w = await esperar_w(lambda w: (w.get("tarea") or {}).get("fila") and not (w.get("tarea") or {}).get("especialista"), 3)
+    comprobar("mesa: síntesis (nadie habla, sin color)", (w.get("tarea") or {}).get("color") is None, json.dumps(w.get("tarea")))
+    pub("tarea.fin", {"tarea_id": "k-m1a2b3c4", "resultado": "ok", "resumen": "Conviene un piloto.", "especialistas": es})
+    w = await esperar_w(lambda w: not (w.get("tarea") or {}).get("fila"), 3)
+    comprobar("mesa: al terminar, aviso «✓» y sin fila", (w.get("tarea") or {}).get("fin") == "ok", json.dumps(w.get("tarea")))
+    w = await esperar_w(lambda w: not (w.get("tarea") or {}).get("fin"), 10)
+    comprobar("reposo final: solo el reloj", w.get("temporizadores") == ["_tWReloj"] and not w.get("timeline"), json.dumps(w))
+
+
 async def tareas_v112():
     """v1.12: tareas en segundo plano en la isla (solo el destello del final) y en el widget (fila en curso + aviso)."""
     V = "v112-isla-"
@@ -848,13 +896,15 @@ async def guion():
 
     await medir_cpu("reposo, isla oculta", 10)
 
-    if A.solo_v19 or A.solo_v110 or A.solo_v112:
+    if A.solo_v19 or A.solo_v110 or A.solo_v112 or A.solo_v113:
         if A.solo_v19:
             await atencion_v19()
         if A.solo_v110:
             await widget_v110()
         if A.solo_v112:
             await tareas_v112()
+        if A.solo_v113:
+            await equipo_v113()
         ok = sum(1 for _, b in resultados if b)
         log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
         for n, b in resultados:
@@ -985,6 +1035,7 @@ async def guion():
 
     # 11 b) v1.12: tareas en segundo plano
     await tareas_v112()
+    await equipo_v113()
 
     # 12) reconexión: el bus cae y vuelve (el socket se recrea → inotify)
     srv.close()
@@ -1039,6 +1090,6 @@ def montaje():
 
 
 asyncio.run(guion())
-if not (A.solo_v110 or A.solo_v112):
+if not (A.solo_v110 or A.solo_v112 or A.solo_v113):
     montaje()
 montaje_widget()

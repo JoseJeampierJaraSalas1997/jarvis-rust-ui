@@ -4,6 +4,9 @@
 // Las aprobaciones pendientes y la reunión NO se duplican: se leen del ModeloIsla (la misma lógica que resuelve la píldora ámbar).
 // v1.12: fila compacta de la tarea en segundo plano en curso («Investiga precios de GPU · web · 02:13») y aviso breve al terminar
 // («✓ Tarea lista: …» / «✕ La tarea falló: …»); clic en cualquiera de los dos → abre la app en el panel de tareas.
+// v1.13: si la tarea es de un especialista (o de una mesa), la fila dice quién trabaja con un punto de su color: «Investigador ·
+// precios de paneles… · web · 01:12» / «Mesa: habla Marketing (2/3) · 03:40». Nombres y colores salen de `equipo.listar` (al conectar);
+// sin catálogo, el id legible («Ing seguridad»).
 // Privacidad: los textos del usuario solo se guardan para pintarlos; nada de aquí escribe en el log.
 import {ModeloIsla, interpretar, mmss} from './isla.js';
 
@@ -90,16 +93,36 @@ export function interpretarWidget(obj) {
     case 'tarea.inicio': {
         if (typeof d.tarea_id !== 'string' || !d.tarea_id) return null;
         const ts = Number(d.inicio_ts);
-        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), titulo: limpiar(d.titulo).slice(0, 300), inicioTs: Number.isFinite(ts) && ts > 0 ? ts : null, nueva: true};
+        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), titulo: limpiar(d.titulo).slice(0, 300), inicioTs: Number.isFinite(ts) && ts > 0 ? ts : null, nueva: true,
+            enCola: d.en_cola === true, ...equipoDe(d)};
     }
     case 'tarea.progreso':
         if (typeof d.tarea_id !== 'string' || !d.tarea_id || typeof d.fase !== 'string') return null;
-        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), fase: d.fase.slice(0, 80), herramienta: typeof d.herramienta === 'string' ? d.herramienta.slice(0, 120) : ''};
+        return {tipo: 'tarea', id: d.tarea_id.slice(0, 100), fase: d.fase.slice(0, 80), herramienta: typeof d.herramienta === 'string' ? d.herramienta.slice(0, 120) : '',
+            detalle: limpiar(d.detalle).slice(0, 120), ...equipoDe(d)};
     case 'tarea.fin':
         if (typeof d.tarea_id !== 'string' || !d.tarea_id) return null;
         return {tipo: 'tarea-fin', id: d.tarea_id.slice(0, 100), resultado: RES_TAREA[d.resultado] ? d.resultado : 'error'};
     }
     return null;
+}
+
+// v1.13 — equipo de especialistas: ids válidos (como el esquema: sin rutas ni mayúsculas) y colores #rrggbb
+const ID_ESP = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const idEspecialistaOk = id => typeof id === 'string' && ID_ESP.test(id);
+export const colorOk = c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+/** {esp, esps} de un evento/elemento de tarea (solo los ids válidos; la mesa, de 1 a 4). */
+function equipoDe(d) {
+    const o = {};
+    if (idEspecialistaOk(d.especialista)) o.esp = d.especialista;
+    if (Array.isArray(d.especialistas) && d.especialistas.length && d.especialistas.length <= 4 && d.especialistas.every(idEspecialistaOk)) o.esps = d.especialistas.slice();
+    if (d.via === 'mesa_especialistas' || d.via === 'consultar_especialista') o.via = d.via;
+    return o;
+}
+/** Nombre legible de un id sin catálogo («ing-seguridad» → «Ing seguridad»). */
+export function nombreDeId(id) {
+    const s = String(id || '').replace(/[-_]+/g, ' ').trim();
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Especialista';
 }
 
 // v1.12 — tareas en segundo plano: fase corta para una fila de ~300 px
@@ -149,7 +172,7 @@ const AVISOS = {
     'reunion.iniciar': {ocupado: 'Ya hay una reunión en curso'},
     'reunion.terminar': {invalido: 'No hay ninguna reunión activa'},
 };
-const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas'};
+const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas', 'equipo.listar': 'equipo'};
 
 export class ModeloWidget {
     /** @param {ModeloIsla} [isla] el modelo de la isla (compartido en la extensión). Sin él crea uno propio y le aplica los eventos. */
@@ -163,6 +186,7 @@ export class ModeloWidget {
         this.grabando = false;
         this.tareas = new Map();   // v1.12: tarea_id → {titulo, fase, herramienta, estado, t0 (ms)}
         this.tareaFin = null;      // v1.12: {texto, ok, hasta}
+        this.equipo = new Map();   // v1.13: id → {nombre, color}
         this.aviso = null;         // {texto, hasta}
         this._cmd = new Map();     // id → nombre del comando enviado
         this._n = 0;
@@ -181,6 +205,17 @@ export class ModeloWidget {
         for (const t of this.tareas.values()) if (!u || (u.estado === 'en_cola' && t.estado !== 'en_cola') || (u.estado === t.estado && t.t0 < u.t0)) u = t;
         return u;
     }
+    /** v1.13: {nombre, color} de un especialista (catálogo o, sin él, el id legible y sin color). */
+    especialista(id) { const e = this.equipo.get(id); return e ?? {nombre: nombreDeId(id), color: null}; }
+    /** v1.13: quién trabaja en la tarea: «Investigador» / «Mesa: habla Marketing» (+ color del que trabaja), o null. */
+    quienTarea(t) {
+        if (!t || (!t.esp && !t.esps)) return null;
+        const mesa = !!t.esps && t.via !== 'consultar_especialista';
+        if (!mesa) { const e = this.especialista(t.esp ?? t.esps[0]); return {texto: e.nombre, color: e.color}; }
+        if (!t.esp) return {texto: /s[ií]ntesis/i.test(t.detalle ?? '') ? 'Mesa: síntesis' : `Mesa de ${t.esps.length}`, color: null};
+        const e = this.especialista(t.esp), i = t.esps.indexOf(t.esp) + 1;
+        return {texto: `Mesa: habla ${e.nombre}${i > 0 ? ` (${i}/${t.esps.length})` : ''}`, color: e.color};
+    }
     /** «Investiga precios de GPU… · web · 02:13» (+ «(+1)» si hay más). */
     textoTarea(ahoraMs) {
         const p = this.partesTarea(ahoraMs);
@@ -190,11 +225,20 @@ export class ModeloWidget {
     partesTarea(ahoraMs) {
         const t = this.tarea;
         if (!t) return null;
-        return {texto: `${recortar(t.titulo || 'Tarea', MAX_TITULO_TAREA)} · ${faseCorta(t)}`,
-            crono: t.estado === 'en_cola' ? '' : mmss((ahoraMs - t.t0) / 1000), extra: this.tareas.size > 1 ? ` (+${this.tareas.size - 1})` : ''};
+        const crono = t.estado === 'en_cola' ? '' : mmss((ahoraMs - t.t0) / 1000), extra = this.tareas.size > 1 ? ` (+${this.tareas.size - 1})` : '';
+        const q = this.quienTarea(t);   // v1.13
+        if (q) {
+            const titulo = (t.titulo || '').replace(/^[^:]{1,60}:\s*/, '');
+            const mesa = q.texto.startsWith('Mesa');
+            const texto = t.estado === 'en_cola' ? `${q.texto} · en cola` : mesa ? q.texto : `${q.texto} · ${recortar(titulo || 'consulta', 22)} · ${faseCorta(t)}`;
+            return {texto, crono, extra, color: q.color};
+        }
+        return {texto: `${recortar(t.titulo || 'Tarea', MAX_TITULO_TAREA)} · ${faseCorta(t)}`, crono, extra, color: null};
     }
     /** v1.12: pide las tareas en curso al conectar (una tarea lanzada antes de que el widget existiera). */
     comandoTareas() { return this.comando('tarea.listar'); }
+    /** v1.13: pide el catálogo del equipo al conectar (nombres y colores para la fila de la tarea). */
+    comandoEquipo() { return this.comando('equipo.listar'); }
     textoReunion(ahoraS) { return this.reunion ? `Reunión ${mmss(this.isla.segundosReunion(ahoraS))}` : ''; }
 
     /** Comando para el bus con `id` único (widget-ptt-N, widget-reunion-N). */
@@ -267,8 +311,9 @@ export class ModeloWidget {
             const nombre = this._cmd.get(x.ref);
             if (!nombre) return false;
             this._cmd.delete(x.ref);
-            if (!x.ok) return nombre === 'tarea.listar' ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
+            if (!x.ok) return nombre === 'tarea.listar' || nombre === 'equipo.listar' ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
             if (nombre === 'tarea.listar') return this._listado(x.datos, ahoraMs);
+            if (nombre === 'equipo.listar') return this._equipo(x.datos);
             if (nombre === 'escucha.ptt') { const g = x.datos.grabando === true; const c = g !== this.grabando; this.grabando = g; return c; }
             return false;
         }
@@ -316,6 +361,12 @@ export class ModeloWidget {
             }
             if (x.titulo) t.titulo = x.titulo;
             if (x.inicioTs) t.t0 = x.inicioTs * 1000;
+            if (x.enCola) t.estado = 'en_cola';
+            // v1.13: quién trabaja (en la mesa, el que habla ahora; sin él y con la lista, la síntesis)
+            if (x.via) t.via = x.via;
+            if (x.esps) t.esps = x.esps;
+            if (x.esp) t.esp = x.esp; else if (x.esps && x.fase !== undefined) t.esp = null;
+            if (x.detalle !== undefined) t.detalle = x.detalle;
             if (x.fase !== undefined) {
                 const cola = x.fase.toLowerCase() === 'en_cola';
                 if (t.estado === 'en_cola' && !cola) t.t0 = ahoraMs;   // el cronómetro cuenta desde que sale de la cola
@@ -328,7 +379,7 @@ export class ModeloWidget {
             (this._terminadas ??= new Set()).add(x.id);
             if (this._terminadas.size > 50) this._terminadas.delete(this._terminadas.values().next().value);
             this.tareas.delete(x.id);
-            this.tareaFin = {texto: textoFinTarea(x.resultado, t?.titulo), ok: x.resultado === 'ok', hasta: ahoraMs + TAREA_FIN_MS};
+            this.tareaFin = {texto: this._textoFinEquipo(t, x.resultado) ?? textoFinTarea(x.resultado, t?.titulo), ok: x.resultado === 'ok', hasta: ahoraMs + TAREA_FIN_MS};
             return true;
         }
         }
@@ -343,12 +394,33 @@ export class ModeloWidget {
             if (!x || typeof x.tarea_id !== 'string' || !x.tarea_id) continue;
             const prev = this.tareas.get(x.tarea_id), ts = Number(x.inicio_ts), tr = Number(x.transcurrido_s);
             nuevas.set(x.tarea_id.slice(0, 100), {titulo: limpiar(x.titulo).slice(0, 300) || prev?.titulo || '', fase: typeof x.fase === 'string' ? x.fase : prev?.fase ?? '',
-                herramienta: typeof x.herramienta === 'string' ? x.herramienta : '', estado: x.estado === 'en_cola' ? 'en_cola' : 'en_curso',
+                herramienta: typeof x.herramienta === 'string' ? x.herramienta : '', estado: x.estado === 'en_cola' ? 'en_cola' : 'en_curso', ...equipoDe(x),
                 t0: Number.isFinite(ts) && ts > 0 ? ts * 1000 : Number.isFinite(tr) && tr >= 0 ? ahoraMs - tr * 1000 : prev?.t0 ?? ahoraMs});
         }
         const c = nuevas.size !== this.tareas.size || [...nuevas.keys()].some(k => !this.tareas.has(k));
         this.tareas = nuevas;
         return c || nuevas.size > 0;
+    }
+
+    /** v1.13: aviso de fin de una consulta o una mesa: «✓ Investigador respondió», «✕ Marketing no pudo responder», «✓ La mesa terminó». */
+    _textoFinEquipo(t, resultado) {
+        if (!t || (!t.esp && !t.esps)) return null;
+        const mesa = !!t.esps && t.via !== 'consultar_especialista';
+        const n = mesa ? 'La mesa' : this.especialista(t.esp ?? t.esps[0]).nombre;
+        if (resultado === 'ok') return mesa ? '✓ La mesa terminó: síntesis lista' : `✓ ${n} respondió`;
+        if (resultado === 'cancelada') return mesa ? '✕ Mesa cancelada' : `✕ Consulta a ${n} cancelada`;
+        return mesa ? '✕ La mesa no pudo terminar' : `✕ ${n} no pudo responder`;
+    }
+    /** v1.13: resp de `equipo.listar` → nombres y colores (los mal formados se ignoran). true si cambió. */
+    _equipo(d) {
+        const m = new Map();
+        for (const e of Array.isArray(d?.especialistas) ? d.especialistas.slice(0, 64) : []) {
+            if (!e || !idEspecialistaOk(e.id) || typeof e.nombre !== 'string' || !e.nombre.trim()) continue;
+            m.set(e.id, {nombre: limpiar(e.nombre).slice(0, 60), color: colorOk(e.color) ? e.color.toLowerCase() : null});
+        }
+        const c = m.size !== this.equipo.size || [...m].some(([k, v]) => this.equipo.get(k)?.nombre !== v.nombre || this.equipo.get(k)?.color !== v.color);
+        this.equipo = m;
+        return c && !!this.tarea;
     }
 
     /** Próximo instante (ms) en que algo efímero (fin de flujo/estudio, aviso) debe desaparecer, o null. */

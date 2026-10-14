@@ -11,7 +11,10 @@
 // y la tarjeta se resalta), preguntas (pregunta.js), ajustes del sistema (sistema.js) y estudio de carpetas (estudio.js).
 // v1.10: elegir las carpetas del estudio (estudio.js) y flujos de trabajo (flujos.js: panel, borrador editable y ejecución).
 // v1.12: tareas del agente en segundo plano (tareas.js: chip «Tareas N», panel con cancelar y recientes, progreso en la burbuja).
+// v1.13: equipo de especialistas (equipo.js: panel «Equipo», «Preguntar», mesa, autocompletar «@»; quién responde en la burbuja de la
+// tarea con su nombre y color) y consumo (fotogramas.js: la esfera se pinta a 0/12/20/30/60 fps según el estado y la ventana).
 import {iniciarEscena} from './escena.js';
+import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
 import {iniciarGrafo} from './grafo.js';
 import {renderMarkdown, copiarTexto} from './md.js';
@@ -25,6 +28,7 @@ import {iniciarSistema} from './sistema.js';
 import {iniciarEstudio} from './estudio.js';
 import {iniciarFlujos} from './flujos.js';
 import {iniciarTareas} from './tareas.js';
+import {iniciarEquipo} from './equipo.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -81,9 +85,46 @@ const escena = iniciarEscena({
   reservaAbajo: () => reunion?.reservaAbajo() || 0,   // v1.8: en modo reunión la esfera se encoge arriba
   alLayout: () => grafo?.colocar(),
   alFrame: cfg.debug ? frameDebug : null,
+  alFps: cfg.debug ? (f, antes) => T.core.invoke('log_ui', {linea: `escena fps ${antes} → ${f}`}) : null,   // v1.13
 });
 new ResizeObserver(() => escena.encuadre()).observe($('panel'));
 new ResizeObserver(() => escena.encuadre()).observe($('dtira'));   // v1.4: la tira de la delegación reserva su franja arriba
+
+// ---------- v1.13: consumo — la esfera solo se pinta cuando se ve (fotogramas.js) ----------
+// Foco: eventos de la ventana de Tauri (fiables en Wayland) y focus/blur del documento. Minimizada: WebKitGTK no siempre lanza
+// `visibilitychange` al minimizar, así que al perder el foco (y cada 2 s mientras siga sin él) se pregunta a Tauri isMinimized/isVisible.
+const ventanaTauri = T?.window?.getCurrentWindow?.() || null;
+// Al abrir, la ventana recién mapeada se da por enfocada (en Wayland el primer `focus` puede llegar tarde o, sin teclado —shell
+// headless de pruebas—, no llegar): si no lo está, el primer blur / onFocusChanged(false) lo corrige.
+let focoVentana = true, tMin = 0;
+async function comprobarOculta() {
+  if (!ventanaTauri) return;
+  try {
+    const [min, vis] = await Promise.all([ventanaTauri.isMinimized(), ventanaTauri.isVisible()]);
+    const oculta = !!min || !vis;
+    if (cfg.debug && oculta !== comprobarOculta.ult) T.core.invoke('log_ui', {linea: `ventana minimizada=${min} visible=${vis}`});
+    comprobarOculta.ult = oculta;
+    escena.setVentana({oculta});
+  } catch (e) { if (cfg.debug && !comprobarOculta.err) { comprobarOculta.err = true; T.core.invoke('log_ui', {linea: `ventana isMinimized error ${e}`}); } }
+}
+function setFoco(f) {
+  if (f === focoVentana && setFoco.hecho) return;
+  focoVentana = f; setFoco.hecho = true;
+  if (cfg.debug) T?.core.invoke('log_ui', {linea: `ventana foco=${f}`});
+  escena.setVentana({foco: f, ...(f ? {oculta: false} : {})});
+  if (!f) comprobarOculta();
+}
+// «quieto»: nadie toca la app (ratón, teclado, rueda, foco) ni Jarvis cambia de estado en QUIETO_MS → la esfera en reposo baja a 12 fps
+let ultActividad = performance.now(), quieto = false;
+function actividad() { ultActividad = performance.now(); if (quieto) { quieto = false; escena.setVentana({quieto}); } }
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focus']) addEventListener(ev, actividad, {passive: true, capture: true});
+setInterval(() => { const q = performance.now() - ultActividad > QUIETO_MS; if (q !== quieto) { quieto = q; escena.setVentana({quieto}); } }, 5000);
+// minimizada u oculta: se pregunta al perder el foco y cada 2 s (dos llamadas IPC baratas; también cubre minimizar sin perder el foco)
+if (ventanaTauri) tMin = setInterval(comprobarOculta, 2000);
+addEventListener('focus', () => setFoco(true));
+addEventListener('blur', () => setFoco(false));
+ventanaTauri?.onFocusChanged?.(({payload}) => setFoco(!!payload)).catch(() => {});
+setFoco(true);
 
 // ---------- conversación ----------
 const log = $('log');
@@ -174,6 +215,9 @@ const VIAS = {
   flujo_crear: {etq: 'Flujo nuevo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   flujo_ejecutar: {etq: 'Flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   flujo_listar: {etq: 'Flujos', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  // v1.13: equipo de especialistas
+  consultar_especialista: {etq: 'Especialista', ico: '<circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 14a5.2 5.2 0 0110.4 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'},
+  mesa_especialistas: {etq: 'Mesa', ico: '<circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="2.4" r="1.3" fill="currentColor"/><circle cx="13.2" cy="10.6" r="1.3" fill="currentColor"/><circle cx="2.8" cy="10.6" r="1.3" fill="currentColor"/>'},
   flujo_editar: {etq: 'Editar flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
@@ -336,6 +380,8 @@ function onTurno(nombre, d) {
   } else if (nombre === 'turno.oracion') {
     tr.oraciones[d.idx] = d.texto;
     if (!tr.completo) setTexto(jarvisDe(tr), tr.oraciones.filter((x) => x != null).join(' '));
+    // v1.13: el aviso de fin de un especialista («Investigador respondió. …») lleva su nombre y color
+    if (d.idx === 0 && !tr.via) { const e = equipo.porNombreAlInicio(d.texto); if (e) equipo.marcarBurbuja(tr.jarvis, e.id); }
   } else if (nombre === 'turno.intencion') {
     tr.via = d.via; marcarVia(tr);
   } else if (nombre === 'turno.agente') {
@@ -383,6 +429,7 @@ function pintarEstado() {
 }
 let tInactivo = 0;
 function setEstado(nuevo, motivo) {
+  if (nuevo !== estado) actividad();   // v1.13: tras un turno la esfera vuelve a 20 fps un rato
   estado = ESTADOS[nuevo] ? nuevo : 'error';
   if (estado === 'escuchando' && motivo === 'grabando' && !voz.enrolando()) grabando = true;
   if (estado !== 'escuchando') grabando = false;
@@ -401,7 +448,7 @@ function setConexion(c) {
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
-    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); }
+    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -467,10 +514,12 @@ async function autotest() {
   // v1.10: «!flu:<acción>[:arg]» (panel, cerrarpanel, lista, ver:i, borrar:i, borrar-si, ejecutar:i, borrador, verborrador, editar[:t],
   // confirmarpaso:i, sintetico, guardar, descartar, guardado, progreso, paso:n, esperando, detener, detener-si, fin); «!est:» suma
   // carpetas, marcar:i, todas, ninguna, abrirexcl, ver, bloqueada
-  // v1.12: «!tar:<acción>[:arg]» (panel, cerrarpanel, curso[:n], cola, herramienta[:h], fase:f, fin[:resultado], nfin:n, cancelar[:i],
+  // v1.12: «!tar:<acción>[:arg]» (panel, cerrarpanel, curso[:n], cola, herramienta[:h], fase:f, habla:id, sintesis, fin[:resultado], nfin:n, cancelar[:i],
   // cancelar-no, cancelar-si, ver[:i], verburbuja, burbuja); «!pedido» abre el panel que haya pedido la extensión (pedido_panel)
   if (p === '!pedido') { pasos.shift(); await pedidoPanel(); return setTimeout(autotest, 600); }
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas]]) {
+  // v1.13: «!equ:<acción>[:arg]» (panel, cerrarpanel, cargado[:n], estado:id,est, preguntar:id, mesa, elegir:id, pedido:<t>, convocar,
+  // escribir:<t>, ac[:n], tecla:<key>, caja:<t>, vaciar)
+  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -485,6 +534,8 @@ async function autotest() {
     if (ms < 0) return setTimeout(autotest, 250);
     pasos.shift(); return setTimeout(autotest, ms);
   }
+  // v1.13: «!ventana:sinfoco|foco» simula perder / recuperar el foco (el shell headless no tiene teclado: no hay eventos de foco)
+  if (p.startsWith('!ventana:')) { pasos.shift(); setFoco(p.endsWith(':foco')); logUi && logUi(`ventana ${p.slice(9)} (simulado)`); return setTimeout(autotest, 300); }
   if (p === '!aten') { if (!atencionAtendida) return setTimeout(autotest, 250); pasos.shift(); return setTimeout(autotest, 300); }
   if (p === '!desarrollo') { pasos.shift(); deleg.abrir(); return setTimeout(autotest, 600); }
   if (p === '!cerrardesarrollo') { pasos.shift(); deleg.cerrar(); return setTimeout(autotest, 200); }
@@ -555,7 +606,7 @@ function burbujaPara(turnoId, _tareaId, soloSiExiste = false) {
   if (!id) {
     const ahora = performance.now();
     const cands = [...turnos.entries()].reverse().filter(([, x]) => !x.oculto && !x.rechazado && ahora - (x.t0 || 0) < 60000 && !(x.jarvis && tareas.tieneTarea(x.jarvis)));
-    const par = cands.find(([, x]) => ['tarea_agente', 'recordar'].includes(infoVia(x.via).clave)) || cands.find(([k]) => k === turnoActivo);
+    const par = cands.find(([, x]) => ['tarea_agente', 'recordar', 'consultar_especialista', 'mesa_especialistas'].includes(infoVia(x.via).clave)) || cands.find(([k]) => k === turnoActivo);
     if (par) [id, tr] = par;
   }
   if (!tr || tr.rechazado || tr.oculto || (soloSiExiste && !tr.jarvis)) return null;
@@ -563,8 +614,20 @@ function burbujaPara(turnoId, _tareaId, soloSiExiste = false) {
   const el = jarvisDe(tr); el.dataset.turno = id;
   return el;
 }
+let equipo = null;   // v1.13 (se crea justo después: necesita el título de las tareas)
 const tareas = iniciarTareas({cmd, errorLegible, agregar, burbujaPara, log: logUi, prueba: !!cfg.autotest,
-  verTexto: (texto, titulo) => abrirLector({completo: texto, titulo})});
+  verTexto: (texto, titulo) => abrirLector({completo: texto, titulo}),
+  especialista: (id) => equipo?.info(id), alEquipo: (d) => equipo?.tarea(d)});
+// ---------- v1.13: equipo de especialistas ----------
+equipo = iniciarEquipo({cmd, errorLegible, txt: $('txt'), autoAltura, tituloTarea: (id) => tareas.titulo(id), log: logUi, prueba: !!cfg.autotest,
+  alCargar: () => tareas.repintar(),
+  // la mesa se pide por texto (como si el usuario la escribiera); lo que hubiera en la caja se conserva
+  enviar: (t) => {
+    if (!conectado || ocupado() || grabando || enviando) return false;
+    const antes = $('txt').value; $('txt').value = t; autoAltura(); enviarTexto();
+    if (antes.trim()) { $('txt').value = antes; autoAltura(); }
+    return true;
+  }});
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
 async function pedidoPanel() {
   if (!T) return;
@@ -591,6 +654,7 @@ function resaltar(el) {
   if (deleg.abierto()) deleg.cerrar();
   if (flujos.abierto()) flujos.cerrar();
   if (tareas.abierto()) tareas.cerrar();
+  if (equipo.abierto()) equipo.cerrar(false);
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
   log.style.scrollBehavior = RM ? 'auto' : 'smooth';
@@ -653,6 +717,7 @@ addEventListener('keydown', (e) => {
   if (artefactos.abierto()) return; // v1.9: el visor y el panel de artefactos gestionan su teclado (Esc cierra, Tab no sale)
   if (flujos.abierto()) return;     // v1.10: el panel de flujos gestiona su teclado
   if (tareas.abierto()) return;     // v1.12: el panel de tareas gestiona su teclado
+  if (equipo.abierto()) return;     // v1.13: el panel Equipo gestiona su teclado
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {

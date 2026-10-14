@@ -68,6 +68,8 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         // v1.12: listar va vacío; cancelar solo lleva el tarea_id
         "tarea.listar" => json!({}),
         "tarea.cancelar" => validar_cancelar_tarea(&datos).map_err(|e| format!("invalido: {e}"))?,
+        // v1.13: equipo.listar va vacío
+        "equipo.listar" => json!({}),
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -94,6 +96,12 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         // v1.12: tareas en segundo plano
         "tarea.listar" => return normalizar_listar_tareas(&r).map_err(n),
         "tarea.cancelar" => return normalizar_cancelar_tarea(&r).map_err(n),
+        // v1.13: equipo de especialistas (los mal formados se descartan)
+        "equipo.listar" => {
+            let d = descartados_equipo(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI equipo.listar: {d} especialistas descartados"); }
+            return normalizar_listar_equipo(&r).map_err(n);
+        }
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)

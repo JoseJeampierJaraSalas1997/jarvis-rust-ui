@@ -6,9 +6,11 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {fpsObjetivo, FPS} from './fotogramas.js';
 
 export const C={bg:'#02050A',a1:'#00D4FF',a2:'#00E5B0',a3:'#0088FF',a4:'#FF4D5E',dim:'#2A4A66',edge:'#0B2A44',urg:'#FF6B4A',err:'#E8B84A',pause:'#F0A08C'};
 
+// limitador por acumulación (v1.x; desde v1.13 el bucle espera con setTimeout y ya no lo usa: se conserva con su prueba gjs)
 /*LIMITADOR-INI*/function crearLimitador(fps,tolMs){const iv=1000/fps;let acc=0,prev=-1;return{reset(){prev=-1},paso(ts){if(prev<0||ts-prev>250){prev=ts;acc=0;return true}acc+=ts-prev;prev=ts;if(acc+tolMs<iv)return false;acc-=iv;if(acc>iv)acc=0;return true}}}/*LIMITADOR-FIN*/
 
 /**
@@ -19,7 +21,7 @@ export const C={bg:'#02050A',a1:'#00D4FF',a2:'#00E5B0',a3:'#0088FF',a4:'#FF4D5E'
  */
 export function iniciarEscena(opts){
  const RM=!!opts.rm;let LOW=!!opts.low;
- let id='idle',tState=0;
+ let id='idle',tState=0,alCambio=null;   // alCambio: v1.13, despierta el bucle si estaba parado
  // ---------- audio → bandas con envolvente (spec §5) ----------
  const band={b:0,m:0,h:0,amp:0};
  function rawBands(t){
@@ -71,8 +73,9 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
  // pantalla (no rota) para que las etiquetas no bailen; con muchos nodos se reparten en 2–3 anillos.
  const TIPOS={yo:{col:'#E6FBFF',forma:'yo',tam:.5},proyecto:{col:'#B48CFF',forma:'hex',tam:.3},skill:{col:'#FFC24A',forma:'rombo',tam:.24},
   sesion:{col:'#6FA8FF',forma:'cuadro',tam:.2},dato:{col:C.a2,forma:'circulo',tam:.22},tarea:{col:'#FF8A5B',forma:'tri',tam:.24},
-  tema:{col:'#FF6FB5',forma:'estrella',tam:.24},persona:{col:'#9BE36B',forma:'persona',tam:.22},documento:{col:'#C9D6DF',forma:'doc',tam:.2}};   // v1.9: estudio de carpetas
- const ORDEN=['proyecto','tarea','tema','skill','sesion','dato','documento','persona'];   // sectores en sentido horario desde arriba (v1.4: tareas junto a sus proyectos)
+  tema:{col:'#FF6FB5',forma:'estrella',tam:.24},persona:{col:'#9BE36B',forma:'persona',tam:.22},documento:{col:'#C9D6DF',forma:'doc',tam:.2},   // v1.9: estudio de carpetas
+  especialista:{col:'#8FB4FF',forma:'equipo',tam:.3}};   // v1.13: equipo (cada nodo con su color: n.color)
+ const ORDEN=['especialista','proyecto','tarea','tema','skill','sesion','dato','documento','persona'];   // sectores en sentido horario desde arriba (v1.4: tareas junto a sus proyectos)
  const RS=2.12;                                      // las aristas de «yo» salen de la superficie de la esfera
  const texForma={};
  function formaTex(f){if(texForma[f])return texForma[f];const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
@@ -86,6 +89,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   else if(f=='estrella'){for(let i=0;i<10;i++){const a=i/10*Math.PI*2-Math.PI/2,r=i%2?6:14;x.lineTo(32+Math.cos(a)*r,32+Math.sin(a)*r)}x.closePath()}
   else if(f=='persona'){x.arc(32,24,6.5,0,7);x.moveTo(20,45);x.arc(32,45,12,Math.PI,0)}
   else if(f=='doc'){x.moveTo(23,18);x.lineTo(36,18);x.lineTo(42,24);x.lineTo(42,46);x.lineTo(23,46);x.closePath()}
+  else if(f=='equipo'){x.arc(32,32,13,0,7);x.stroke();x.beginPath();x.arc(32,28,4.5,0,7);x.moveTo(23.5,40);x.arc(32,40,8.5,Math.PI,0)}
   if(f=='yo'){x.arc(32,32,15,0,7);x.stroke();x.beginPath();x.arc(32,32,6,0,7);x.fill()}else x.fill();
   return texForma[f]=new THREE.CanvasTexture(c);}
  const G={grupo:new THREE.Group(),nodos:[],idx:new Map(),aristas:[],R:0,hover:null,vecinos:new Set(),eg:null,ecol:null,guias:[]};
@@ -110,7 +114,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   limpiarGrafo();
   if(!g||!g.nodos||!g.nodos.length){G.R=0;encuadre();return}
   const {pos,rmax}=disponer(g.nodos);G.R=rmax;
-  g.nodos.forEach(n=>{const T=TIPOS[n.tipo]||TIPOS.dato;
+  g.nodos.forEach(n=>{const T0=TIPOS[n.tipo]||TIPOS.dato;const T=n.tipo=='especialista'&&/^#[0-9a-f]{6}$/i.test(n.color||'')?{...T0,col:n.color}:T0;
    const s=new THREE.Sprite(new THREE.SpriteMaterial({map:formaTex(T.forma),color:new THREE.Color(T.col),blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false,transparent:true}));
    s.position.copy(pos.get(n.id));s.scale.setScalar(T.tam);s.renderOrder=5;G.grupo.add(s);
    const nd={id:n.id,tipo:n.tipo,p:s.position,s,T,nuevo:habia&&!antes.has(n.id)?1:0,fase:(G.nodos.length*1.7)%6.28,ar:[]};G.idx.set(n.id,G.nodos.length);G.nodos.push(nd);});
@@ -172,7 +176,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   const ext=G.R?[2*G.R+2.9,2*G.R+1.2]:[8.2,7.4];
   const s=Math.min(1,(libre/innerWidth*visW)/ext[0],visH*fH/ext[1]);
   root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s-((arr-abj)/2)/innerHeight*visH,0);root.updateMatrixWorld(true);
-  opts.alLayout&&opts.alLayout();}
+  opts.alLayout&&opts.alLayout();alCambio&&alCambio();}
  // posiciones en píxeles CSS de los nodos (para etiquetas, tooltip y hover en el DOM)
  const vtmp=new THREE.Vector3();
  function aPantalla(v){vtmp.copy(v).applyMatrix4(root.matrixWorld).project(cam);return{x:(vtmp.x+1)/2*innerWidth,y:(1-vtmp.y)/2*innerHeight}}
@@ -192,18 +196,40 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   const mot=RM?0:1;
   update(dt*mot*(id=='pausado'?0:1),t,band,mot);
   stepPulses(dt*mot);
-  frames++;fpsT+=dt;if(fpsT>2){const f=frames/fpsT;frames=0;fpsT=0;if(f<40&&!lite&&!LOW){lite=true;P.geometry.setDrawRange(0,5000)}}
+  frames++;fpsT+=dt;if(fpsT>2){const f=frames/fpsT;frames=0;fpsT=0;if(fpsObj>=58&&f<40&&!lite&&!LOW){lite=true;P.geometry.setDrawRange(0,5000)}}
   comp.render();opts.alFrame&&opts.alFrame(dt);}
- const LIM=crearLimitador(30,2);let rafId=0;
- function run(ts){rafId=requestAnimationFrame(run);if(LOW&&!LIM.paso(ts))return;loop();}
- document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(rafId);rafId=0;LIM.reset()}else if(!rafId){clock.getDelta();rafId=requestAnimationFrame(run)}});
- rafId=requestAnimationFrame(run);
+ // v1.13 (consumo): fotogramas según el estado y la ventana (fotogramas.js). Por debajo de 58 fps NO se pide requestAnimationFrame en
+ // cada refresco (el bucle ni se despierta): se espera con setTimeout hasta el siguiente fotograma y solo entonces se pide uno. 0 fps = bucle parado con el último fotograma quieto. Tras cada cambio (estado, grafo, encuadre,
+ // resaltado, ventana) se sigue pintando ASENTAR ms a ritmo de reposo para que las transiciones terminen antes de parar.
+ const ASENTAR=1500;const ven={foco:true,oculta:false,quieto:false,visible:!document.hidden};let fpsObj=-1,rafId=0,tId=0,hasta=0,ult=0;
+ const objetivo=()=>{const f=fpsObjetivo({estado:id,foco:ven.foco,visible:ven.visible,rm:RM,low:LOW,quieto:ven.quieto});return f>0||!ven.visible?f:(performance.now()<hasta?FPS.reposo:0)};
+ const pidiendo=()=>rafId||tId;
+ function parar(){if(rafId)cancelAnimationFrame(rafId);if(tId)clearTimeout(tId);rafId=tId=0}
+ function programar(){const f=fpsObj;if(f<=0||pidiendo())return;
+  if(f>=58){rafId=requestAnimationFrame(run);return}
+  const espera=Math.max(0,1000/f-(performance.now()-ult)-3);   // −3 ms: el rAF que sigue cae en el próximo refresco
+  tId=setTimeout(()=>{tId=0;rafId=requestAnimationFrame(run)},espera);}
+ function run(){rafId=0;const f=objetivo();if(f!==fpsObj)fijarFps(f);if(f<=0)return;ult=performance.now();loop();programar();}
+ function fijarFps(f){if(f===fpsObj)return;const antes=fpsObj;fpsObj=f;frames=0;fpsT=0;opts.alFps&&opts.alFps(f,antes);
+  if(f<=0){parar();return}
+  if(antes<=0)clock.getDelta();
+  if(tId&&f>=58){parar()}   // de lento a 60: no esperar al temporizador
+  programar();}
+ function replanificar(asentar){if(asentar&&ven.visible)hasta=performance.now()+ASENTAR;fijarFps(objetivo());programar();}
+ document.addEventListener('visibilitychange',()=>{ven.visible=!document.hidden&&!ven.oculta;replanificar(true)});
+ alCambio=()=>replanificar(true);replanificar(true);
  return{
-  setEstado(n){if(n!==id){id=n;tState=0}},
+  setEstado(n){if(n!==id){id=n;tState=0;replanificar(true)}},
+  /** v1.13: foco / visibilidad de la ventana (app.js: eventos de Tauri y del documento) y «quieto» (nadie toca la app). */
+  setVentana({foco,oculta,quieto}){const k=()=>ven.foco+'/'+ven.visible+'/'+ven.quieto,a=k();if(foco!=null)ven.foco=!!foco;if(oculta!=null)ven.oculta=!!oculta;if(quieto!=null)ven.quieto=!!quieto;
+   ven.visible=!document.hidden&&!ven.oculta;if(a!==k())replanificar(quieto==null)},
+  /** v1.13: pinta unos fotogramas aunque esté parada (p. ej. cambió algo que se ve). */
+  despertar(){replanificar(true)},
+  get fps(){return fpsObj},
   get estado(){return id},
   get amp(){return band.amp},
   encuadre,
   setGrafo,posiciones,centro,
-  resaltar(id){setHover(id)},
-  setLow(on){LOW=on;bloom.enabled=!on;ren.setPixelRatio(on?1:Math.min(devicePixelRatio,2));encuadre();lowIdx(P.geometry,on)}};
+  resaltar(id){setHover(id);replanificar(true)},
+  setLow(on){LOW=on;bloom.enabled=!on;ren.setPixelRatio(on?1:Math.min(devicePixelRatio,2));encuadre();lowIdx(P.geometry,on);replanificar(true)}};
 }

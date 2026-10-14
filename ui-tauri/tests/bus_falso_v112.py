@@ -105,13 +105,15 @@ class V112:
             self.crear_tarea(None, "Investiga los precios de tarjetas gráficas de segunda mano", "lenta")
 
     # ---------- tareas ----------
-    def crear_tarea(self, tid, texto, guion):
+    def crear_tarea(self, tid, texto, guion, extra=None, titulo=None, pasos=None):
+        """extra (v1.13): campos aditivos de la tarea (via, especialista, especialistas) que viajan en inicio, fin y listar;
+        pasos: guion propio [(s, progreso | ("fin", …))] en vez de GUIONES[guion]."""
         k = f"k-{secrets.token_hex(4)}"
-        t = {"tarea_id": k, "titulo": titulo_tarea(texto), "tipo": "agente", "estado": "en_cola", "fase": "en_cola", "herramienta": None,
+        t = {"tarea_id": k, "titulo": titulo or titulo_tarea(texto), "tipo": "agente", "estado": "en_cola", "fase": "en_cola", "herramienta": None,
              "detalle": None, "inicio_ts": round(time.time(), 3), "turno_id": tid, "guion": guion, "task": None, "t0": time.monotonic(),
-             "efectos": False}
+             "efectos": False, "extra": dict(extra or {}), "pasos": pasos}
         self.tareas[k] = t
-        d = {"tarea_id": k, "titulo": t["titulo"], "tipo": "agente", "inicio_ts": t["inicio_ts"]}
+        d = {"tarea_id": k, "titulo": t["titulo"], "tipo": "agente", "inicio_ts": t["inicio_ts"], **t["extra"]}
         if tid and not self.tarea_sin_turno:
             d["turno_id"] = tid
         self.pub("tarea.inicio", d)
@@ -131,13 +133,17 @@ class V112:
     async def correr_tarea(self, t):
         k = t["tarea_id"]
         try:
-            for seg, paso in GUIONES[t["guion"]]:
+            for seg, paso in (t["pasos"] or GUIONES[t["guion"]]):
                 await asyncio.sleep(max(seg * self.escala_tarea, 0.01))
                 if isinstance(paso, tuple):
                     _, res, resumen, texto = paso
                     self.terminar_tarea(t, res, resumen, texto)
                     return
                 t.update(fase=paso["fase"], herramienta=paso.get("herramienta"), detalle=paso.get("detalle"))
+                if paso.get("especialista"):
+                    t["extra"]["especialista"] = paso["especialista"]   # v1.13: en la mesa, el que habla ahora
+                elif paso.get("especialistas"):
+                    t["extra"].pop("especialista", None)              # v1.13: la síntesis (ya no habla nadie)
                 self.pub("tarea.progreso", dict(paso, tarea_id=k))
         except asyncio.CancelledError:
             pass
@@ -150,11 +156,14 @@ class V112:
         if k in self.cola_tareas:
             self.cola_tareas.remove(k)
         dur = round(time.monotonic() - t["t0"], 1) if t["estado"] == "en_curso" else 0.0
-        fin = {"tarea_id": k, "resultado": resultado, "resumen": resumen, "duracion_s": dur}
+        fin = {"tarea_id": k, "resultado": resultado, "resumen": resumen, "duracion_s": dur, "titulo": t["titulo"],
+               **{c: v for c, v in t["extra"].items() if c in ("especialista", "especialistas")}}
         if texto:
             fin["texto_completo"] = texto
         self.pub("tarea.fin", fin)
-        self.tareas_fin.insert(0, {"tarea_id": k, "titulo": t["titulo"], "tipo": t["tipo"], "resultado": resultado, "resumen": resumen,
+        if hasattr(self, "al_terminar_tarea"):
+            self.al_terminar_tarea(t, resultado)   # v1.13: nodos de tarea del especialista en el grafo
+        self.tareas_fin.insert(0, {"tarea_id": k, "titulo": t["titulo"], "tipo": t["tipo"], "resultado": resultado, "resumen": resumen, **t["extra"],
                                    **({"texto_completo": texto} if texto else {}), "inicio_ts": t["inicio_ts"],
                                    "fin_ts": round(time.time(), 3), "duracion_s": dur})
         del self.tareas_fin[MAX_RECIENTES:]
@@ -210,7 +219,8 @@ class V112:
             en_curso = []
             for k in ([self.tarea_activa] if self.tarea_activa else []) + self.cola_tareas:
                 t = self.tareas[k]
-                x = {"tarea_id": k, "titulo": t["titulo"], "tipo": t["tipo"], "estado": t["estado"], "fase": t["fase"], "inicio_ts": t["inicio_ts"]}
+                x = {"tarea_id": k, "titulo": t["titulo"], "tipo": t["tipo"], "estado": t["estado"], "fase": t["fase"], "inicio_ts": t["inicio_ts"],
+                     **t["extra"]}
                 for c in ("herramienta", "detalle", "turno_id"):
                     if t.get(c) and not (c == "turno_id" and self.tarea_sin_turno):
                         x[c] = t[c]

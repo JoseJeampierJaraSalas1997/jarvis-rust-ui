@@ -257,3 +257,81 @@ test('v1.12: fase corta', () => {
     assert.equal(faseCorta({fase: 'preparando'}), 'preparando');
     assert.equal(faseCorta({fase: ''}), 'trabajando');
 });
+
+// ---------------- v1.13: equipo de especialistas ----------------
+import {idEspecialistaOk, nombreDeId} from '../jarvis-overlay@jarvis.local/widget.js';
+
+function conEquipo(w) {
+    const c = w.comandoEquipo();
+    assert.equal(c.nombre, 'equipo.listar'); assert.ok(c.id.startsWith('widget-equipo-'));
+    w.mensaje({v: 1, tipo: 'resp', nombre: 'equipo.listar', ref: c.id, datos: {especialistas: [
+        {id: 'investigador', nombre: 'Investigador', rol: 'x', icono: 'lupa', color: '#16A34A', skills: 2, estado: 'libre'},
+        {id: 'marketing', nombre: 'Marketing', rol: 'x', icono: 'megafono', color: '#db2777', skills: 3, estado: 'libre'},
+        {id: 'analista-aybar', nombre: 'Analista Aybar', rol: 'x', icono: 'grafico', color: 'rojo', skills: 4, estado: 'libre'},
+        {id: '../malo', nombre: 'Malo', color: '#000000'}]}}, undefined, T0);
+    return w;
+}
+
+test('v1.13: la fila de la tarea dice qué especialista trabaja, con su color', () => {
+    const w = conEquipo(new ModeloWidget());
+    assert.equal(w.equipo.size, 3);
+    assert.deepEqual(w.especialista('investigador'), {nombre: 'Investigador', color: '#16a34a'});
+    assert.equal(w.especialista('analista-aybar').color, null);   // color mal formado: sin color (gris lavanda por defecto)
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-1', titulo: 'Investigador: precios de paneles solares en Lima', tipo: 'agente',
+        via: 'consultar_especialista', especialista: 'investigador'}), undefined, T0);
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-1', fase: 'herramienta', herramienta: 'web_search', especialista: 'investigador'}), undefined, T0 + 1000);
+    const p = w.partesTarea(T0 + 72000);
+    assert.equal(p.texto, 'Investigador · precios de paneles… · web');
+    assert.equal(p.color, '#16a34a');
+    assert.equal(p.crono, '01:12');
+    // sin catálogo: el id legible
+    const w2 = new ModeloWidget();
+    w2.mensaje(evento('tarea.inicio', {tarea_id: 'k-2', titulo: 'Ing seguridad: claves', especialista: 'ing-seguridad'}), undefined, T0);
+    assert.ok(w2.partesTarea(T0).texto.startsWith('Ing seguridad · claves'));
+    assert.equal(w2.partesTarea(T0).color, null);
+    // id con ruta: se ignora (la tarea se pinta como una normal)
+    w2.mensaje(evento('tarea.inicio', {tarea_id: 'k-3', titulo: 'x', especialista: '../default'}), undefined, T0 - 5000);
+    assert.equal(w2.tareas.get('k-3').esp, undefined);
+});
+
+test('v1.13: mesa — quién habla ahora (i/n) y la síntesis', () => {
+    const w = conEquipo(new ModeloWidget());
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-5', titulo: 'Mesa (Analista Aybar, Marketing): ¿preventa?', via: 'mesa_especialistas',
+        especialistas: ['analista-aybar', 'marketing']}), undefined, T0);
+    assert.equal(w.partesTarea(T0).texto, 'Mesa de 2');
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-5', fase: 'ejecutando', especialista: 'marketing', especialistas: ['analista-aybar', 'marketing'],
+        detalle: 'Consultando a Marketing (2/2)'}), undefined, T0 + 1000);
+    assert.deepEqual([w.partesTarea(T0 + 2000).texto, w.partesTarea(T0 + 2000).color], ['Mesa: habla Marketing (2/2)', '#db2777']);
+    w.mensaje(evento('tarea.progreso', {tarea_id: 'k-5', fase: 'ejecutando', especialistas: ['analista-aybar', 'marketing'], detalle: 'Jarvis prepara la síntesis'}), undefined, T0 + 3000);
+    assert.deepEqual([w.partesTarea(T0 + 3000).texto, w.partesTarea(T0 + 3000).color], ['Mesa: síntesis', null]);
+    // mesa de 5 (inválida): sin lista
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-6', titulo: 'x', especialistas: ['a', 'b', 'c', 'd', 'e']}), undefined, T0 + 4000);
+    assert.equal(w.tareas.get('k-6').esps, undefined);
+    // tarea.listar real (estado «ejecutando», especialista) al conectar
+    const c = w.comandoTareas();
+    w.mensaje({v: 1, tipo: 'resp', nombre: 'tarea.listar', ref: c.id, datos: {en_curso: [{tarea_id: 'k-7', titulo: 'Investigador: precios', tipo: 'agente',
+        estado: 'ejecutando', inicio_ts: T0 / 1000 - 20, especialista: 'investigador'}], recientes: []}}, undefined, T0);
+    assert.equal(w.partesTarea(T0).texto, 'Investigador · precios · trabajando');
+    // un backend sin equipo.listar responde error: ni aviso ni cambio
+    const c2 = w.comandoEquipo();
+    assert.equal(w.mensaje({v: 1, tipo: 'error', nombre: 'equipo.listar', ref: c2.id, datos: {codigo: 'desconocido', mensaje: 'x'}}, undefined, T0), false);
+    assert.equal(w.aviso, null);
+    assert.ok(idEspecialistaOk('ing-qa') && !idEspecialistaOk('Ing') && !idEspecialistaOk('../x'));
+    assert.equal(nombreDeId('ing-seguridad'), 'Ing seguridad');
+});
+
+test('v1.13: aviso de fin con el nombre del especialista o de la mesa', () => {
+    const w = conEquipo(new ModeloWidget());
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-1', titulo: 'Investigador: x', especialista: 'investigador'}), undefined, T0);
+    w.mensaje(evento('tarea.fin', {tarea_id: 'k-1', resultado: 'ok', resumen: 'x'}), undefined, T0);
+    assert.equal(w.tareaFin.texto, '✓ Investigador respondió');
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-2', titulo: 'Marketing: x', especialista: 'marketing'}), undefined, T0);
+    w.mensaje(evento('tarea.fin', {tarea_id: 'k-2', resultado: 'error', resumen: 'x'}), undefined, T0);
+    assert.equal(w.tareaFin.texto, '✕ Marketing no pudo responder');
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-3', titulo: 'Mesa: x', via: 'mesa_especialistas', especialistas: ['marketing', 'investigador']}), undefined, T0);
+    w.mensaje(evento('tarea.fin', {tarea_id: 'k-3', resultado: 'ok', resumen: 'x'}), undefined, T0);
+    assert.equal(w.tareaFin.texto, '✓ La mesa terminó: síntesis lista');
+    w.mensaje(evento('tarea.inicio', {tarea_id: 'k-4', titulo: 'Ordenar descargas'}), undefined, T0);
+    w.mensaje(evento('tarea.fin', {tarea_id: 'k-4', resultado: 'ok', resumen: 'x'}), undefined, T0);
+    assert.equal(w.tareaFin.texto, '✓ Tarea lista: Ordenar descargas');
+});

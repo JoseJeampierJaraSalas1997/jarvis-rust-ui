@@ -6,13 +6,15 @@
 //! elementos de `en_curso` (para pintar el progreso en la burbuja del turno que lanzó la tarea), `inicio_ts` (cronómetro),
 //! `transcurrido_s`, `estado` (`en_curso`|`en_cola`), `duracion_s`, `fin_ts`. Sin ellos la UI sigue funcionando.
 use super::{d_opt_txt, d_txt, d_txt_lleno};
+use super::v113::{d_opt_especialista, d_opt_especialistas, d_opt_via, poner_equipo};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 /// Resultados de `tarea.fin` (contrato §v1.12).
 pub const RESULTADOS_TAREA: &[&str] = &["ok", "error", "cancelada", "tiempo_agotado"];
-/// Estado de una tarea de `en_curso` (aditivo: la cola es de ≤ 3; la que espera turno va `en_cola`).
-pub const ESTADOS_TAREA: &[&str] = &["en_curso", "en_cola"];
+/// Estado de una tarea de `en_curso` (aditivo: la cola es de ≤ 3; la que espera turno va `en_cola`). El backend real (`tarea_info`)
+/// manda `ejecutando`, que la UI trata como `en_curso`.
+pub const ESTADOS_TAREA: &[&str] = &["en_curso", "en_cola", "ejecutando"];
 const MAX_ID: usize = 100;
 const MAX_TITULO: usize = 300;
 const MAX_FASE: usize = 80;
@@ -23,9 +25,9 @@ const MAX_RESUMEN: usize = 4000;
 pub const MAX_TEXTO_COMPLETO: usize = 1_000_000;
 const MAX_LISTA: usize = 50;
 
-/// Id de tarea (`k-<hex>` en el backend; aquí basta con un id corto sin espacios ni caracteres de control).
+/// Id de tarea (`k-<hex>` en el backend; aquí basta con un id corto de letras, cifras, `-` y `_`: nada de rutas como `../k-1`).
 pub fn id_tarea_ok(s: &str) -> bool {
-    !s.is_empty() && s.chars().count() <= MAX_ID && s.chars().all(|c| !c.is_control() && !c.is_whitespace())
+    !s.is_empty() && s.chars().count() <= MAX_ID && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 fn d_id(d: &Value, k: &str, c: &str) -> Result<String, String> {
     let v = d_txt_lleno(d, k, c, MAX_ID)?.trim();
@@ -67,12 +69,16 @@ fn titulo(d: &Value, c: &str) -> Result<String, String> {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InicioTarea { pub tarea_id: String, pub titulo: String, pub tipo: String,
-                         pub turno_id: Option<String>, pub inicio_ts: Option<f64> }
+                         pub turno_id: Option<String>, pub inicio_ts: Option<f64>,
+                         /// v1.13: vía (`consultar_especialista`, `mesa_especialistas`…), especialista y mesa
+                         pub via: Option<String>, pub especialista: Option<String>, pub especialistas: Option<Vec<String>> }
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ProgresoTarea { pub tarea_id: String, pub fase: String, pub herramienta: Option<String>, pub detalle: Option<String> }
+pub struct ProgresoTarea { pub tarea_id: String, pub fase: String, pub herramienta: Option<String>, pub detalle: Option<String>,
+                           /// v1.13: en la mesa, el que habla ahora
+                           pub especialista: Option<String>, pub especialistas: Option<Vec<String>> }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FinTarea { pub tarea_id: String, pub resultado: String, pub resumen: String, pub texto_completo: Option<String>,
-                      pub duracion_s: Option<f64> }
+                      pub duracion_s: Option<f64>, pub especialista: Option<String>, pub especialistas: Option<Vec<String>> }
 
 /// Eventos `tarea.*` (contrato app-v1 §v1.12).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -108,11 +114,14 @@ impl TareaEv {
         if !d.is_object() { return Err(format!("{c} con datos no objeto")); }
         Ok(Some(match nombre {
             "tarea.inicio" => TareaEv::Inicio(InicioTarea { tarea_id: d_id(d, "tarea_id", c)?, titulo: titulo(d, c)?, tipo: d_tipo(d, c)?,
-                turno_id: d_opt_id(d, "turno_id", c)?, inicio_ts: d_opt_pos(d, "inicio_ts", c)? }),
+                turno_id: d_opt_id(d, "turno_id", c)?, inicio_ts: d_opt_pos(d, "inicio_ts", c)?,
+                via: d_opt_via(d, c)?, especialista: d_opt_especialista(d, c)?, especialistas: d_opt_especialistas(d, c)? }),
             "tarea.progreso" => TareaEv::Progreso(ProgresoTarea { tarea_id: d_id(d, "tarea_id", c)?, fase: fase(d, c)?,
-                herramienta: d_linea(d, "herramienta", c, MAX_HERR)?, detalle: d_linea(d, "detalle", c, MAX_DETALLE)? }),
+                herramienta: d_linea(d, "herramienta", c, MAX_HERR)?, detalle: d_linea(d, "detalle", c, MAX_DETALLE)?,
+                especialista: d_opt_especialista(d, c)?, especialistas: d_opt_especialistas(d, c)? }),
             "tarea.fin" => TareaEv::Fin(FinTarea { tarea_id: d_id(d, "tarea_id", c)?, resultado: resultado(d, c)?, resumen: resumen(d, c)?,
-                texto_completo: texto_completo(d, c)?, duracion_s: d_opt_pos(d, "duracion_s", c)? }),
+                texto_completo: texto_completo(d, c)?, duracion_s: d_opt_pos(d, "duracion_s", c)?,
+                especialista: d_opt_especialista(d, c)?, especialistas: d_opt_especialistas(d, c)? }),
             _ => return Ok(None),
         }))
     }
@@ -140,7 +149,7 @@ fn en_curso(x: &Value, c: &str) -> Result<Value, String> {
     o.insert("titulo".into(), titulo(x, c)?.into());
     o.insert("tipo".into(), d_tipo(x, c)?.into());
     let estado = match d_opt_txt(x, "estado", c)?.map(str::trim) {
-        None | Some("") => "en_curso".to_string(),
+        None | Some("") | Some("ejecutando") => "en_curso".to_string(),
         Some(e) if ESTADOS_TAREA.contains(&e) => e.to_string(),
         Some(e) => return Err(format!("{c} estado inválido {e}")),
     };
@@ -152,6 +161,8 @@ fn en_curso(x: &Value, c: &str) -> Result<Value, String> {
     poner(&mut o, "turno_id", d_opt_id(x, "turno_id", c)?);
     poner(&mut o, "inicio_ts", d_opt_pos(x, "inicio_ts", c)?);
     poner(&mut o, "transcurrido_s", d_opt_pos(x, "transcurrido_s", c)?);
+    poner(&mut o, "creada_ts", d_opt_pos(x, "creada_ts", c)?);
+    poner_equipo(&mut o, x, c)?;   // v1.13
     Ok(Value::Object(o))
 }
 fn reciente(x: &Value, c: &str) -> Result<Value, String> {
@@ -160,10 +171,16 @@ fn reciente(x: &Value, c: &str) -> Result<Value, String> {
     o.insert("tarea_id".into(), d_id(x, "tarea_id", c)?.into());
     o.insert("titulo".into(), titulo(x, c)?.into());
     o.insert("tipo".into(), d_tipo(x, c)?.into());
-    o.insert("resultado".into(), resultado(x, c)?.into());
+    // el backend real (`tarea_info`) manda el resultado en `estado` (ok|error|cancelada|tiempo_agotado)
+    let r = if x.get("resultado").is_some_and(|v| !v.is_null()) { resultado(x, c)? } else {
+        let e = d_txt(x, "estado", c)?.trim();
+        if !RESULTADOS_TAREA.contains(&e) { return Err(format!("{c} estado inválido {e}")); }
+        e.to_string() };
+    o.insert("resultado".into(), r.into());
     o.insert("resumen".into(), match x.get("resumen") { None | Some(Value::Null) => String::new(), Some(_) => resumen(x, c)? }.into());
     poner(&mut o, "texto_completo", texto_completo(x, c)?);
     for k in ["inicio_ts", "fin_ts", "duracion_s"] { poner(&mut o, k, d_opt_pos(x, k, c)?); }
+    poner_equipo(&mut o, x, c)?;   // v1.13
     Ok(Value::Object(o))
 }
 /// `tarea.listar` → `{en_curso: […], recientes: […]}`. Una lista ausente es vacía; los elementos mal formados se descartan (como
@@ -218,13 +235,13 @@ mod tests {
         let p = |n: &str, d: Value| { let s = parse_linea(&ev(n, d)).unwrap(); TareaEv::desde(&s).unwrap() };
         assert_eq!(p("tarea.inicio", json!({"tarea_id":"k-3fa9","titulo":"  Investigar   precios de GPUs ","tipo":"agente"})),
                    TareaEv::Inicio(InicioTarea { tarea_id: "k-3fa9".into(), titulo: "Investigar precios de GPUs".into(), tipo: "agente".into(),
-                                                 turno_id: None, inicio_ts: None }));
+                                                 turno_id: None, inicio_ts: None, via: None, especialista: None, especialistas: None }));
         // aditivos: turno_id e inicio_ts; sin tipo → agente; sin título → «Tarea»
         let TareaEv::Inicio(i) = p("tarea.inicio", json!({"tarea_id":"k-1","turno_id":"t-4","inicio_ts":1760390000.5})) else { panic!() };
         assert_eq!((i.titulo.as_str(), i.tipo.as_str(), i.turno_id.as_deref(), i.inicio_ts), ("Tarea", "agente", Some("t-4"), Some(1760390000.5)));
         assert_eq!(p("tarea.progreso", json!({"tarea_id":"k-1","fase":"herramienta","herramienta":"web_search","detalle":"buscando: rtx"})),
                    TareaEv::Progreso(ProgresoTarea { tarea_id: "k-1".into(), fase: "herramienta".into(), herramienta: Some("web_search".into()),
-                                                     detalle: Some("buscando: rtx".into()) }));
+                                                     detalle: Some("buscando: rtx".into()), especialista: None, especialistas: None }));
         let TareaEv::Progreso(g) = p("tarea.progreso", json!({"tarea_id":"k-1","fase":"pensando","herramienta":null,"detalle":""})) else { panic!() };
         assert_eq!((g.herramienta, g.detalle), (None, None));
         for r in RESULTADOS_TAREA {
