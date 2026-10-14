@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -32,6 +32,9 @@ pub use v115::*;
 /// v1.16: galería multimedia y pantalla flotante holográfica (contrato app-v1 §v1.16).
 pub mod v116;
 pub use v116::*;
+/// v1.17: control total (tarjetas web/escritorio, «usando tu PC», Parar), una sola instancia y «Volver a encender Jarvis».
+pub mod v117;
+pub use v117::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -1320,8 +1323,11 @@ pub struct Conexion {
     pendientes: Mutex<HashMap<String, mpsc::Sender<Respuesta>>>,
     contador: AtomicU64,
     listo: AtomicBool,
+    /// v1.17: intentos de conexión fallidos seguidos (0 al conectar); con `FALLOS_APAGADO` la app dice «Jarvis está apagado».
+    fallos: AtomicU32,
 }
 impl Conexion {
+    pub fn fallos(&self) -> u32 { self.fallos.load(Ordering::SeqCst) }
     pub fn new() -> Self { Self::default() }
     /// Nueva conexión: guarda el escritor (aún sin `hola` respondido).
     pub fn abrir(&self, escritor: Option<UnixStream>) {
@@ -1475,6 +1481,7 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, con: Arc<Conexion>, mut 
         match UnixStream::connect(&ruta) {
             Ok(mut st) => {
                 espera = Duration::from_millis(250);
+                con.fallos.store(0, Ordering::SeqCst);
                 log(format!("conectado a {}", ruta.display()));
                 let _ = st.write_all((cmd_hola() + "\n").as_bytes());
                 con.abrir(st.try_clone().ok());
@@ -1505,7 +1512,12 @@ pub fn cliente_bus<F: FnMut(Sobre, u64)>(ruta: PathBuf, con: Arc<Conexion>, mut 
                 log("desconectado".into());
                 avisar(false, &mut on_con);
             }
-            Err(e) => { log(format!("sin bus ({e}); reintento en {:?}", espera)); avisar(false, &mut on_con); }
+            Err(e) => {
+                let n = con.fallos.fetch_add(1, Ordering::SeqCst) + 1;
+                // sin ruido: el primero y luego cada 12 (con 5 s entre intentos, ~1 por minuto)
+                if n == 1 || n % 12 == 0 { log(format!("sin bus ({e}); intento {n}, reintento en {:?}", espera)); }
+                avisar(false, &mut on_con);
+            }
         }
         std::thread::sleep(espera);
         espera = (espera * 2).min(Duration::from_secs(5));

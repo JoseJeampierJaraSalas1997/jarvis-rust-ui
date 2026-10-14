@@ -300,6 +300,38 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 - Límites en GNOME Wayland: ver `ui-overlay-gnome/README.md` § v1.16 (siempre encima, stick y posición los pone la extensión; sin ella la
   ventana es una normal más).
 
+### v1.17 — control total, orbe vivo, una sola instancia y «Volver a encender Jarvis»
+- **Tarjetas de OK de la web y del escritorio** (`ejecutor.solicitud` con `origen:"web"|"escritorio"`, misma tarjeta que v1.14 en
+  `ejecutor.js`): «WEB · NECESITA TU OK» (azul) / «ESCRITORIO · NECESITA TU OK» (violeta), icono según la acción (enviar, cerrar, pagar,
+  borrar, descargar, aceptar, ajuste, clic), el texto de la acción en grande (`comando`: «Enviar el formulario en aybarsac.com»), el destino
+  (`destino`, o `carpeta` si falta), quién lo pidió (`pedido_por` / especialista) y la captura si llega un `medio_id` (aditivo, propuesto: el
+  backend aún no lo manda). Permitir / Rechazar → `ejecutor.responder` como siempre; plegada: «Permitiste: … · destino».
+- **Acciones libres** (`ejecutor.accion` tipo `web|chrome|escritorio|documento`) → «▸ Abrí Chrome con tu perfil aybarsac.com», «▸ Hice
+  clic en "Reportes"» (color por tipo). Los pasos de «usar la computadora» (`paso`/`pasos_max`) van en **una** línea que se actualiza
+  («▸ Paso 3/25 · clic en «Guardar»», «ver N pasos»).
+- **«Jarvis está usando tu PC / tu Chrome»** (`control.js`, `#usando`): se deduce de esas acciones (un paso lo mantiene 45 s, el último 4 s,
+  una acción suelta 12 s, abrir Chrome 8 s) y de las tarjetas web/escritorio pendientes. «Parar» → `pc.cancelar {}` → `{cancelado}`.
+  También en la pantalla flotante (franja con «PARAR» en el panel; insignia y arco ámbar en el orbe).
+- **Orbe vivo** (`orbe.js`, ventana `holo` en modo mini, canvas 2D): reposo respira; escuchando con anillo al nivel del micrófono
+  (`palabra.grabacion.nivel` si llega; si no, pulso) y ondas; pensando con partículas en órbita; hablando con el contorno hecho de la
+  envolvente `tts.envelope`; error ámbar; apagado gris con el símbolo de encendido; pausado tenue. 30 fps vivo, 10–20 atenuado, 0 con
+  «reducir animaciones» (un fotograma por cambio de estado; el nivel y la voz a 4 fps). Insignias: aprobaciones pendientes, procesos
+  corriendo, manos libres, usando tu PC. Al pasar el ratón: la última frase de Jarvis (dentro del orbe y como tooltip). **Clic** → panel;
+  **mantener pulsado** (550 ms) → `escucha.ptt` hasta soltar; botón del micrófono → PTT; **doble clic** (o tecla «o») → la app principal;
+  arrastrar → mover. **Cambio respecto a v1.16**: el orbe atenuado ya no deja pasar los clics (con la región de entrada vacía no se podía
+  pulsar ni despertar: parte del «no tiene funcionalidad»); se queda al 60 % de opacidad. `estadoVisual({orbeFantasma:true})` lo recupera.
+- **Cerrar y reabrir**: cerrar la ventana principal oculta la `holo` y termina la app (antes la `holo` mantenía vivo el proceso).
+  **Una sola instancia** (`src-tauri/src/instancia.rs`, sin `tauri-plugin-single-instance`, que no está offline): socket
+  `$XDG_RUNTIME_DIR/jarvis/ui.sock` (0600, `SO_PEERCRED` mismo UID, toma bajo `flock` de `ui.lock`); una segunda instancia manda `mostrar`,
+  la primera muestra/des-minimiza/enfoca su ventana y la segunda sale con 0. Al arrancar se cierra el descriptor heredado del candado del
+  lanzador (`…/jarvis-app.lock`): con él abierto, relanzar desde el menú salía en silencio (`flock -n 9 || exit 0`). Solo en modo bus (los
+  simuladores de medida pueden ir en paralelo).
+- **Backend caído** (`encender.js`, `#apagado`): sin conexión y ≥ 3 reintentos fallidos (`estado_backend`) → «Jarvis está apagado» con
+  **«Volver a encender Jarvis»**. SOLO al pulsarlo (un clic sintético no vale; nunca automático; ≥ 15 s entre dos) el núcleo
+  (`encender_jarvis`) ejecuta el lanzador con `--solo-backend`, desacoplado (grupo propio, sin E/S). «Encendiendo… N s» → al reconectar
+  «Jarvis está de vuelta»; a los 2 min sin conexión, «aún no responde» y reintentar. Sin sudo, sin tocar otros servicios. El orbe se pone
+  gris y su panel lleva a la app (no enciende desde la `holo`).
+
 ## Variables
 | Variable | Efecto |
 |---|---|
@@ -313,6 +345,9 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 `sintetico`, `confirmar`, `cancelar`, `fin`, `ver`), `!est:<acción>` (`solicitud`, `confirmar`, `cancelar`, `progreso`, `mitad`, `pausado`, `pausar`,
 `reanudar`, `detener`, `detener-si`, `fin`) y `!aten` (espera a que se haya atendido un `atencion.requerida`). `!sis:confirmar`, `!est:confirmar` y
 `!preg:opcion` equivalen al clic del usuario y solo existen con esta variable; v1.10: `!est:carpetas|marcar:i|todas|ninguna|abrirexcl|ver|bloqueada` y `!flu:<acción>[:arg]` (`panel`, `cerrarpanel`, `lista`, `ver:i`, `borrar:i`, `borrar-si`, `ejecutar:i`, `borrador`, `verborrador`, `editar[:t]`, `confirmarpaso:i`, `sintetico`, `guardar`, `descartar`, `guardado`, `progreso`, `paso:n`, `esperando`, `detener`, `detener-si`, `fin`); `!flu:guardar` y `!flu:borrar-si` equivalen al clic y solo existen con esta variable; v1.12: `!tar:<acción>[:arg]` (`panel`, `cerrarpanel`, `curso[:n]`, `cola`, `herramienta[:h]`, `fase:f`, `fin[:resultado]`, `nfin:n`, `cancelar[:i]`, `cancelar-no`, `cancelar-si`, `ver[:i]`, `verburbuja`, `burbuja`) y `!pedido` (consulta `pedido_panel`); v1.13: `!tar:habla:id|sintesis`, `!equ:<acción>[:arg]` (`panel`, `cerrarpanel`, `cargado[:n]`, `estado:id,est`, `preguntar:id`, `mesa`, `elegir:id`, `pedido:<t>`, `convocar`, `escribir:<t>`, `ac[:n]`, `tecla:<key>`, `caja:<t>`, `vaciar`) y `!ventana:sinfoco|foco` (simula el foco: el shell headless no tiene teclado) |
+| `JARVIS_UI_LANZADOR` | v1.17: lanzador de «Volver a encender Jarvis» (pruebas: uno falso). Por defecto `~/jarvis-personal/wt-app/scripts/jarvis-app` |
+| `JARVIS_UI_REDUCIR_ANIMACIONES=1` | v1.17: fuerza «reducir animaciones» (además de prefers-reduced-motion) |
+| `JARVIS_UI_INSTANCIA_SOCK` | v1.17: socket de instancia única (por defecto `$XDG_RUNTIME_DIR/jarvis/ui.sock`) |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
@@ -482,5 +517,13 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   fechas, arco, teclado, aparición automática, atenuado/clic a través, onda, procesos. Capturas: `GUION=capturas_v116.py
   tests/capturas-anidadas.sh DIR v116` (galería, visor, video, filtros, voz, ventana holo completa/orbe/atenuada/oculta, siempre encima
   comprobado con Shell.Eval en mutter; segunda pasada sin backend v1.16).
+- **v1.17**: `cargo test` (`v117::tests` con los fixtures reales de `wt-control` —o `JARVIS_FIXTURES`—: tarjetas web/escritorio, pasos,
+  `pc.cancelar`, `web.clientes`, `escritorio.estado`, instancia y encender; `v114::tests` acepta los nuevos orígenes y tipos);
+  `node tests/v117.test.mjs` (control, encender, orbe, iconos/títulos/pasos de las tarjetas); `python3 tests/bus_falso.py --probar` incluye
+  `probar_v117` y `probar_caida` (`--caer-tras S`: el backend se cae solo); bus falso: `--sin-v117`, `--escala-pc F`, `--caer-tras S`.
+  Capturas: `GUION=capturas_v117.py tests/capturas-anidadas.sh DIR v117` (control total, orbe en cada estado, backend caído con lanzador
+  FALSO, segunda instancia, cerrar la principal, reducir animaciones). Autotest: `!pc:activo:1|0|que:pc|chrome|paso:n|parar|detenido`,
+  `!apagado:visible|sintetico|encender|encendiendo|conectado` (corren sin bus), `!inst:ocultar`, `!inst:visible:0|1`, `!eje:origen:web|
+  grupo:n|verpasos`, `!holo:estado:<e>|vis:<v>|nivel:x|hover:1|frase:t|ins:a,b|largo|doble|clic1|mic|usando:1|parar|fps`.
 - `node tests/reunion.test.mjs`: tipos y prioridades de consejo, cronómetro, marcas de tiempo, aviso de fuentes, resumen del acta y
   orden/duplicados de consejos. `node tests/md.test.mjs` cubre también las listas de tareas.

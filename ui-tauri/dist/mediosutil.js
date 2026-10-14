@@ -95,10 +95,12 @@ export function debeAparecer({continua, auto, visible, cerradaEnTurno}, evento) 
   if (visible || !continua || !auto || cerradaEnTurno) return false;
   return ['turno.inicio', 'turno.oracion', 'turno.respuesta', 'medios.mostrar'].includes(evento);
 }
-/** Estado visual de la ventana holo: atenuada a los 20 s sin actividad; clic a través solo atenuada en modo orbe. */
-export function estadoVisual({modo, ultActividad, ahora, hover = false, fijada = false}) {
+/** Estado visual de la ventana holo: atenuada a los 20 s sin actividad. v1.17: el orbe atenuado ya NO deja pasar los clics por defecto
+ * (Jeampier: «no tiene funcionalidad»; con la región de entrada vacía no se podía pulsar ni despertar al pasar el ratón). Solo con
+ * `orbeFantasma` (preferencia futura) vuelve el clic a través de v1.16. */
+export function estadoVisual({modo, ultActividad, ahora, hover = false, fijada = false, orbeFantasma = false}) {
   const atenuada = !hover && !fijada && ahora - ultActividad >= ATENUAR_MS;
-  return {atenuada, clicATraves: atenuada && modo === 'mini'};
+  return {atenuada, clicATraves: atenuada && modo === 'mini' && orbeFantasma};
 }
 /** Eventos del bus que cuentan como actividad para la pantalla flotante. */
 export const ACTIVIDAD_HOLO = ['turno.inicio', 'turno.transcripcion', 'turno.oracion', 'turno.respuesta', 'turno.agente', 'medios.mostrar',

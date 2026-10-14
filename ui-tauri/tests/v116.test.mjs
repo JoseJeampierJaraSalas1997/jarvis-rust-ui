@@ -72,7 +72,8 @@ assert.equal(debeAparecer({...base, cerradaEnTurno: true}, 'turno.oracion'), fal
 assert.equal(ATENUAR_MS, 20000);
 assert.deepEqual(estadoVisual({modo: 'completo', ultActividad: 0, ahora: 19999}), {atenuada: false, clicATraves: false});
 assert.deepEqual(estadoVisual({modo: 'completo', ultActividad: 0, ahora: 20000}), {atenuada: true, clicATraves: false}, 'completo: atenuada pero recibe clics');
-assert.deepEqual(estadoVisual({modo: 'mini', ultActividad: 0, ahora: 20000}), {atenuada: true, clicATraves: true}, 'orbe atenuado: clic a través');
+assert.deepEqual(estadoVisual({modo: 'mini', ultActividad: 0, ahora: 20000}), {atenuada: true, clicATraves: false}, 'v1.17: el orbe atenuado sigue recibiendo clics');
+assert.deepEqual(estadoVisual({modo: 'mini', ultActividad: 0, ahora: 20000, orbeFantasma: true}), {atenuada: true, clicATraves: true}, 'orbe fantasma: clic a través (v1.16)');
 assert.deepEqual(estadoVisual({modo: 'mini', ultActividad: 0, ahora: 60000, hover: true}), {atenuada: false, clicATraves: false});
 assert.ok(ACTIVIDAD_HOLO.includes('turno.oracion') && !ACTIVIDAD_HOLO.includes('tts.envelope'));
 const b = barrasOnda([0.1, 0.5, 0.9], 8);

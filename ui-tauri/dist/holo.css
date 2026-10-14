@@ -9,6 +9,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:2px solid var(--a1);outline-offset:2px}
 #holo{position:fixed;inset:0;transition:opacity .9s ease}
 #holo.atenuada{opacity:.32}
+#holo[data-modo=mini].atenuada{opacity:.6}   /* v1.17: el orbe atenuado sigue visible y pulsable */
 #holo.atenuada:hover{opacity:1;transition-duration:.2s}
 
 /* ---------- modo completo ---------- */
@@ -70,10 +71,37 @@ button{font:inherit;color:inherit;cursor:pointer}
 .h-grip{position:absolute;right:2px;bottom:2px;width:16px;height:16px;cursor:nwse-resize;z-index:6;
  background:linear-gradient(135deg,transparent 50%,var(--line2) 50% 58%,transparent 58% 70%,var(--line2) 70% 78%,transparent 78%)}
 
-/* ---------- modo mini (orbe) ---------- */
-#h-orbe{display:none;position:absolute;inset:6px;border:0;padding:0;border-radius:50%;background:transparent;cursor:pointer}
-#holo[data-modo=mini] #h-orbe{display:block}
+/* ---------- modo mini (orbe vivo, v1.17) ---------- */
+#h-orbe-w{display:none;position:absolute;inset:6px}
+#holo[data-modo=mini] #h-orbe-w{display:block}
+#h-orbe{position:absolute;inset:0;border:0;padding:0;border-radius:50%;background:transparent;cursor:pointer;touch-action:none}
 #h-orbe canvas{width:100%;height:100%;display:block}
-@media (prefers-reduced-motion: reduce){.h-anillo,.h-orbe-mini,.h-conf-p,.h-proc i{animation:none!important}.h-blq{animation:none}}
+#h-orbe:focus-visible{outline-offset:-4px}
+#h-ins{position:absolute;inset:0;pointer-events:none}
+.h-in{position:absolute;min-width:20px;height:20px;padding:0 5px;display:grid;place-items:center;border-radius:999px;font:700 11px var(--mono);
+ border:1.5px solid rgba(0,0,0,.6);box-shadow:0 0 8px rgba(0,0,0,.6)}
+.h-in svg{width:12px;height:12px}
+.h-in[data-k=conf]{top:2px;right:2px;background:#FFB547;color:#2a1700}
+.h-in[data-k=proc]{top:2px;left:2px;background:var(--a2);color:#002018}
+.h-in[data-k=manos]{bottom:2px;left:2px;background:#0b2533;color:var(--a1);border-color:var(--a1)}
+.h-in[data-k=pc]{bottom:2px;right:2px;background:#2a1d02;color:#FFC24A;border-color:#FFC24A}
+#h-frase{position:absolute;left:4px;right:4px;top:50%;transform:translateY(-50%);margin:0;padding:6px 7px;border-radius:10px;pointer-events:none;
+ background:rgba(2,10,18,.88);border:1px solid var(--line2);font-size:10.5px;line-height:1.3;color:var(--tx);text-align:center;
+ display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;box-shadow:0 0 12px rgba(0,0,0,.6)}
+#h-mic{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:28px;height:28px;display:grid;place-items:center;border-radius:50%;
+ border:1px solid var(--a2);background:rgba(0,30,26,.9);color:var(--a2);opacity:0;transition:opacity .15s;box-shadow:0 0 10px rgba(0,229,176,.4)}
+#h-mic svg{width:14px;height:14px}
+#h-orbe-w:hover #h-mic,#h-mic:focus-visible,#h-mic[aria-pressed=true]{opacity:1}
+#h-mic[aria-pressed=true]{background:var(--a2);color:#002018}
+/* «usando tu PC» en el panel completo */
+#h-usando{display:flex;align-items:center;gap:8px;margin:8px 10px 0;padding:6px 6px 6px 10px;border:1px solid rgba(255,194,74,.7);border-radius:9px;
+ background:rgba(40,28,4,.85);color:#FFE7B0;font-size:12.5px;position:relative;z-index:5;flex:none}
+#h-usando .hu-p{width:9px;height:9px;border-radius:50%;background:#FFC24A;box-shadow:0 0 10px #FFC24A;animation:late 1.2s infinite;flex:none}
+#h-usando .hu-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#h-parar{background:#B92D3D;border-color:#FF5A6A;color:#fff}
+.h-anillo.off{border-color:#7f8b92;border-right-color:transparent;animation:none;box-shadow:none}
+#h-apagado b{color:var(--err)}
+#h-encender{margin-top:6px;height:28px;padding:0 12px}
+@media (prefers-reduced-motion: reduce){.h-anillo,.h-orbe-mini,.h-conf-p,.h-proc i,#h-usando .hu-p{animation:none!important}.h-blq{animation:none}#h-mic{transition:none}}
 .h-foco{animation:foco 1.4s ease-out}
 @keyframes foco{0%{box-shadow:0 0 0 2px var(--a1),0 0 26px var(--a1)}100%{box-shadow:none}}

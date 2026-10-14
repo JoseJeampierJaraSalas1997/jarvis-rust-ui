@@ -1,0 +1,78 @@
+/* v1.17 — control total: tarjetas de OK de la web (azul Chrome) y del escritorio (violeta), indicador «Jarvis está usando tu PC / tu
+   Chrome» con «Parar», acciones libres de web/escritorio en el chat y «Jarvis está apagado» con «Volver a encender Jarvis». */
+:root{--wb:#5AA8FF;--wb2:rgba(90,168,255,.6);--es:#B48CFF;--es2:rgba(180,140,255,.6);--us:#FFC24A}
+
+/* ---------- tarjetas web / escritorio (reutilizan la de v1.14) ---------- */
+.xcard[data-origen=web]{border-color:var(--wb2);background:linear-gradient(rgba(90,168,255,.12),transparent 45%),var(--panel2);box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 22px rgba(90,168,255,.22)}
+.xcard[data-origen=web]::before{border-color:var(--wb)}.xcard[data-origen=web] .dc-h{color:var(--wb)}
+.xcard[data-origen=escritorio]{border-color:var(--es2);background:linear-gradient(rgba(180,140,255,.12),transparent 45%),var(--panel2);box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 22px rgba(180,140,255,.2)}
+.xcard[data-origen=escritorio]::before{border-color:var(--es)}.xcard[data-origen=escritorio] .dc-h{color:var(--es)}
+.xcard[data-origen=web][data-e=pendiente],.xcard[data-origen=escritorio][data-e=pendiente]{animation:entra .2s ease-out}
+/* la acción, en grande y legible (no es un comando de terminal) */
+.xc-acc{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:#060B12}
+.xc-acc .xa-ico{width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:9px;background:rgba(255,194,74,.13);color:var(--us);border:1px solid rgba(255,194,74,.45)}
+.xc-acc .xa-ico svg{width:20px;height:20px}
+.xc-acc .xa-t{flex:1;min-width:0;font-size:15.5px;font-weight:700;line-height:1.35;color:#fff;overflow-wrap:anywhere}
+.xc-dest{display:flex;align-items:center;gap:7px;margin:-2px 0 0;min-width:0;font-size:13px}
+.xc-dest svg{width:14px;height:14px;flex:none}
+.xcard[data-origen=web] .xc-dest svg{color:var(--wb)}.xcard[data-origen=escritorio] .xc-dest svg{color:var(--es)}
+.xc-dest span:last-child{min-width:0;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xc-cap{margin:0;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#000;max-height:180px}
+.xc-cap img{display:block;width:100%;max-height:180px;object-fit:contain}
+.xc-cap figcaption{font:10.5px var(--mono);color:var(--tx2);padding:3px 8px;background:rgba(0,0,0,.6)}
+.xres.web code,.xres.esc code{font-family:var(--ui);font-size:12.5px;color:#fff}
+
+/* ---------- chat: «▸ Abrí Chrome con tu perfil aybarsac.com», «▸ Hice clic en "Reportes"» ---------- */
+.eacc[data-tipo=web],.eacc[data-tipo=chrome]{border-left-color:var(--wb2)}.eacc[data-tipo=web] .ea-m,.eacc[data-tipo=chrome] .ea-m{color:var(--wb)}
+.eacc[data-tipo=escritorio]{border-left-color:var(--es2)}.eacc[data-tipo=escritorio] .ea-m{color:var(--es)}
+.eacc[data-tipo=documento]{border-left-color:rgba(255,194,74,.5)}.eacc[data-tipo=documento] .ea-m{color:var(--us)}
+.eacc .ea-paso{flex:none;font:600 10.5px var(--mono);letter-spacing:.06em;color:var(--us);border:1px solid rgba(255,194,74,.45);border-radius:999px;padding:0 6px}
+.eacc .ea-mas{flex:none;border:0;background:none;color:var(--tx2);font:11px var(--mono);cursor:pointer;padding:0 2px;text-decoration:underline dotted}
+.eacc .ea-mas:hover{color:var(--tx)}
+.eacc.pasos{flex-wrap:wrap}
+.eacc ol{flex-basis:100%;margin:4px 0 2px;padding-left:22px;font-size:12px;color:var(--tx2)}
+.eacc ol li{margin:1px 0}
+
+/* ---------- indicador «Jarvis está usando tu PC / tu Chrome» ---------- */
+#usando{position:fixed;top:62px;left:calc((100vw - var(--pw) - 24px)/2);transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:12px;
+ max-width:min(640px,calc(100vw - var(--pw) - 64px));padding:8px 8px 8px 12px;border:1px solid rgba(255,194,74,.75);border-radius:12px;
+ background:linear-gradient(90deg,rgba(40,28,4,.95),rgba(12,14,22,.95));color:#FFE7B0;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 26px rgba(255,194,74,.25)}
+#usando[data-que=chrome]{border-color:var(--wb2);background:linear-gradient(90deg,rgba(6,22,44,.95),rgba(10,14,22,.95));color:#D6E9FF;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 26px rgba(90,168,255,.25)}
+#usando .us-ico{position:relative;width:30px;height:30px;flex:none;display:grid;place-items:center;border-radius:50%;border:1px solid currentColor}
+#usando .us-ico::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid currentColor;opacity:0;animation:usPulso 1.8s ease-out infinite}
+@keyframes usPulso{0%{opacity:.7;transform:scale(.8)}100%{opacity:0;transform:scale(1.25)}}
+#usando .us-ico svg{width:17px;height:17px}
+#usando .us-tx{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+#usando .us-t{font-weight:700;font-size:14px;letter-spacing:.02em;color:#fff}
+#usando .us-d{font-size:12.5px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#usando .us-p{flex:none;font:600 11px var(--mono);border:1px solid currentColor;border-radius:999px;padding:1px 7px;opacity:.9}
+#usando .us-parar{flex:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border:1px solid #FF5A6A;border-radius:8px;background:#B92D3D;color:#fff;font-weight:700;cursor:pointer}
+#usando .us-parar:hover:not(:disabled){background:#D83A4B}
+#usando .us-parar:disabled{opacity:.55;cursor:default}
+#usando .us-parar svg{width:13px;height:13px}
+#usando[data-e=msg]{border-color:var(--line2);color:var(--tx);background:var(--panel2)}
+#usando[data-e=msg] .us-ico::after{animation:none}
+
+/* ---------- «Jarvis está apagado» ---------- */
+#apagado{position:fixed;top:50%;left:calc((100vw - var(--pw) - 24px)/2);transform:translate(-50%,-50%);z-index:7;width:min(440px,calc(100vw - var(--pw) - 64px));
+ display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 26px 20px;text-align:center;border:1px solid rgba(232,184,74,.7);border-radius:14px;
+ background:radial-gradient(circle at 50% 0,rgba(232,184,74,.12),transparent 60%),rgba(6,10,16,.94);box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 40px rgba(232,184,74,.16)}
+#apagado .ap-orbe{width:64px;height:64px;display:grid;place-items:center;border-radius:50%;color:var(--err);border:2px solid rgba(232,184,74,.55);
+ background:radial-gradient(circle,rgba(232,184,74,.16),transparent 70%)}
+#apagado .ap-orbe svg{width:30px;height:30px}
+#apagado[data-f=encendiendo] .ap-orbe{color:var(--a1);border-color:var(--a1);animation:apLatido 1.6s ease-in-out infinite}
+@keyframes apLatido{50%{box-shadow:0 0 26px var(--a1)}}
+#apagado .ap-t{margin:4px 0 0;font:600 19px var(--ui);letter-spacing:.02em;color:#fff}
+#apagado .ap-d{margin:0;font-size:14px;line-height:1.5;color:var(--tx2)}
+#apagado .ap-acc{display:flex;align-items:center;gap:10px;margin-top:8px;min-height:46px}
+#apagado #ap-btn{height:46px;padding:0 20px;background:var(--a1);border-color:var(--a1);color:#02121A;font-weight:700;font-size:15px}
+#apagado #ap-btn:hover{background:#5BE6FF}
+#apagado #ap-btn svg{width:18px;height:18px}
+#apagado .ap-giro{width:22px;height:22px;border:3px solid var(--a1);border-right-color:transparent;border-radius:50%;animation:giro 1s linear infinite}
+#apagado .ap-msg{margin:0;font-size:12.5px;color:var(--tx2);min-height:1em}
+#apagado[data-f=error] .ap-msg{color:#FF8A95}
+#apagado.ap-resalte{animation:apResalte 1.4s ease-out}
+@keyframes apResalte{0%{box-shadow:0 0 0 3px var(--a1),0 0 40px var(--a1)}100%{box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 40px rgba(232,184,74,.16)}}
+body.sin-bus #apagado:not([hidden])~#panel{opacity:.6}
+
+@media (prefers-reduced-motion: reduce){#usando .us-ico::after,#apagado .ap-orbe,#apagado .ap-giro{animation:none!important}}

@@ -19,6 +19,9 @@
 // «Escúchalo» con `memoria.nodo.narrar`) y manos libres permanente (manos.js: botón en la cabecera, `conversacion.continua.*`).
 // v1.16: galería multimedia holográfica (medios.js + galeria3d.js: sección «Medios», medios.mostrar/ocultar) y pantalla flotante
 // (holoctl.js controla la ventana «holo» —holo.html/holo.js—: botón «Pantalla», holo.*, modo continuo de v1.15 + holo.auto).
+// v1.17: control total (ejecutor.js: tarjetas de OK de la web y del escritorio, acciones libres y pasos de «usar la computadora»;
+// control.js: «Jarvis está usando tu PC / tu Chrome» con «Parar» → pc.cancelar) y encender.js («Jarvis está apagado» → «Volver a
+// encender Jarvis», solo al pulsarlo). La app es de una sola instancia (relanzarla muestra esta ventana: evento «instancia»).
 import {iniciarEscena} from './escena.js';
 import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
@@ -40,12 +43,15 @@ import {iniciarNodo, ACTIVACIONES_SIN_USUARIO} from './nodo.js';
 import {iniciarManos} from './manos.js';
 import {iniciarMedios} from './medios.js';
 import {iniciarHoloCtl} from './holoctl.js';
+import {iniciarControl} from './control.js';
+import {iniciarEncender} from './encender.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
 const cfg = T ? await T.core.invoke('config') : {modo: 'bus', debug: false};
-const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// v1.17: «reducir animaciones» del sistema o JARVIS_UI_REDUCIR_ANIMACIONES=1 (forzarlo)
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches || !!cfg.reducir_animaciones;
 
 // ---------- estado ----------
 const ESTADOS = {
@@ -234,6 +240,12 @@ const VIAS = {
   mostrar_medios: {etq: 'Medios', ico: '<rect x="3.5" y="3" width="10" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 5.5v6.2c0 .7.5 1.3 1.3 1.3H11M5.2 9l2.2-2.4 1.6 1.6 1.3-1.2 1.6 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   holo_mostrar: {etq: 'Pantalla', ico: '<rect x="1.8" y="3.2" width="9" height="6.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6.2" y="7" width="8" height="6" rx="1" fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1.3"/>'},
   holo_ocultar: {etq: 'Quitar pantalla', ico: '<rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 6l5 4M10.5 6l-5 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  // v1.17: control total
+  abrir_chrome: {etq: 'Chrome', ico: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.7h5.6M6 9.2L3.3 4.4M10 9.2l-2.8 4.8" stroke="currentColor" stroke-width="1.2"/>'},
+  controlar_web: {etq: 'Web', ico: '<circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.2c-2.2 3-2.2 8.6 0 11.6M8 2.2c2.2 3 2.2 8.6 0 11.6" fill="none" stroke="currentColor" stroke-width="1.1"/>'},
+  usar_pc: {etq: 'Usar la PC', ico: '<rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.8h5M8 11v2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M7 5l3.6 2-1.6.4.9 1.8-.8.4-.9-1.8L7 9z" fill="currentColor"/>'},
+  documento_activo: {etq: 'Documento', ico: '<path d="M3.5 1.8h6l3 3v9.4h-9z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.5 1.8v3h3M5.5 8h5M5.5 10.5h5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>'},
+  diagnosticar: {etq: 'Diagnóstico', ico: '<circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L14 14M5 7h1.2l.8-1.6 1 3.2.8-1.6H9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'},
   flujo_editar: {etq: 'Editar flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
@@ -460,7 +472,6 @@ function setEstado(nuevo, motivo) {
 function setConexion(c) {
   conectado = c;
   document.body.classList.toggle('sin-bus', !c);
-  $('sinbus').hidden = c;
   const conn = $('conn');
   conn.className = 'chip ' + (c ? (cfg.modo === 'bus' ? 'ok' : 'sim') : 'no');
   conn.querySelector('span').textContent = c ? (cfg.modo === 'bus' ? 'Conectado' : 'Simulado') : 'Sin conexión';
@@ -468,7 +479,8 @@ function setConexion(c) {
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
     solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c);
-    ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); medios.conexion(c); holo.conexion?.(c); }
+    ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); medios.conexion(c); holo.conexion?.(c);
+    control.conexion(c); encender.conexion(c); }   // v1.17
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -478,11 +490,20 @@ function setConexion(c) {
 // Mi voz: «!voz» (abre el panel), «!enrolar» (Grabar mi voz), «!frase» (micrófono del enrolamiento; espera si
 // está analizando), «!activar:0|1», «!borrar» (pide confirmación), «!cerrarvoz», «!tecla:<key>» (keydown en el foco).
 const pasos = cfg.autotest ? cfg.autotest.split('|') : [];
+let sinBusPrueba = false;
 const capturaPorPasos = pasos.some((p) => p.startsWith('!captura'));
 async function autotest() {
   if (!pasos.length) return;
   const p = pasos[0];
-  if (!conectado) return setTimeout(autotest, 400);
+  // v1.17: «!apagado:<acción>» (visible, sintetico, encender, encendiendo, conectado) corre aunque no haya bus; tras el primero, también
+  // «!captura» y «!esperar» hasta «!apagado:conectado»
+  if (p.startsWith('!apagado:')) {
+    sinBusPrueba = p !== '!apagado:conectado';
+    const ms = encender.prueba(p.slice(9));
+    if (ms < 0) return setTimeout(autotest, 250);
+    pasos.shift(); return setTimeout(autotest, ms);
+  }
+  if (!conectado && !(sinBusPrueba && (p.startsWith('!captura') || p.startsWith('!esperar:') || p.startsWith('!holo:')))) return setTimeout(autotest, 400);
   if (p.startsWith('!esperar:')) { pasos.shift(); return setTimeout(autotest, Number(p.slice(9)) || 0); }
   if (p.startsWith('!captura')) { pasos.shift(); await T.core.invoke('captura', {sufijo: p.split(':')[1] || null}); return setTimeout(autotest, 400); }
   if (p === '!voz') { pasos.shift(); voz.abrir(); return setTimeout(autotest, 300); }
@@ -544,7 +565,15 @@ async function autotest() {
   // cerrarpanel, procesos:n, url, estado:i,e, consola:i, lineas:n, subir, detener:i, abrir:i, accion:n)
   // v1.15: «!nodo:<acción>[:arg]» (abrir:<id>|tipo=<t>, cargado, accion:narrar|preguntar|abrir|continuar, rel[:i], scroll[:fin|px],
   // voz:<fase>, esc, fuera, cerrado); «!man:<acción>[:arg]» (clic, estado:na|off|on|pausa, aviso:0|1, ok, olvidar)
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
+  // v1.17: «!pc:<acción>[:arg]» (control.js: activo:1|0, que:pc|chrome, paso:n, parar, detenido); «!inst:ocultar» oculta esta ventana
+  // (solo pruebas) e «!inst:visible:0|1» espera a que esté oculta / visible (la segunda instancia la vuelve a mostrar)
+  if (p === '!inst:ocultar') { pasos.shift(); try { await T.core.invoke('prueba_ocultar'); logUi && logUi('instancia: ventana principal oculta (prueba)'); } catch (e) { logUi && logUi(`prueba_ocultar error ${e}`); } return setTimeout(autotest, 800); }
+  if (p.startsWith('!inst:visible:')) {
+    const quiero = p.endsWith(':1'), vis = await ventanaTauri.isVisible().catch(() => null);
+    if (vis !== quiero) return setTimeout(autotest, 300);
+    pasos.shift(); logUi && logUi(`instancia: ventana principal visible=${vis}`); return setTimeout(autotest, 300);
+  }
+  for (const [pre, mod] of [['!pc:', control], ['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
     ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
@@ -665,10 +694,14 @@ equipo = iniciarEquipo({cmd, errorLegible, txt: $('txt'), autoAltura, tituloTare
 // ---------- v1.14: ejecutor (comandos peligrosos con confirmación, procesos y acciones libres) ----------
 const ejecutor = iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl: log, txt: $('txt'), especialista: (id) => equipo?.info(id),
   log: logUi, prueba: !!cfg.autotest});
+// ---------- v1.17: «Jarvis está usando tu PC / tu Chrome» y «Volver a encender Jarvis» ----------
+const control = iniciarControl({cmd, errorLegible, log: logUi, prueba: !!cfg.autotest});
+const encender = iniciarEncender({T, log: logUi, prueba: !!cfg.autotest,
+  alVolver: (lanzado) => aviso(lanzado ? 'Jarvis está de vuelta.' : 'Jarvis se conectó de nuevo.', 'info')});
 // ---------- v1.16: galería multimedia y pantalla flotante ----------
 const medios = iniciarMedios({cmd, errorLegible, rm: RM, log: logUi, prueba: !!cfg.autotest,
   alCambiar: (abierta) => { if (abierta && grafo.fijado()) grafo.soltar(); document.body.classList.toggle('medios-abierto', abierta); }});
-const holo = T ? iniciarHoloCtl({T, cmd, log: logUi, prueba: !!cfg.autotest, medios, atencion: (d) => atencion(d)})
+const holo = T ? iniciarHoloCtl({T, cmd, log: logUi, prueba: !!cfg.autotest, medios, atencion: (d) => atencion(d), encender: () => encender.resaltar()})
   : {evento() {}, conexion() {}, prueba: null};
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
 async function pedidoPanel() {
@@ -804,16 +837,18 @@ if (T) {
     else if (n.startsWith('reunion.')) reunion.evento(n, d);
     else if (n.startsWith('artefacto.')) artefactos.evento(n, d);
     else if (n === 'atencion.requerida') atencion(d);
-    else if (n === 'atencion.resuelta') { flujos.resuelta(d.ref_id); ejecutor.resuelta(d.ref_id); }   // v1.10 flujos; v1.14 la tarjeta del ejecutor se pliega
+    else if (n === 'atencion.resuelta') { flujos.resuelta(d.ref_id); ejecutor.resuelta(d.ref_id); control.resuelta(d.ref_id); }   // v1.10 flujos; v1.14 la tarjeta del ejecutor se pliega
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
     else if (n.startsWith('flujo.')) flujos.evento(n, d);
     else if (n.startsWith('tarea.')) tareas.evento(n, d);   // v1.12
-    else if (n.startsWith('ejecutor.')) ejecutor.evento(n, d);   // v1.14
+    else if (n.startsWith('ejecutor.')) { ejecutor.evento(n, d); control.evento(n, d); }   // v1.14; v1.17 «usando tu PC»
     // v1.16: galería (medios.*) y pantalla flotante (holo.*, modo continuo de v1.15)
     if (n.startsWith('medios.')) medios.evento(n, d);
     if (n.startsWith('holo.') || n.startsWith('turno.') || n === 'conversacion.continua.estado' || n === 'medios.mostrar') holo.evento(n, d);
   });
+  // v1.17: otra instancia de la app pidió mostrarse (relanzar desde el menú): esta ventana ya está al frente
+  await T.event.listen('instancia', ({payload}) => { logUi && logUi(`instancia: mostrar (${payload?.motivo || '-'})`); pedidoPanel(); });
   setConexion(await T.core.invoke('estado_conexion'));
   pedidoPanel();
 } else setConexion(false);

@@ -13,6 +13,7 @@
    <button type="button" id="h-mini" class="h-b" aria-label="Modo orbe" title="Modo orbe"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
    <button type="button" id="h-x" class="h-b" aria-label="Ocultar la pantalla (Esc)" title="Ocultar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
   </header>
+  <div id="h-usando" role="status" hidden><span class="hu-p" aria-hidden="true"></span><span class="hu-t"></span><button type="button" id="h-parar" class="h-b">PARAR</button></div>
   <div id="h-cuerpo">
    <section id="h-resp" class="h-blq" aria-live="polite" hidden>
     <p id="h-usu" class="h-usu" hidden></p>
@@ -23,11 +24,18 @@
    <section id="h-res" class="h-blq" hidden><h3 id="h-res-t">RESULTADOS</h3><div id="h-res-c" class="h-res-c"></div></section>
    <section id="h-proc" class="h-blq" hidden><h3>PROCESO</h3><div id="h-proc-l"></div></section>
    <div id="h-vacio" class="h-vacio"><span class="h-anillo" aria-hidden="true"></span><b>Jarvis en pantalla</b><span>Lo que respondas, veas o levantes aparecerá aquí.</span></div>
+   <div id="h-apagado" class="h-vacio" hidden><span class="h-anillo off" aria-hidden="true"></span><b>JARVIS ESTÁ APAGADO</b><span>Ábrelo para volver a encenderlo.</span><button type="button" id="h-encender" class="h-b">ABRIR JARVIS</button></div>
   </div>
   <button type="button" id="h-conf" class="h-conf" hidden><span class="h-conf-p" aria-hidden="true"></span><span id="h-conf-t"></span><span class="h-conf-ir">Revisar en Jarvis ›</span></button>
   <span id="h-grip" class="h-grip" title="Arrastra para cambiar el tamaño" aria-hidden="true"></span>
  </section>
- <button type="button" id="h-orbe" aria-label="Jarvis (modo orbe): clic para ampliar"><canvas id="h-orbe-c" width="240" height="240"></canvas></button>
+ <!-- v1.17: orbe vivo (orbe.js). Clic: ampliar · mantener pulsado: hablar (PTT) · doble clic: abrir la app · arrastrar: mover -->
+ <div id="h-orbe-w">
+  <button type="button" id="h-orbe" aria-label="Jarvis (modo orbe). Clic: ampliar; mantener pulsado: hablar; doble clic: abrir la app"><canvas id="h-orbe-c" width="240" height="240"></canvas></button>
+  <div id="h-ins" aria-hidden="true"></div>
+  <p id="h-frase" aria-hidden="true" hidden></p>
+  <button type="button" id="h-mic" aria-label="Hablar con Jarvis (micrófono)" title="Hablar (micrófono)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.6" y="1.8" width="4.8" height="8" rx="2.4" fill="currentColor"/><path d="M3.3 7.6a4.7 4.7 0 009.4 0M8 12.3v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+ </div>
 </div>
 <script type="module" src="holo.js"></script>
 </body></html>

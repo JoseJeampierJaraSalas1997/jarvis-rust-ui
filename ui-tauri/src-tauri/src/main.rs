@@ -11,12 +11,16 @@ use tauri::{Emitter, Manager, State};
 use ui_core::*;
 /// v1.16: ventana flotante `holo` y protocolo `jarvis-medio://`.
 mod holo;
+/// v1.17: una sola instancia (`ui.sock`), soltar el candado del lanzador y «Volver a encender Jarvis».
+mod instancia;
 
 #[derive(Clone, serde::Serialize)]
 struct Evento { sobre: Sobre, t_recv_ns: u64, t_emit_ns: u64 }
 
 enum Modo { Bus(Arc<Conexion>), Sim(Arc<Mutex<Sim>>), Modulos }
 struct App { modo: Modo }
+/// v1.17: cuándo se lanzó por última vez «Volver a encender Jarvis».
+struct Encendido(Mutex<Option<Instant>>);
 
 fn env_si(k: &str) -> bool { matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("si") | Ok("sí")) }
 
@@ -27,7 +31,7 @@ fn qs() -> String { std::env::var("JARVIS_UI_QS").unwrap_or_default() }
 fn config(app: State<'_, App>) -> Value {
     let modo = match app.modo { Modo::Bus(_) => "bus", Modo::Sim(_) => "sim", Modo::Modulos => "modulos" };
     json!({"modo": modo, "debug": env_si("JARVIS_UI_DEBUG"), "version": env!("CARGO_PKG_VERSION"),
-           "autotest": std::env::var("JARVIS_UI_AUTOTEST").ok(), "debug_text": env_si("JARVIS_DEBUG_TEXT"), "captura": std::env::var("JARVIS_UI_CAPTURA").is_ok(),
+           "autotest": std::env::var("JARVIS_UI_AUTOTEST").ok(), "debug_text": env_si("JARVIS_DEBUG_TEXT"), "captura": std::env::var("JARVIS_UI_CAPTURA").is_ok(), "reducir_animaciones": env_si("JARVIS_UI_REDUCIR_ANIMACIONES"),
            "captura_ms": std::env::var("JARVIS_UI_CAPTURA_MS").ok().and_then(|v| v.parse::<u64>().ok())})
 }
 
@@ -90,6 +94,8 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "holo.mostrar" => validar_holo_mostrar(&datos).map_err(|e| format!("invalido: {e}"))?,
         "holo.ocultar" | "holo.estado" => json!({}),
         "holo.auto.set" => validar_holo_auto(&datos).map_err(|e| format!("invalido: {e}"))?,
+        // v1.17: «Parar» del indicador «usando tu PC» y estado del control (van vacíos)
+        "pc.cancelar" | "web.clientes" | "escritorio.estado" => json!({}),
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -155,6 +161,10 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         }
         "memoria.nodo.narrar" => return normalizar_narrar(&r).map_err(n),
         "conversacion.continua.set" | "conversacion.continua.estado" => return normalizar_continua(&r, &nombre).map_err(n),
+        // v1.17
+        "pc.cancelar" => return Ok(normalizar_cancelar_pc(&r)),
+        "web.clientes" => return normalizar_clientes_web(&r).map_err(n),
+        "escritorio.estado" => return Ok(normalizar_estado_escritorio(&r)),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
@@ -205,6 +215,40 @@ async fn enviar_cmd_crudo(app: &State<'_, App>, nombre: String, datos: Value) ->
         Modo::Sim(s) => s.lock().unwrap().cmd(&nombre, &datos),
         Modo::Modulos => Err("desconocido: sin comandos en el simulador de módulos".into()),
     }
+}
+
+/// v1.17: ¿está el backend? `apagado` = sin conexión y `FALLOS_APAGADO` reintentos fallidos seguidos (la app enseña «Jarvis está
+/// apagado» con el botón «Volver a encender Jarvis»). `lanzador` dice si existe el lanzador que usaría el botón.
+#[tauri::command]
+fn estado_backend(app: State<'_, App>) -> Value {
+    let lanzador = ruta_lanzador().is_some_and(|r| r.is_file());
+    match &app.modo {
+        Modo::Bus(c) => { let (con, f) = (c.conectado(), c.fallos()); json!({"conectado": con, "fallos": f, "apagado": backend_apagado(con, f), "lanzador": lanzador}) }
+        _ => json!({"conectado": true, "fallos": 0, "apagado": false, "lanzador": lanzador}),
+    }
+}
+
+/// v1.17 («B, sí claro, ese va» — Jeampier, 14/10): SOLO al pulsar «Volver a encender Jarvis» (nunca solo). Ejecuta el lanzador de la
+/// app con `--solo-backend` (arranca `jarvis-voz` con `systemd-run --user` si no está activo). Un lanzador que aún no conozca la opción
+/// abre la app otra vez: esa segunda instancia solo le pide a esta que se muestre y sale (`instancia.rs`). Nada de sudo ni de tocar otros
+/// servicios. Como mucho uno cada `ENCENDER_MIN_S` s y nunca si ya hay conexión.
+#[tauri::command]
+fn encender_jarvis(app: State<'_, App>, enc: State<'_, Encendido>) -> Result<Value, String> {
+    let conectado = match &app.modo { Modo::Bus(c) => c.conectado(), _ => return Err("invalido: la app está en modo simulado".into()) };
+    let mut ult = enc.0.lock().unwrap();
+    puede_encender(conectado, ult.map(|t| t.elapsed().as_secs()))?;
+    let ruta = ruta_lanzador().ok_or("no_encontrado: no sé dónde está el lanzador (sin HOME)")?;
+    let pid = instancia::lanzar(&ruta)?;
+    *ult = Some(Instant::now());
+    eprintln!("UI encender: lanzado {} --solo-backend (pid {pid})", ruta.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    Ok(json!({"lanzado": true, "pid": pid}))
+}
+
+/// Solo pruebas (JARVIS_UI_AUTOTEST): oculta la ventana principal para comprobar que relanzar la app la vuelve a mostrar.
+#[tauri::command]
+fn prueba_ocultar(win: tauri::WebviewWindow) -> Result<(), String> {
+    if std::env::var("JARVIS_UI_AUTOTEST").is_err() { return Err("invalido: solo en pruebas".into()); }
+    win.hide().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -307,6 +351,8 @@ fn guardar_ppm(s: cairo::Surface, ruta: &str) -> Result<(), String> {
 }
 
 fn main() {
+    // v1.17: el lanzador (`flock` + `exec`) nos deja su candado abierto; si lo guardáramos, relanzar desde el menú saldría sin hacer nada
+    instancia::soltar_candado_lanzador();
     let sim = std::env::var("JARVIS_UI_SIM").unwrap_or_default();
     let modo = match sim.as_str() {
         "modulos" => Modo::Modulos,
@@ -314,8 +360,18 @@ fn main() {
         "ciclo" => Modo::Sim(Arc::new(Mutex::new(Sim::ciclico()))),
         _ => Modo::Bus(Arc::new(Conexion::new())),
     };
-    tauri::Builder::default()
+    // v1.17: una sola instancia (solo la app de verdad; los simuladores de medida pueden ir en paralelo). Si ya hay una, le pide que se
+    // muestre y sale.
+    let unica = if matches!(modo, Modo::Bus(_)) {
+        match instancia::tomar() {
+            instancia::Instancia::Otra => { eprintln!("UI instancia: ya había una abierta; le pedí que se muestre y salgo"); return; }
+            u => u,
+        }
+    } else { instancia::Instancia::Ninguna };
+    let escucha = if let instancia::Instancia::Primera(l, _) = &unica { l.try_clone().ok() } else { None };
+    let app = tauri::Builder::default()
         .manage(App { modo })
+        .manage(Encendido(Mutex::new(None)))
         .manage(holo::EstadoHolo::new())
         // v1.16: miniaturas de la carpeta de medios y originales registrados por medios.obtener (holo::protocolo)
         .register_asynchronous_uri_scheme_protocol(ESQUEMA_MEDIO, |_ctx, req, responder| {
@@ -331,8 +387,23 @@ fn main() {
             }).build())
         .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente, pedido_panel,
             holo::holo_abrir, holo::holo_ocultar, holo::holo_modo, holo::holo_clic_a_traves, holo::holo_estado, holo::holo_auto,
-            holo::holo_arrastrar, holo::medio_video_url, holo::holo_principal])
-        .setup(|app| {
+            holo::holo_arrastrar, holo::medio_video_url, holo::holo_principal, estado_backend, encender_jarvis, prueba_ocultar])
+        // v1.17: cerrar la ventana principal cierra también la pantalla flotante y termina la app (antes la holo la mantenía viva y
+        // relanzar no abría nada)
+        .on_window_event(|w, ev| {
+            if w.label() != "main" { return; }
+            match ev {
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    if let Some(h) = w.app_handle().get_webview_window(holo::ETIQUETA) { let _ = h.hide(); }
+                }
+                tauri::WindowEvent::Destroyed => {
+                    eprintln!("UI ventana principal cerrada: salgo (con la pantalla flotante)");
+                    w.app_handle().exit(0);
+                }
+                _ => {}
+            }
+        })
+        .setup(move |app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };
             let estado: State<'_, App> = app.state();
@@ -378,8 +449,12 @@ fn main() {
                 }
             }
             if let Some(w) = app.get_webview_window("main") { holo::permitir_cors(&w); }
+            if let Some(l) = escucha { instancia::escuchar(l, app.handle().clone()); }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error al iniciar tauri");
+    app.run(move |_h, ev| {
+        if let tauri::RunEvent::Exit = ev { if let instancia::Instancia::Primera(_, ruta) = &unica { let _ = std::fs::remove_file(ruta); } }
+    });
 }

@@ -54,6 +54,9 @@ bus_falso_v113.py (equipo de especialistas: «@investigador …», «pregúntale
 libres permanente conversacion.continua.*; --continua-activa, --sin-v115).
 v1.16: ver bus_falso_v116.py (galería multimedia y pantalla flotante: «enséñame la captura de ayer»,
 «ponte en pantalla», «quita la pantalla», «activa manos libres»; --con-medios, --medios-desconocido).
+v1.17: ver bus_falso_v117.py (control total: «abre Chrome con mi perfil de aybarsac», «en esa página dale clic a Reportes», «envía el
+formulario» → tarjeta web, «cierra la ventana de LibreOffice» → tarjeta de escritorio, «usa la PC para …» → pasos y pc.cancelar, «mira este
+documento»; --sin-v117, --escala-pc F, --caer-tras S: el backend se cae solo a los S s del primer hola).
 No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
@@ -73,6 +76,7 @@ from bus_falso_v113 import V113, probar_v113  # noqa: E402  (v1.13: equipo de es
 from bus_falso_v114 import V114, probar_v114  # noqa: E402  (v1.14: ejecutar — apps, comandos y procesos)
 from bus_falso_v115 import V115, probar_v115  # noqa: E402  (v1.15: centro del grafo funcional y manos libres permanente)
 from bus_falso_v116 import V116, probar_v116  # noqa: E402  (v1.16: galería multimedia y pantalla flotante)
+from bus_falso_v117 import V117, probar_v117, probar_caida  # noqa: E402  (v1.17: control total y backend caído)
 
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
@@ -312,7 +316,7 @@ class Cliente:
         self.enviar({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": self.seq, "datos": datos})
 
 
-class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
+class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
     """Estado de un Jarvis de mentira, compartido por todos los clientes."""
 
     FRASES = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
@@ -358,7 +362,8 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
                  con_equipo=False, sin_equipo=False, equipo_desconocido=False,
                  con_procesos=False, caduca_ejecutor=300.0, escala_proceso=1.0,
                  continua_activa=False, sin_v115=False, continua_sin_perfil=False,
-                 con_medios=False, medios_desconocido=False):
+                 con_medios=False, medios_desconocido=False,
+                 sin_v117=False, caer_tras=0.0, escala_pc=1.0):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -384,6 +389,7 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
         self.iniciar_v114(con_procesos=con_procesos, caduca_ejecutor=caduca_ejecutor, escala_proceso=escala_proceso)
         self.iniciar_v115(continua_activa=continua_activa, sin_v115=sin_v115, continua_sin_perfil=continua_sin_perfil)
         self.iniciar_v116(con_medios=con_medios, medios_desconocido=medios_desconocido)
+        self.iniciar_v117(sin_v117=sin_v117, caer_tras=caer_tras, escala_pc=escala_pc)
         self.atencion_tras = atencion_tras
         if con_historial:
             self.historial = historial_ejemplo()
@@ -847,7 +853,9 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
-        r = self.router_v114(tid, texto)  # v1.14: ejecutar («abre …», «ejecuta …», «levanta …»)
+        r = self.router_v117(tid, texto)  # v1.17: Chrome con perfil, web, escritorio, usar la PC (antes que «abre …» de v1.14)
+        if r is None:
+            r = self.router_v114(tid, texto)  # v1.14: ejecutar («abre …», «ejecuta …», «levanta …»)
         if r is None:
             r = self.router_v115(tid, texto)  # v1.15: «Jarvis, silencio» apaga el modo continuo
         if r is None:
@@ -955,7 +963,9 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
         r = self.cmd_v113(nombre, d)
         if r is not None:
             return r
-        r = self.cmd_v114(nombre, d)
+        r = self.cmd_v117(nombre, d)   # v1.17 (antes que v1.14: responde las tarjetas web/escritorio)
+        if r is None:
+            r = self.cmd_v114(nombre, d)
         if r is None:
             r = self.cmd_v115(nombre, d)
             r = self.anotar_nodo_v116(nombre, r)   # v1.16: las sesiones traen su bloque de medios
@@ -1106,6 +1116,7 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116):
                     c.subs, c.hola = list(d.get("suscribir") or []), True
                     if self.atencion_tras > 0:   # v1.9: solo la primera vez
                         asyncio.ensure_future(self.atencion_programada(self.atencion_tras)); self.atencion_tras = 0
+                    self.al_hola_v117()   # v1.17: --caer-tras
                     self.log(f"hola de {d.get('cliente')} {d.get('version')} subs={c.subs}")
                     c.enviar({"v": 1, "tipo": "resp", "nombre": "hola", "ref": ref, "ts": round(time.time(), 6),
                               "datos": {"v": 1, "sesion": self.sesion, "backend": "bus-falso", "estado": self.estado}})
@@ -1131,6 +1142,7 @@ async def servir(ruta, log, listo=None, **opciones):
     if os.path.exists(ruta):
         os.unlink(ruta)
     j = Jarvis(log, **opciones)
+    j.ruta_sock = ruta
     old = os.umask(0o177)
     try:
         srv = await asyncio.start_unix_server(j.atender, path=ruta, limit=MAX_LINEA)
@@ -1468,6 +1480,9 @@ async def probar(ruta):
     # v1.16 — galería multimedia y pantalla flotante (medios sintéticos en un directorio temporal)
     eventos.clear()
     await probar_v116(j, cmd, hasta, eventos)
+    # v1.17 — control total (Chrome, web, escritorio, usar la PC con Parar, documento)
+    eventos.clear()
+    await probar_v117(j, cmd, hasta, eventos)
 
     # v1.1 — voz del usuario
     eventos.clear()
@@ -1544,6 +1559,7 @@ async def probar(ruta):
             assert p["existe"] and p["version_enrolamiento"] == 1 and p["recomendado_reenrolar"] is True and p["far_estimado"] is None, p
         w.close()
         srv.cancel()
+    probar_caida(os.path.abspath(__file__), ruta + ".caida")   # v1.17: backend caído (--caer-tras)
     print("bus_falso: autoprueba OK")
 
 
@@ -1587,6 +1603,9 @@ def main():
     ap.add_argument("--sin-v115", action="store_true", help="v1.15: backend anterior (memoria.nodo y conversacion.* no existen)")
     ap.add_argument("--con-medios", action="store_true", help="v1.16: 12 medios sintéticos (imágenes, capturas, web, un video) en la carpeta de medios del entorno")
     ap.add_argument("--medios-desconocido", action="store_true", help="v1.16: medios.* no existe (backend anterior)")
+    ap.add_argument("--sin-v117", action="store_true", help="v1.17: pc.cancelar, web.clientes y escritorio.estado no existen (backend anterior)")
+    ap.add_argument("--escala-pc", type=float, default=1.0, help="v1.17: factor de tiempo de los pasos de «usar la PC» (1 = 1,5 s por paso)")
+    ap.add_argument("--caer-tras", type=float, default=0.0, help="v1.17: S s después del primer hola, el backend se cae (socket borrado, proceso fuera)")
     ap.add_argument("--estudio-sin-carpetas", action="store_true", help="v1.10: estudio.solicitud con el formato v1.9 (sin carpetas)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
@@ -1612,7 +1631,8 @@ def main():
                                                                           escala_proceso=a.escala_proceso,
                                                                           continua_activa=a.continua_activa, sin_v115=a.sin_v115,
                                                                           continua_sin_perfil=a.continua_sin_perfil,
-                                                                          con_medios=a.con_medios, medios_desconocido=a.medios_desconocido))
+                                                                          con_medios=a.con_medios, medios_desconocido=a.medios_desconocido,
+                                                                          sin_v117=a.sin_v117, caer_tras=a.caer_tras, escala_pc=a.escala_pc))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
