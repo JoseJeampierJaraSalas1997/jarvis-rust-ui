@@ -41,15 +41,25 @@ export function iniciarEscena(opts){
  const comp=new EffectComposer(ren);comp.addPass(new RenderPass(scene,cam));const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.8,.4,.55);comp.addPass(bloom);comp.addPass(new OutputPass());
  bloom.enabled=!LOW;
  const root=new THREE.Group();scene.add(root);
- const U={uT:{value:0},uB:{value:new THREE.Vector3()},uAmp:{value:0},uSat:{value:1},uCol:{value:new THREE.Color(C.a1)},uCol2:{value:new THREE.Color(C.a2)},uFlash:{value:0},uPulse:{value:0},uJit:{value:0},uSize:{value:2.6}};
- const PVS=`attribute float layer;attribute float seed;uniform float uT,uAmp,uPulse,uJit,uSize;uniform vec3 uB;varying float vL;varying float vS;
+ const U={uT:{value:0},uB:{value:new THREE.Vector3()},uAmp:{value:0},uSat:{value:1},uCol:{value:new THREE.Color(C.a1)},uCol2:{value:new THREE.Color(C.a2)},uFlash:{value:0},uPulse:{value:0},uJit:{value:0},uSize:{value:2.6},
+  uCond:{value:0},uRect:{value:new THREE.Vector2(2,2)},uOff:{value:new THREE.Vector2(0,0)}};   // v1.15: condensación en el panel del centro
+ // v1.15: con uCond → 1 las partículas se condensan en el marco del panel del centro (rectángulo uRect, medio ancho/alto en unidades de vista,
+// desplazado uOff desde el centro de la esfera): ~60 % recorren el borde despacio (marco holográfico) y el resto queda tenue dentro.
+const PVS=`attribute float layer;attribute float seed;uniform float uT,uAmp,uPulse,uJit,uSize,uCond;uniform vec3 uB;uniform vec2 uRect,uOff;varying float vL;varying float vS;varying float vK;
 void main(){vec3 p=position;float bb=layer<.5?uB.x:(layer<1.5?uB.y:uB.z);
  float wob=sin(uT*1.4+seed*6.28)*0.015+sin(uT*0.22+seed*40.)*0.02;
  float pr=exp(-pow((length(p)-uPulse*3.5)*3.,2.))*step(0.01,uPulse)*0.25;
  p*=1.+wob+bb*(0.10+0.12*layer)+pr+uJit*sin(seed*90.+uT*60.)*0.03;
- vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;gl_PointSize=uSize*(1.+bb*1.5)*(8./-mv.z);vL=layer;vS=seed;}`;
- const PFS=`uniform vec3 uCol,uCol2;uniform float uSat,uFlash;varying float vL;varying float vS;
-void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=smoothstep(.5,0.,d);
+ vec4 mv=modelViewMatrix*vec4(p,1.);vK=1.;
+ if(uCond>0.001){vec4 c0=modelViewMatrix*vec4(0.,0.,0.,1.);float s1=fract(seed*7.31+layer*.13),s2=fract(seed*13.7+layer*.37);vec2 q;
+  if(s1<.6){float t=fract(s2+uT*.006*(.5+seed))*4.;q=t<1.?vec2(t*2.-1.,-1.):t<2.?vec2(1.,(t-1.)*2.-1.):t<3.?vec2(1.-(t-2.)*2.,1.):vec2(-1.,1.-(t-3.)*2.);
+   q+=(vec2(fract(seed*91.7),fract(seed*53.1))-.5)*.035*(1.+bb*3.);}
+  else{q=vec2(s2*2.-1.,fract(seed*31.3)*2.-1.)*.97;vK=.22;}
+  vec3 tg=c0.xyz+vec3(uOff+q*uRect,0.);float e=uCond*uCond*(3.-2.*uCond);
+  mv.xyz=mix(mv.xyz,tg,e);vK=mix(1.,vK,e);}
+ gl_Position=projectionMatrix*mv;gl_PointSize=uSize*(1.+bb*1.5)*(8./-mv.z)*mix(1.,.72,uCond);vL=layer;vS=seed;}`;
+ const PFS=`uniform vec3 uCol,uCol2;uniform float uSat,uFlash;varying float vL;varying float vS;varying float vK;
+void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=smoothstep(.5,0.,d)*vK;
  vec3 col=mix(uCol,uCol2,step(1.5,vL)*.7+vS*.2);col=mix(col,vec3(1.,.42,.29),uFlash);
  float g=dot(col,vec3(.3,.59,.11));col=mix(vec3(g),col,uSat);gl_FragColor=vec4(col*a,a*0.85);}`;
  const pointsMat=()=>new THREE.ShaderMaterial({uniforms:U,vertexShader:PVS,fragmentShader:PFS,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
@@ -94,6 +104,8 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   return texForma[f]=new THREE.CanvasTexture(c);}
  const G={grupo:new THREE.Group(),nodos:[],idx:new Map(),aristas:[],R:0,hover:null,vecinos:new Set(),eg:null,ecol:null,guias:[]};
  root.add(G.grupo);
+ // v1.15: condensación de la esfera en el panel del centro (cond.obj 0|1; transición ~0,7 s, inmediata con «reducir animaciones»)
+ const cond={v:0,obj:0,w:0,h:0,x:0,y:0};
  function disponer(nodos){
   const otros=nodos.filter(n=>n.tipo!='yo');const N=otros.length;const pos=new Map();let rmax=0;
   nodos.filter(n=>n.tipo=='yo').forEach(n=>pos.set(n.id,new THREE.Vector3(0,0,0)));
@@ -162,7 +174,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
    n.s.scale.setScalar(n.T.tam*lat*big*amp*(1+n.nuevo*1.6));
    cb.set(n.T.col);if(ER)cb.lerp(cErr,.6);if(PZ)cb.lerp(cGris,.8);n.s.material.color.copy(cb);n.s.material.opacity=(foco?1:.3)*(PZ?.5:1);});
   G.guias.forEach(m=>m.material.opacity=hv?.04:.07);
-  rings(t,id=='speaking'&&mot,b.amp);}
+  rings(t,id=='speaking'&&mot&&cond.v<.2,b.amp);}
  // ---------- encuadre: la escena se centra en el hueco que deja el panel ----------
  function encuadre(){
   cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);comp.setSize(innerWidth,innerHeight);
@@ -176,7 +188,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   const ext=G.R?[2*G.R+2.9,2*G.R+1.2]:[8.2,7.4];
   const s=Math.min(1,(libre/innerWidth*visW)/ext[0],visH*fH/ext[1]);
   root.scale.setScalar(s);root.position.set(((libre/2)/innerWidth-.5)*visW,-.15*s-((arr-abj)/2)/innerHeight*visH,0);root.updateMatrixWorld(true);
-  opts.alLayout&&opts.alLayout();alCambio&&alCambio();}
+  if(cond.obj||cond.v)rectCond();opts.alLayout&&opts.alLayout();alCambio&&alCambio();}
  // posiciones en píxeles CSS de los nodos (para etiquetas, tooltip y hover en el DOM)
  const vtmp=new THREE.Vector3();
  function aPantalla(v){vtmp.copy(v).applyMatrix4(root.matrixWorld).project(cam);return{x:(vtmp.x+1)/2*innerWidth,y:(1-vtmp.y)/2*innerHeight}}
@@ -184,6 +196,8 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
  function centro(){const c=aPantalla(new THREE.Vector3(0,0,0)),e=aPantalla(new THREE.Vector3(2.05,0,0));return{x:c.x,y:c.y,r:Math.abs(e.x-c.x)}}
  addEventListener('resize',encuadre);encuadre();
  // ---------- bucle ----------
+ function rectCond(){const visH=2*9*Math.tan(THREE.MathUtils.degToRad(22.5)),k=visH/innerHeight,c=aPantalla(new THREE.Vector3(0,0,0));
+  U.uRect.value.set(cond.w/2*k,cond.h/2*k);U.uOff.value.set((cond.x-c.x)*k,-(cond.y-c.y)*k);}
  const clock=new THREE.Clock();let t=0,lastAmp=0,peakT=9,frames=0,fpsT=0,lite=false;
  function loop(){const dt=Math.min(clock.getDelta(),.05);
   if(id!='pausado')t+=dt;tState+=dt;updBands(t,Math.max(dt,1/240));
@@ -193,6 +207,7 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   U.uPulse.value=0;
   if(id=='speaking'&&band.amp-lastAmp>0.08&&peakT>0.35)peakT=0;peakT+=dt;if(id=='speaking'&&peakT<.35)U.uPulse.value=peakT/.35;lastAmp=band.amp;
   U.uT.value=t;U.uB.value.set(band.b,band.m,band.h);U.uAmp.value=band.amp;
+  if(cond.v!==cond.obj){cond.v=RM?cond.obj:cond.v+Math.sign(cond.obj-cond.v)*Math.min(Math.abs(cond.obj-cond.v),dt/0.7);}U.uCond.value=cond.v;
   const mot=RM?0:1;
   update(dt*mot*(id=='pausado'?0:1),t,band,mot);
   stepPulses(dt*mot);
@@ -230,6 +245,9 @@ void main(){vec2 c=gl_PointCoord-.5;float d=length(c);if(d>.5)discard;float a=sm
   get amp(){return band.amp},
   encuadre,
   setGrafo,posiciones,centro,
-  resaltar(id){setHover(id);replanificar(true)},
+  resaltar(id,extra){setHover(id);if(id!=null&&extra)for(const x of extra)if(G.idx.has(x))G.vecinos.add(x);replanificar(true)},
+  /** v1.15: condensa las partículas en el marco de un panel de w×h px centrado en (x, y) px (on=false: vuelve a la esfera). */
+  condensar(on,r){if(r){cond.w=r.w;cond.h=r.h;cond.x=r.x;cond.y=r.y;rectCond()}cond.obj=on?1:0;replanificar(true)},
+  get condensada(){return cond.v},
   setLow(on){LOW=on;bloom.enabled=!on;ren.setPixelRatio(on?1:Math.min(devicePixelRatio,2));encuadre();lowIdx(P.geometry,on);replanificar(true)}};
 }

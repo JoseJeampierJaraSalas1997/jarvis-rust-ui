@@ -69,7 +69,9 @@ export class VistaWidget {
         const colCab = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this._etqEstado = etiqueta('jarvis-widget-estado');
         this._etqFecha = etiqueta('jarvis-widget-fecha');
-        colCab.add_child(this._etqEstado); colCab.add_child(this._etqFecha);
+        this._etqContinua = etiqueta('jarvis-widget-continua');   // v1.15: «● Te escucho siempre» / «En pausa: reunión»
+        this._etqContinua.visible = false;
+        colCab.add_child(this._etqEstado); colCab.add_child(this._etqFecha); colCab.add_child(this._etqContinua);
         this._btnPlegar = new St.Button({style_class: 'jarvis-widget-plegar', label: '–', y_align: Clutter.ActorAlign.START,
             accessible_name: 'Plegar el widget'});
         this._btnPlegar.connect('clicked', () => this._s.set_boolean('widget-plegado', true));
@@ -336,6 +338,7 @@ export class VistaWidget {
         if (!this.modelo || !this._ext?._conn) return;
         this._ext._enviar(this.modelo.comandoEquipo());   // v1.13: nombres y colores del equipo (un backend sin él responde error: se ignora)
         this._ext._enviar(this.modelo.comandoTareas());
+        this._ext._enviar(this.modelo.comandoContinua());   // v1.15: estado de manos libres
     }
 
     /** v1.12: fila de la tarea (título · fase recortados; cronómetro y «(+N)» aparte, siempre visibles). */
@@ -364,6 +367,9 @@ export class VistaWidget {
             this._etqEstado.text = ETIQUETA_ESTADO[md.estado] ?? 'Inactivo';
             this._etqEstado.style_class = `jarvis-widget-estado ${md.estado}`;
             this._etqFecha.text = fechaHora(new Date());
+            const tc = md.textoContinua;   // v1.15
+            this._etqContinua.visible = !!tc; this._etqContinua.text = tc ? `● ${tc}` : '';
+            this._etqContinua.style_class = 'jarvis-widget-continua' + (md.continua?.activo ? '' : ' pausa');
             this._etqTu.text = md.tu ? `«${md.tu}»` : ''; this._filaTu.visible = !!md.tu;
             this._etqJarvis.text = md.jarvis; this._filaJarvis.visible = !!md.jarvis;
             this._etqVacio.visible = !md.tu && !md.jarvis;
@@ -468,6 +474,7 @@ export class VistaWidget {
         return {visible: !!this.actor?.visible, plegado: this._plegado, x: this.actor?.x, y: this.actor?.y, w: this.actor?.width, h: this.actor?.height,
             capa: this._capa, opacidad: this.actor?.opacity, monitor: this._monitor,
             timeline: !!this._tl, temporizadores: ['_tWReloj', '_tWCrono', '_tWVence'].filter(k => this[k]),
+            continua: this._etqContinua?.visible ? this._etqContinua.text : '',   // v1.15
             pendientes: md?.pendientes ?? 0, estado: md?.estado, grabando: !!md?.grabando, aviso: !!md?.aviso,
             flujo: f ? {pasos: f.pasos.length, paso: f.actual ? f.pasos.indexOf(f.actual) + 1 : 0, fin: f.fin} : null,
             estudio: md?.estudio ? {pct: md.estudio.pct, fin: md.estudio.fin, pausado: md.estudio.pausado} : null,

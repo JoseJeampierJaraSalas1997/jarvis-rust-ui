@@ -335,3 +335,30 @@ test('v1.13: aviso de fin con el nombre del especialista o de la mesa', () => {
     w.mensaje(evento('tarea.fin', {tarea_id: 'k-4', resultado: 'ok', resumen: 'x'}), undefined, T0);
     assert.equal(w.tareaFin.texto, '✓ Tarea lista: Ordenar descargas');
 });
+
+test('v1.15: línea de manos libres («Te escucho siempre», pausa por reunión, apagado, estado al conectar)', async () => {
+    const {continuaDe, textoContinua} = await import('../jarvis-overlay@jarvis.local/widget.js');
+    const w = new ModeloWidget();
+    assert.equal(w.textoContinua, '');
+    assert.equal(w.mensaje(evento('conversacion.continua.estado', {activo: true, preferido: true}), undefined, T0), true);
+    assert.equal(w.textoContinua, 'Te escucho siempre');
+    assert.equal(w.mensaje(evento('conversacion.continua.estado', {activo: true, preferido: true}), undefined, T0), false, 'sin cambios: no repinta');
+    w.mensaje(evento('conversacion.continua.estado', {activo: false, preferido: true, motivo: 'reunion'}), undefined, T0);
+    assert.equal(w.textoContinua, 'En pausa: reunión');
+    w.mensaje(evento('conversacion.continua.estado', {activo: false, preferido: false, motivo: 'voz'}), undefined, T0);
+    assert.equal(w.textoContinua, '');
+    // al conectar se pide el estado; la resp lo aplica y un error (backend anterior) se ignora sin aviso
+    const c = w.comandoContinua();
+    assert.equal(c.nombre, 'conversacion.continua.estado');
+    assert.match(c.id, /^widget-continua-\d+$/);
+    w.mensaje({v: 1, tipo: 'resp', nombre: c.nombre, ref: c.id, datos: {activo: false, preferido: true, motivo: 'sin_perfil'}}, undefined, T0);
+    assert.equal(w.textoContinua, 'En pausa: falta tu perfil de voz');
+    const c2 = w.comandoContinua();
+    assert.equal(w.mensaje({v: 1, tipo: 'error', nombre: c2.nombre, ref: c2.id, datos: {codigo: 'desconocido', mensaje: 'x'}}, undefined, T0), false);
+    assert.equal(w.aviso, null);
+    // formas inválidas: se ignoran
+    assert.equal(continuaDe({activo: 'si'}), null);
+    assert.equal(textoContinua({activo: false, preferido: true, motivo: 'otro'}), 'Manos libres en pausa');
+    w.desconectado();
+    assert.equal(w.textoContinua, '');
+});

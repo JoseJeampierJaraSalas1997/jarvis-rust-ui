@@ -216,6 +216,28 @@ imagen fija en reposo y ≤ 30 activa; bajo consumo ≤ 30. Tras cada cambio se 
 `isMinimized`/`isVisible` cada 2 s (en Wayland el cliente no sabe que está minimizado: ahí lo cubre la pérdida de foco). Medición headless:
 `GUION=medir_cpu.py tests/capturas-anidadas.sh DIR PREFIJO`.
 
+**Centro del grafo funcional (v1.15, `dist/nodo.js`)**: clic en un nodo → las partículas de la esfera se condensan en el marco de un
+panel holográfico en el centro (`escena.condensar`: ~60 % recorren el borde y reaccionan a la voz, el resto queda tenue dentro) con el
+detalle de `memoria.nodo {id}`: tipo, título, subtítulo y fecha; resumen; bloques (conversación en burbujas tú / Jarvis con las
+herramientas en una línea discreta y «N mensajes anteriores omitidos», texto en markdown seguro con su título, listas, archivos —carpeta
+recortada, nombre siempre visible— y commits); chips de **relacionados** navegables (el centro cambia a ese nodo); el nodo y sus
+relacionados se resaltan en el grafo. Acciones: **Escúchalo** (`memoria.nodo.narrar`; «Preparando el resumen…», onda de voz que sigue la
+envolvente real del TTS y **Detener** = `turno.cancelar`; el texto de `memoria.nodo.narracion` queda en el panel), **Preguntar sobre
+esto** (rellena la caja con el `contexto` del backend), **Abrir** (se le pide a Jarvis por texto «Abre <ruta>», vía v1.14) y **Continuar**
+(sin comando en el backend todavía: deja en la caja «Continuemos la conversación «…»: »). Se cierra con Esc, la ✕ o un clic en la escena
+fuera del panel (no al hacer clic en el chat); la esfera vuelve. Scroll propio con teclado, `role=dialog` no modal, foco al título al abrir
+y de vuelta al cerrar; «reducir animaciones» sin transiciones. Sin backend v1.15 (`desconocido`) o con `invalido`: lo que trae el nodo
+del grafo (etiqueta, detalle y vecinos) y solo «Preguntar». El turno de la narración (activación `narracion`) no pinta «Escuchando…».
+
+**Manos libres permanente (v1.15, `dist/manos.js`)**: interruptor grande «Manos libres» en la cabecera (`role=switch`,
+`conversacion.continua.set {activo}`; al conectar `conversacion.continua.estado {}`), con el estado del evento
+`conversacion.continua.estado {activo, preferido, motivo?}`: activo → «Te escucho siempre» con un anillo que respira en la cabecera del
+panel de conversación; preferido sin activo → **En pausa** con el motivo en lenguaje humano («En pausa: estás en una reunión», «…grabando
+tu palabra», «…primero graba tu voz en Mi voz»…). Avisos en la conversación cuando cambia solo (empezó / terminó la reunión, «me pediste
+silencio»). `invalido` sin perfil → «Primero graba tu voz en Mi voz…». `conversacion.continua.interrupcion` → destello sutil «Te escucho».
+Primer encendido: aviso corto («Te escucharé siempre…»; Entendido / Apagar; se recuerda en `localStorage`). Backend sin el modo → el botón
+desaparece al probarlo.
+
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
@@ -360,6 +382,10 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   cancelación; `atencion.requerida` en cada solicitud. Opciones nuevas: `--con-artefactos`, `--escala-estudio F`, `--atencion-tras S`.
 - `node tests/v19.test.mjs`: CSP y `prepararHtml` (la CSP siempre primero, sin `refresh`/`<base>`), rutas y fechas de artefactos,
   respuestas de preguntas y cierre por turno, valores legibles de ajustes, %/ETA/rutas/fases del estudio.
+- **v1.15**: `node tests/v115.test.mjs`; Rust `cargo test --lib v115` con los fixtures reales de `wt-manos` (o `JARVIS_FIXTURES_V115`);
+  bus falso `bus_falso_v115.py` (`memoria.nodo` por tipo, narración con turno `narracion`, `conversacion.continua.*` con pausa por reunión,
+  «Jarvis, silencio», «interrumpe»; `--continua-activa`, `--continua-sin-perfil`, `--sin-v115`); capturas
+  `GUION=capturas_v115.py tests/capturas-anidadas.sh DIR v115` (autotest `!nodo:` y `!man:`; 29 comprobaciones).
 - **Capturas sin tocar la sesión real**: `tests/capturas-anidadas.sh DIR [PREFIJO]` arranca un GNOME Shell 50 **headless** con su propia
   sesión D-Bus, XDG y runtime temporales (la isla de este repo copiada y apuntando al bus falso), y dentro la app con el autotest
   (`tests/capturas_v19.py`): A) artefactos, preguntas, sistema y estudio con capturas `PREFIJO-NN-*.png` (snapshot de WebKit) y un

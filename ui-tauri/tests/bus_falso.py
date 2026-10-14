@@ -48,7 +48,8 @@ propia: --con-palabra, --palabra-no-activable, --escala-palabra F, --palabra-cor
 anterior), --escala-auto F). v1.12: ver bus_falso_v112.py (tareas en segundo
 plano: «investiga …» / «… en segundo plano»; --con-tareas, --tarea-en-curso, --tarea-sin-turno, --escala-tarea F). v1.13: ver
 bus_falso_v113.py (equipo de especialistas: «@investigador …», «pregúntale al analista …», «@a @b …» = mesa; --con-equipo,
---sin-equipo, --equipo-desconocido).
+--sin-equipo, --equipo-desconocido). v1.15: ver bus_falso_v115.py (detalle de nodo memoria.nodo, narración memoria.nodo.narrar, manos
+libres permanente conversacion.continua.*; --continua-activa, --sin-v115).
 No reproduce audio ni abre el micrófono. No ejecuta nada: ni claude, ni git.
 
 Uso:
@@ -65,6 +66,7 @@ from bus_falso_v110 import V110, probar_v110  # noqa: E402  (v1.10: carpetas del
 from bus_falso_v111 import V111, probar_v111, probar_v1111  # noqa: E402  (v1.11: palabra «Jarvis» propia)
 from bus_falso_v112 import V112, probar_v112  # noqa: E402  (v1.12: tareas del agente en segundo plano)
 from bus_falso_v113 import V113, probar_v113  # noqa: E402  (v1.13: equipo de especialistas)
+from bus_falso_v115 import V115, probar_v115  # noqa: E402  (v1.15: centro del grafo funcional y manos libres permanente)
 
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
@@ -304,7 +306,7 @@ class Cliente:
         self.enviar({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": self.seq, "datos": datos})
 
 
-class Jarvis(V19, V110, V111, V112, V113):
+class Jarvis(V19, V110, V111, V112, V113, V115):
     """Estado de un Jarvis de mentira, compartido por todos los clientes."""
 
     FRASES = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
@@ -347,7 +349,7 @@ class Jarvis(V19, V110, V111, V112, V113):
                  con_palabra=False, palabra_no_activable=False, escala_palabra=1.0, palabra_corta=False,
                  palabra_v111=False, escala_auto=1.0,
                  con_tareas=False, tarea_en_curso=False, tarea_sin_turno=False, escala_tarea=1.0,
-                 con_equipo=False, sin_equipo=False, equipo_desconocido=False):
+                 con_equipo=False, sin_equipo=False, equipo_desconocido=False, continua_activa=False, sin_v115=False, continua_sin_perfil=False):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -370,6 +372,7 @@ class Jarvis(V19, V110, V111, V112, V113):
                           palabra_corta=palabra_corta, palabra_v111=palabra_v111, escala_auto=escala_auto)
         self.iniciar_v112(con_tareas=con_tareas, escala_tarea=escala_tarea, tarea_sin_turno=tarea_sin_turno, tarea_en_curso=tarea_en_curso)
         self.iniciar_v113(con_equipo=con_equipo, sin_equipo=sin_equipo, equipo_desconocido=equipo_desconocido)
+        self.iniciar_v115(continua_activa=continua_activa, sin_v115=sin_v115, continua_sin_perfil=continua_sin_perfil)
         self.atencion_tras = atencion_tras
         if con_historial:
             self.historial = historial_ejemplo()
@@ -833,6 +836,9 @@ class Jarvis(V19, V110, V111, V112, V113):
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
+        r = self.router_v115(tid, texto)  # v1.15: «Jarvis, silencio» apaga el modo continuo
+        if r is not None:
+            return r
         r = self.router_v113(tid, texto)  # v1.13: equipo de especialistas (antes que v1.12: «@investigador investiga…» es una consulta)
         if r is not None:
             return r
@@ -932,6 +938,9 @@ class Jarvis(V19, V110, V111, V112, V113):
         if r is not None:
             return r
         r = self.cmd_v113(nombre, d)
+        if r is not None:
+            return r
+        r = self.cmd_v115(nombre, d)
         if r is not None:
             return r
         if nombre.startswith("reunion."):
@@ -1146,7 +1155,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*", "artefacto.*", "atencion.*", "sistema.*", "estudio.*", "flujo.*", "palabra.*", "tarea.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*", "artefacto.*", "atencion.*", "sistema.*", "estudio.*", "flujo.*", "palabra.*", "tarea.*", "conversacion.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -1430,6 +1439,10 @@ async def probar(ruta):
     eventos.clear()
     await probar_v113(j, cmd, hasta, eventos)
 
+    # v1.15 — detalle de nodo, narración (y cortarla), manos libres (pausa por reunión y «Jarvis, silencio»)
+    eventos.clear()
+    await probar_v115(j, cmd, hasta, eventos)
+
     # v1.1 — voz del usuario
     eventos.clear()
     p0 = (await cmd("perfil.estado"))["datos"]
@@ -1540,6 +1553,9 @@ def main():
     ap.add_argument("--con-equipo", action="store_true", help="v1.13: los 13 especialistas (y 2 tareas suyas) en memoria.grafo")
     ap.add_argument("--sin-equipo", action="store_true", help="v1.13: equipo.listar con el catálogo vacío")
     ap.add_argument("--equipo-desconocido", action="store_true", help="v1.13: equipo.listar no existe (backend anterior)")
+    ap.add_argument("--continua-activa", action="store_true", help="v1.15: arranca con la conversación continua (manos libres) activa")
+    ap.add_argument("--continua-sin-perfil", action="store_true", help="v1.15: encender manos libres → invalido (sin perfil de voz)")
+    ap.add_argument("--sin-v115", action="store_true", help="v1.15: backend anterior (memoria.nodo y conversacion.* no existen)")
     ap.add_argument("--estudio-sin-carpetas", action="store_true", help="v1.10: estudio.solicitud con el formato v1.9 (sin carpetas)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
@@ -1560,7 +1576,9 @@ def main():
                                                                           con_tareas=a.con_tareas, tarea_en_curso=a.tarea_en_curso,
                                                                           tarea_sin_turno=a.tarea_sin_turno, escala_tarea=a.escala_tarea,
                                                                           con_equipo=a.con_equipo, sin_equipo=a.sin_equipo,
-                                                                          equipo_desconocido=a.equipo_desconocido))
+                                                                          equipo_desconocido=a.equipo_desconocido,
+                                                                          continua_activa=a.continua_activa, sin_v115=a.sin_v115,
+                                                                          continua_sin_perfil=a.continua_sin_perfil))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

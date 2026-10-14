@@ -121,6 +121,13 @@
 .jarvis-widget-estado.desconectado {
     color: rgba(255, 226, 168, 0.85);
 }
+.jarvis-widget-continua {
+    font-size: 11px;
+    color: #00E5B0;
+}
+.jarvis-widget-continua.pausa {
+    color: #F0A08C;
+}
 .jarvis-widget-fecha {
     font-size: 12px;
     font-weight: 500;

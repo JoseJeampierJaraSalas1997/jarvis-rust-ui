@@ -97,6 +97,14 @@ derecha del monitor principal (sobre el área de trabajo):
 - La isla no cambia: la consulta y la mesa son tareas v1.12 (destello «Tarea lista» al terminar bien).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v113` (capturas `v113-isla-*`).
 
+## Manos libres permanente (v1.15)
+
+- **Widget**: bajo la fecha, una línea discreta «● Te escucho siempre» (verde) o «● En pausa: reunión» (coral) según
+  `conversacion.continua.estado {activo, preferido, motivo?}`; apagado, nada. El widget lo pide al conectar (`conversacion.continua.estado`;
+  un backend sin el comando responde error: se ignora) y la extensión se suscribe a `conversacion.*`. Sin temporizadores nuevos.
+- La isla no cambia (es efímera; el indicador persistente es el widget).
+- Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v115` (capturas `v115-isla-*`).
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.
