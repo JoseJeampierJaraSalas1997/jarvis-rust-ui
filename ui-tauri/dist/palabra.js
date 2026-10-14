@@ -33,6 +33,12 @@ export function textoRecall(r) {
   const p = pct(f);
   return {corto: `${p} %`, claro: p >= 100 ? 'Te respondió todas las veces que dijiste «Jarvis» en la prueba' : `Te responde ${p} de cada 100 veces que dices «Jarvis»`};
 }
+// El veredicto exige ≤ 0,5/h en total Y en conversación con confusores: se muestra el peor de los dos.
+export function peorFalsos(met) {
+  const v = [met?.falsos_h, met?.falsos_h_conv].filter(x => typeof x === "number");
+  return v.length ? Math.max(...v) : undefined;
+}
+
 /** Falsas alarmas por hora en lenguaje claro: 0 → «ninguna», 0,22 → «~1 vez cada 5 horas», 1,4 → «~1,4 veces por hora». */
 export function textoFalsos(f) {
   const x = Number(f);
@@ -202,7 +208,7 @@ export function iniciarPalabra(opts) {
         + (desp?.activo && desp.detector && desp.detector !== 'propio' ? ' Ahora mismo escucha con el detector genérico.' : '');
     }
     // métricas del modelo
-    const met = m?.ok && m.metricas, r = met && textoRecall(met.recall_holdout), f = met && textoFalsos(met.falsos_h);
+    const met = m?.ok && m.metricas, r = met && textoRecall(met.recall_holdout), f = met && textoFalsos(peorFalsos(met));
     $('vpal-met').hidden = !(r && f) || entrenando();
     if (r && f) { $('vpm-r').textContent = r.corto; $('vpm-rc').textContent = r.claro; $('vpm-f').textContent = f.corto; $('vpm-fc').textContent = f.claro; }
     // barra de entrenamiento
@@ -723,7 +729,7 @@ export function iniciarPalabra(opts) {
   function pintarResultado() {
     const m = resultado || modelo();
     if (!m) return;
-    const box = $('pl-result'), met = m.ok && m.metricas, r = met && textoRecall(met.recall_holdout), f = met && textoFalsos(met.falsos_h);
+    const box = $('pl-result'), met = m.ok && m.metricas, r = met && textoRecall(met.recall_holdout), f = met && textoFalsos(peorFalsos(met));
     box.dataset.ok = String(!!(m.ok && m.activable));
     $('pl-res-h').textContent = !m.ok ? 'No se pudo entrenar' : m.activable ? 'Tu palabra «Jarvis» está lista' : 'Aún no es lo bastante fiable';
     $('pl-met').hidden = !(r && f);
