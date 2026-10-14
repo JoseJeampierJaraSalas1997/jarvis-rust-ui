@@ -22,6 +22,8 @@
 // v1.17: control total (ejecutor.js: tarjetas de OK de la web y del escritorio, acciones libres y pasos de «usar la computadora»;
 // control.js: «Jarvis está usando tu PC / tu Chrome» con «Parar» → pc.cancelar) y encender.js («Jarvis está apagado» → «Volver a
 // encender Jarvis», solo al pulsarlo). La app es de una sola instancia (relanzarla muestra esta ventana: evento «instancia»).
+// v1.19: «Escucha lo que yo escucho» (escucha.js: interruptor «Escucha» de la cabecera → `escucha.continua`, que refleja `escucha.estado`;
+// tarjetas `escucha.tarjeta` agrupadas en la conversación; las tareas `tipo:"escucha"` se pintan con las etapas de v1.18 en tareas.js).
 import {iniciarEscena} from './escena.js';
 import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
@@ -46,6 +48,7 @@ import {iniciarHoloCtl} from './holoctl.js';
 import {iniciarControl} from './control.js';
 import {iniciarEncender} from './encender.js';
 import {iniciarNavegacion} from './navegacion.js';
+import {iniciarEscucha} from './escucha.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -249,6 +252,12 @@ const VIAS = {
   // v1.18: análisis completo en segundo plano (tarea con etapas e informe)
   analizar_segundo_plano: {etq: 'Análisis', ico: '<circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L14 14M5 8.5V7M7 8.5V5.5M9 8.5V6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   diagnosticar: {etq: 'Diagnóstico', ico: '<circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L14 14M5 7h1.2l.8-1.6 1 3.2.8-1.6H9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'},
+  // v1.19: escucha lo que suena
+  que_suena: {etq: 'Lo que suena', ico: '<path d="M6 12.2V3.6l7-1.4v8.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="4.3" cy="12.2" r="1.8" fill="currentColor"/><circle cx="11.3" cy="10.6" r="1.8" fill="currentColor"/>'},
+  escucha_analizar: {etq: 'Escucha', ico: '<path d="M4 6.5a4 4 0 018 0c0 2.2-1.6 2.8-2.2 4-.4.8-.2 2.3-1.8 2.3-1 0-1.6-.6-1.6-1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M6.4 6.6a1.6 1.6 0 013.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  escucha_continua: {etq: 'Escucha continua', ico: '<path d="M4 6.5a4 4 0 018 0c0 2.2-1.6 2.8-2.2 4-.4.8-.2 2.3-1.8 2.3-1 0-1.6-.6-1.6-1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M6.4 6.6a1.6 1.6 0 013.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  escucha_buscar: {etq: 'Lo que escuchaste', ico: '<path d="M6 12.2V3.6l7-1.4v8.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="4.3" cy="12.2" r="1.8" fill="currentColor"/><circle cx="11.3" cy="10.6" r="1.8" fill="currentColor"/>'},
+  escucha_recomendar: {etq: 'Recomendación', ico: '<path d="M8 1.8l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.2l-3.7 2.1.8-4.2L2 6.2l4.2-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'},
   flujo_editar: {etq: 'Editar flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
@@ -487,7 +496,8 @@ function setConexion(c) {
     solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c);
     ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); medios.conexion(c); holo.conexion?.(c);
     control.conexion(c); encender.conexion(c);   // v1.17
-    navegacion.conexion(c); }   // v1.18
+    navegacion.conexion(c);   // v1.18
+    escucha.conexion(c); }   // v1.19
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -572,6 +582,8 @@ async function autotest() {
   // cerrarpanel, procesos:n, url, estado:i,e, consola:i, lineas:n, subir, detener:i, abrir:i, accion:n)
   // v1.15: «!nodo:<acción>[:arg]» (abrir:<id>|tipo=<t>, cargado, accion:narrar|preguntar|abrir|continuar, rel[:i], scroll[:fin|px],
   // voz:<fase>, esc, fuera, cerrado); «!man:<acción>[:arg]» (clic, estado:na|off|on|pausa, aviso:0|1, ok, olvidar)
+  // v1.19: «!esc:<acción>[:arg]» (escucha.js: switch, oculto, estado:na|off|on|pausa, clic, title, tarjetas:n, grupos:n, abrir[:i], pista, mas,
+  // info); las tareas de escucha usan «!tar:etapa[:n]»
   // v1.18: «!nav:<acción>[:arg]» (navegacion.js: indicador[:n], clic, cerrar, n:N, nmin:N, buscar:<t>, vaciar, perfil:<p>, dia:<d>, tema:<t>,
   // olvidar[:i], olvidardom[:i], todo, si, no, abrir[:i], modo:<perfil>,<modo>, nueva, fila[:i], info); en tareas.js «!tar:etapa|pausar|
   // pausada|informe|informeburbuja|avance» y en nodo.js «!nodo:pagina|informe»
@@ -584,7 +596,7 @@ async function autotest() {
     pasos.shift(); logUi && logUi(`instancia: ventana principal visible=${vis}`); return setTimeout(autotest, 300);
   }
   for (const [pre, mod] of [['!pc:', control], ['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
-    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo], ['!nav:', navegacion]]) {
+    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo], ['!nav:', navegacion], ['!esc:', escucha]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -681,7 +693,7 @@ function burbujaPara(turnoId, _tareaId, soloSiExiste = false) {
   if (!id) {
     const ahora = performance.now();
     const cands = [...turnos.entries()].reverse().filter(([, x]) => !x.oculto && !x.rechazado && ahora - (x.t0 || 0) < 60000 && !(x.jarvis && tareas.tieneTarea(x.jarvis)));
-    const par = cands.find(([, x]) => ['tarea_agente', 'recordar', 'consultar_especialista', 'mesa_especialistas'].includes(infoVia(x.via).clave)) || cands.find(([k]) => k === turnoActivo);
+    const par = cands.find(([, x]) => ['tarea_agente', 'recordar', 'consultar_especialista', 'mesa_especialistas', 'escucha_analizar'].includes(infoVia(x.via).clave)) || cands.find(([k]) => k === turnoActivo);
     if (par) [id, tr] = par;
   }
   if (!tr || tr.rechazado || tr.oculto || (soloSiExiste && !tr.jarvis)) return null;
@@ -718,6 +730,10 @@ const medios = iniciarMedios({cmd, errorLegible, rm: RM, log: logUi, prueba: !!c
 const navegacion = iniciarNavegacion({cmd, errorLegible, log: logUi, prueba: !!cfg.autotest,
   decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return false; } $('txt').value = t; autoAltura(); enviarTexto(); return true; },
   alCambiar: (abierta) => { if (abierta && grafo.fijado()) grafo.soltar(); if (abierta && medios.abierto()) medios.cerrar(); document.body.classList.toggle('nav-abierta', abierta); }});
+// ---------- v1.19: escucha lo que suena (interruptor «Escucha» y tarjetas en la conversación) ----------
+const escucha = iniciarEscucha({cmd, errorLegible, log: logUi, prueba: !!cfg.autotest, rm: RM, agregar, logEl: log,
+  aviso: (t, c) => aviso(t, c),
+  decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return false; } $('txt').value = t; autoAltura(); enviarTexto(); return true; }});
 const holo = T ? iniciarHoloCtl({T, cmd, log: logUi, prueba: !!cfg.autotest, medios, atencion: (d) => atencion(d), encender: () => encender.resaltar()})
   : {evento() {}, conexion() {}, prueba: null};
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
@@ -865,6 +881,7 @@ if (T) {
     // v1.16: galería (medios.*) y pantalla flotante (holo.*, modo continuo de v1.15)
     if (n.startsWith('medios.')) medios.evento(n, d);
     if (n.startsWith('navegacion.')) navegacion.evento(n, d);   // v1.18
+    if (n.startsWith('escucha.')) escucha.evento(n, d);   // v1.19 (solo eventos: escucha.ptt / escucha.oneshot son comandos)
     if (n.startsWith('holo.') || n.startsWith('turno.') || n === 'conversacion.continua.estado' || n === 'medios.mostrar') holo.evento(n, d);
   });
   // v1.17: otra instancia de la app pidió mostrarse (relanzar desde el menú): esta ventana ya está al frente

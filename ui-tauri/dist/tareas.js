@@ -19,6 +19,8 @@
 // módulo actual. La burbuja y el panel muestran «Etapa 2/4 · Recorriendo páginas», una barra de progreso y «Páginas 21/60 · Módulo:
 // Contratos»; se pueden pausar y reanudar (`tarea.pausar|reanudar`). Al terminar, `artefacto_id` es el informe (artefacto v1.9):
 // «Ver el informe» lo abre en el visor de artefactos (y el nodo `tarea` del núcleo también, vía `informe(tarea_id)`).
+// v1.19: el análisis de lo que suena (`tipo:"escucha"`, vía `escucha_analizar`) es una tarea con las mismas etapas («Escuchando»,
+// «Reconociendo», «Buscando en la web», «Preparando recomendaciones»): misma barra y «Etapa n/N», sin pausa ni informe.
 import {textoHerramienta, nombreBase} from './agente.js';
 import {mmss, duracionLegible} from './deleg.js';
 import {iconoSvg} from './especialistas.js';
@@ -41,8 +43,12 @@ export const FASES = {
   // v1.18 (F): análisis
   etapa: 'Analizando', pausada: 'En pausa', reanudada: 'Reanudando',
 };
-/** v1.18 (F): ¿es un análisis en segundo plano? */
+/** v1.18 (F): ¿es un análisis en segundo plano? (con pausa e informe) */
 export const esAnalisis = (t) => t?.tipo === 'analisis' || t?.via === 'analizar_segundo_plano';
+/** v1.19: ¿es un análisis de lo que suena? */
+export const esEscucha = (t) => t?.tipo === 'escucha' || t?.via === 'escucha_analizar';
+/** v1.19: tareas que se pintan por etapas (barra y «Etapa n/N»): los análisis de v1.18 y los de lo que suena. */
+export const conEtapas = (t) => esAnalisis(t) || esEscucha(t);
 /** v1.18 (F): «Página 21/60: Contratos» → {n: 21, max: 60, modulo: 'Contratos'} (o null). También «Páginas 21 de 60 · Contratos». */
 export function paginasDe(detalle) {
   const m = String(detalle || '').match(/p[aá]ginas?\s+(\d+)\s*(?:\/|de)\s*(\d+)\s*(?:[:·—-]\s*(.+))?/i);
@@ -59,7 +65,7 @@ export function avanceAnalisis(t) {
   const p = Number.isFinite(t?.progreso) ? Math.round(Math.max(0, Math.min(1, t.progreso)) * 100) : null;
   const pg = paginasDe(t?.detalle);
   const extra = pg ? [`Páginas ${pg.n}/${pg.max}`, pg.modulo ? `Módulo: ${pg.modulo}` : ''].filter(Boolean).join(' · ') : '';
-  return {etapa: etapa || (t?.pausada ? 'En pausa' : 'Preparando el análisis'), pct: p, paginas: pg, extra, pausada: !!t?.pausada};
+  return {etapa: etapa || (t?.pausada ? 'En pausa' : esEscucha(t) ? 'Preparando la escucha' : 'Preparando el análisis'), pct: p, paginas: pg, extra, pausada: !!t?.pausada};
 }
 export function faseLegible(f) {
   const s = String(f || '').trim();
@@ -266,7 +272,7 @@ export function iniciarTareas({cmd, errorLegible, burbujaPara, agregar, verTexto
   }
   /** v1.18 (F): etapa, barra y páginas/módulo de un análisis en curso (en la burbuja o en el panel). */
   function pintarAvance(t, caja, lineaFase) {
-    if (!esAnalisis(t) || t.estado === 'en_cola') { caja.hidden = true; return; }
+    if (!conEtapas(t) || t.estado === 'en_cola') { caja.hidden = true; return; }
     const a = avanceAnalisis(t);
     caja.hidden = false; caja.dataset.pausada = String(a.pausada);
     if (lineaFase && !t.cancelando) lineaFase.textContent = a.pausada ? `En pausa · ${a.etapa}` : a.etapa;
@@ -465,7 +471,7 @@ export function iniciarTareas({cmd, errorLegible, burbujaPara, agregar, verTexto
     q('.tp-det').textContent = t.detalle || ''; q('.tp-det').hidden = !t.detalle;
     // v1.18 (F): etapas, barra, páginas/módulo y Pausar / Reanudar
     pintarAvance(t, q('.tp-an'), q('.tp-fase'));
-    if (esAnalisis(t) && q('.tp-an').hidden === false) q('.tp-det').hidden = !!paginasDe(t.detalle);
+    if (conEtapas(t) && q('.tp-an').hidden === false) q('.tp-det').hidden = !!paginasDe(t.detalle);
     const bp = q('.tp-pausa');
     if (esAnalisis(t) && t.estado !== 'en_cola') {
       bp.hidden = false; bp.dataset.k = 'p-' + t.id; bp.disabled = !conectado || !!t.pausando || !!t.cancelando;
@@ -602,7 +608,7 @@ export function iniciarTareas({cmd, errorLegible, burbujaPara, agregar, verTexto
       case 'nfin': return recientes().length >= n ? 200 : -1;
       // v1.18 (F): «!tar:etapa:n» espera a un análisis en la etapa n; «!tar:pausar» / «!tar:pausada:0|1»; «!tar:informe» (panel) e
       // «!tar:informeburbuja» abren el informe; «!tar:avance» registra lo que se ve del análisis en el panel
-      case 'etapa': return enCurso().some((t) => esAnalisis(t) && t.etapaN >= (n || 1)) ? 200 : -1;
+      case 'etapa': return enCurso().some((t) => conEtapas(t) && t.etapaN >= (n || 1)) ? 200 : -1;
       case 'pausar': { const b = panel.querySelector('.tp-pausa:not([hidden]):not(:disabled)'); if (!b || panel.hidden) return -1; b.click(); return 500; }
       case 'pausada': return enCurso().some((t) => esAnalisis(t) && t.pausada === (arg === '1')) ? 200 : -1;
       case 'informe': { const b = panel.querySelector('.tp-inf:not([hidden])'); if (!b || panel.hidden) return -1; b.click(); return 1200; }

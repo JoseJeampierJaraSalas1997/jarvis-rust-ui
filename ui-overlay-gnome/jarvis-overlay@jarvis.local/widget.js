@@ -9,8 +9,12 @@
 // sin catálogo, el id legible («Ing seguridad»).
 // v1.15: manos libres permanente (`conversacion.continua.estado {activo, preferido, motivo?}`, pedido al conectar y por evento): línea
 // discreta bajo el estado «● Te escucho siempre» o «En pausa: reunión» (preferido sin activo); apagado, nada.
+// v1.19: escucha continua de lo que suena. Línea «● Escuchando lo que suena · <app>» / «Escucha en pausa: reunión» (del EstadoEscucha que
+// guarda el ModeloIsla, como la reunión) y un botón alternable «Escucha» → `escucha.continua {activa}` (como «Reunión» / «Terminar
+// reunión»). Al conectar pide `escucha.estado`: si el backend no lo conoce, el botón no aparece. Si al encenderla el backend no puede
+// (sin monitor de audio), el aviso breve lleva su motivo.
 // Privacidad: los textos del usuario solo se guardan para pintarlos; nada de aquí escribe en el log.
-import {ModeloIsla, interpretar, mmss} from './isla.js';
+import {ModeloIsla, interpretar, mmss, escuchaDe} from './isla.js';
 
 // Estados que muestra el widget (de `estado.cambio`)
 export const ETIQUETA_ESTADO = {inactivo: 'Inactivo', escuchando: 'Escuchando', pensando: 'Pensando', hablando: 'Hablando',
@@ -122,6 +126,12 @@ export function continuaDe(d) {
     const preferido = typeof d.preferido === 'boolean' ? d.preferido : (d.activo || !!PAUSAS_CONTINUA[motivo]);
     return {tipo: 'continua', activo: d.activo, preferido, motivo};
 }
+/** v1.19: línea de la escucha continua: «Escuchando lo que suena · Spotify», «Escucha en pausa: reunión» o '' (apagada). */
+export function textoEscucha(e) {
+    if (!e?.continua) return '';
+    if (e.estado === 'pausada_reunion') return 'Escucha en pausa: reunión';
+    return e.app ? `Escuchando lo que suena · ${e.app}` : 'Escuchando lo que suena';
+}
 /** Texto de la línea del widget: «Te escucho siempre», «En pausa: reunión» o '' (apagado / desconocido). */
 export function textoContinua(c) {
     if (!c || !c.preferido) return '';
@@ -192,9 +202,10 @@ const AVISOS = {
     'escucha.ptt': {ocupado: 'Jarvis está ocupado'},
     'reunion.iniciar': {ocupado: 'Ya hay una reunión en curso'},
     'reunion.terminar': {invalido: 'No hay ninguna reunión activa'},
+    'escucha.continua': {},   // v1.19: cualquier error → «No se pudo cambiar la escucha»
 };
 const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas', 'equipo.listar': 'equipo',
-    'conversacion.continua.estado': 'continua'};
+    'conversacion.continua.estado': 'continua', 'escucha.estado': 'escucha', 'escucha.continua': 'escucha'};
 
 export class ModeloWidget {
     /** @param {ModeloIsla} [isla] el modelo de la isla (compartido en la extensión). Sin él crea uno propio y le aplica los eventos. */
@@ -211,6 +222,8 @@ export class ModeloWidget {
         this.equipo = new Map();   // v1.13: id → {nombre, color}
         this.aviso = null;         // {texto, hasta}
         this.continua = null;      // v1.15: {activo, preferido, motivo}
+        this.escuchaSoportada = null;   // v1.19: null = aún no se sabe; false = backend sin escucha.* (sin botón)
+        this._activaPedida = null;      // v1.19: lo que pidió el botón (para avisar si el backend no pudo)
         this._cmd = new Map();     // id → nombre del comando enviado
         this._n = 0;
     }
@@ -265,6 +278,14 @@ export class ModeloWidget {
     /** v1.15: pide el estado de manos libres al conectar (un backend sin el comando responde error: se ignora). */
     comandoContinua() { return this.comando('conversacion.continua.estado'); }
     get textoContinua() { return textoContinua(this.continua); }
+    /** v1.19: el EstadoEscucha lo guarda el ModeloIsla (la píldora «Escuchando» y esta línea leen lo mismo). */
+    get escucha() { return this.isla.escucha; }
+    get textoEscucha() { return textoEscucha(this.escucha); }
+    get escuchaEncendida() { return !!this.escucha?.continua; }
+    /** v1.19: pide el estado de la escucha al conectar (un backend sin el comando responde error: sin botón, sin aviso). */
+    comandoEstadoEscucha() { return this.comando('escucha.estado'); }
+    /** v1.19: botón «Escucha»: la enciende o, si está encendida (aunque en pausa por una reunión), la apaga. */
+    comandoEscucha() { this._activaPedida = !this.escuchaEncendida; return this.comando('escucha.continua', {activa: this._activaPedida}); }
     textoReunion(ahoraS) { return this.reunion ? `Reunión ${mmss(this.isla.segundosReunion(ahoraS))}` : ''; }
 
     /** Comando para el bus con `id` único (widget-ptt-N, widget-reunion-N). */
@@ -286,9 +307,9 @@ export class ModeloWidget {
     mensaje(obj, ev = interpretar(obj), ahoraMs = Date.now()) {
         let c = false;
         if (this._propia && ev) {
-            const n = this.pendientes, r = this.isla.reunion;
+            const n = this.pendientes, r = this.isla.reunion, es = this.textoEscucha;
             this.isla.aplicar(ev.tipo === 'atencion' ? {...ev, ahoraS: ahoraMs / 1000} : ev);
-            c = n !== this.pendientes || r !== this.isla.reunion;
+            c = n !== this.pendientes || r !== this.isla.reunion || es !== this.textoEscucha;
         }
         if (ev) c = this._evento(ev) || c;
         const x = interpretarWidget(obj);
@@ -337,11 +358,25 @@ export class ModeloWidget {
             const nombre = this._cmd.get(x.ref);
             if (!nombre) return false;
             this._cmd.delete(x.ref);
+            // v1.19: sin escucha.* en el backend, el botón no aparece (sin aviso)
+            if (!x.ok && nombre.startsWith('escucha.') && x.codigo === 'desconocido') { this.escuchaSoportada = false; return true; }
+            if (!x.ok && nombre === 'escucha.estado') return false;
+            if (!x.ok && nombre === 'escucha.continua') return this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo cambiar la escucha', ahoraMs);
             if (!x.ok) return ['tarea.listar', 'equipo.listar', 'conversacion.continua.estado'].includes(nombre) ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
             if (nombre === 'tarea.listar') return this._listado(x.datos, ahoraMs);
             if (nombre === 'equipo.listar') return this._equipo(x.datos);
             if (nombre === 'conversacion.continua.estado') return this._continua(continuaDe(x.datos));
             if (nombre === 'escucha.ptt') { const g = x.datos.grabando === true; const c = g !== this.grabando; this.grabando = g; return c; }
+            // v1.19: el EstadoEscucha ya lo aplicó la isla (interpretar → resp de escucha.estado / escucha.continua); aquí, el botón y el aviso
+            if (nombre === 'escucha.estado' || nombre === 'escucha.continua') {
+                const e = escuchaDe(x.datos), antes = this.escuchaSoportada;
+                if (!e) return false;
+                this.escuchaSoportada = true;
+                const pedida = nombre === 'escucha.continua' ? this._activaPedida : null;
+                this._activaPedida = null;
+                if (pedida !== null && e.continua !== pedida) return this.avisar(recortar(x.datos.mensaje, 90) || (pedida ? 'No pude encender la escucha' : 'No pude apagar la escucha'), ahoraMs);
+                return antes !== true || nombre === 'escucha.continua';
+            }
             return false;
         }
         case 'respuesta': {
@@ -479,10 +514,10 @@ export class ModeloWidget {
         return antes !== this.textoContinua;
     }
     desconectado() {
-        this.estado = 'desconectado'; this.grabando = false; this.continua = null;
+        this.estado = 'desconectado'; this.grabando = false; this.continua = null; this._activaPedida = null;
         this.flujos.clear(); this.estudio = null; this._cmd.clear();
         this.tareas.clear(); this.tareaFin = null;   // v1.12: al reconectar se vuelven a pedir con tarea.listar
-        if (this._propia) { this.isla.atencion.clear(); this.isla.caducas.clear(); this.isla.reunion = null; }
+        if (this._propia) { this.isla.atencion.clear(); this.isla.caducas.clear(); this.isla.reunion = null; this.isla.escucha = null; }
     }
 }
 

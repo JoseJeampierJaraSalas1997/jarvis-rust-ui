@@ -38,6 +38,9 @@ pub use v117::*;
 /// v1.18: Jarvis conoce lo que navegas (sección «Navegación», páginas del grafo y análisis en segundo plano).
 pub mod v118;
 pub use v118::*;
+/// v1.19: «Escucha lo que yo escucho» (interruptor «Escucha», tarjetas `escucha.tarjeta` y análisis de lo que suena).
+pub mod v119;
+pub use v119::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -199,6 +202,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("holo.") => { HoloEv::validar(n, &s.datos)?; }
             // v1.18 — memoria de navegación
             n if n.starts_with("navegacion.") => { validar_evento_nav(n, &s.datos)?; }
+            // v1.19 — escucha (estado, lo que suena, tarjetas y olvido; `escucha.ptt` / `escucha.oneshot` son comandos, no eventos)
+            n if n.starts_with("escucha.") => { validar_evento_escucha(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -1292,6 +1297,8 @@ pub fn parse_linea(l: &str) -> Result<Sobre, String> {
     validar(&s)?;
     // v1.18: la página nueva llega a la webview ya normalizada (la misma forma que en `navegacion.lista`, sin el texto completo)
     if s.tipo == "evento" && s.nombre == "navegacion.nueva" { s.datos = normalizar_nueva_nav(&s.datos)?; }
+    // v1.19: estado, pista y tarjeta de la escucha llegan normalizados (recortados, URLs http/https, sin campos de más)
+    if s.tipo == "evento" && s.nombre.starts_with("escucha.") { if let Some(d) = normalizar_evento_escucha(&s.nombre, &s.datos)? { s.datos = d; } }
     Ok(s)
 }
 
@@ -1311,7 +1318,9 @@ pub fn cmd_hola() -> String {
                                   // v1.16: galería y pantalla flotante
                                   "medios.*","holo.*",
                                   // v1.18: memoria de navegación
-                                  "navegacion.*"]}}).to_string()
+                                  "navegacion.*",
+                                  // v1.19: escucha lo que suena (estado, pistas, tarjetas)
+                                  "escucha.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }

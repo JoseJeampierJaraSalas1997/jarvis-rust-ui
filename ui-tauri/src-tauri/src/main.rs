@@ -102,6 +102,14 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "navegacion.modo" => validar_modo_nav(&datos).map_err(|e| format!("invalido: {e}"))?,
         "navegacion.estado" => json!({}),
         "tarea.pausar" | "tarea.reanudar" => validar_pausar_tarea(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        // v1.19: escucha — estado vacío; continua solo {activa}; historial filtrado; analizar 5–120 s y pedido ≤ 500; abrir solo el
+        // pista_id; olvidar: exactamente uno de pista_id, todo o desde+hasta
+        "escucha.estado" => json!({}),
+        "escucha.continua" => validar_continua_escucha(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "escucha.historial" => validar_historial_escucha(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "escucha.analizar" => validar_analizar_escucha(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "escucha.abrir" => validar_abrir_escucha(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "escucha.olvidar" => validar_olvidar_escucha(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -181,6 +189,16 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "navegacion.estado" => return normalizar_estado_nav(&r).map_err(n),
         "navegacion.modo" => return Ok(normalizar_modo_nav(&r)),
         "tarea.pausar" | "tarea.reanudar" => return Ok(normalizar_pausar_tarea(&r)),
+        // v1.19
+        "escucha.estado" => return normalizar_estado_escucha(&r).map_err(n),
+        "escucha.continua" => return normalizar_continua_escucha(&r),   // el error ya lleva su código («no_disponible: …», «invalido: …»)
+        "escucha.historial" => {
+            let d = descartadas_escucha(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI escucha.historial: {d} pistas descartadas"); }
+            return normalizar_historial_escucha(&r).map_err(n);
+        }
+        "escucha.analizar" | "escucha.abrir" => return Ok(normalizar_resultado_escucha(&r)),
+        "escucha.olvidar" => return Ok(normalizar_olvidar_escucha(&r)),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)

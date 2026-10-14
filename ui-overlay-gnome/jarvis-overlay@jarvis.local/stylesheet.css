@@ -128,6 +128,14 @@
 .jarvis-widget-continua.pausa {
     color: #F0A08C;
 }
+/* v1.19: «● Escuchando lo que suena · <app>» / «Escucha en pausa: reunión» */
+.jarvis-widget-escucha {
+    font-size: 11px;
+    color: #C9A8FF;
+}
+.jarvis-widget-escucha.pausa {
+    color: #F0A08C;
+}
 .jarvis-widget-fecha {
     font-size: 12px;
     font-weight: 500;
@@ -313,6 +321,11 @@
 .jarvis-widget-burbuja:hover {
     border-color: rgba(0, 230, 255, 0.55);
 }
+/* v1.19: plegado mientras escucha (la aprobación pendiente, ámbar, va por delante) */
+.jarvis-widget-burbuja.escucha {
+    border-color: rgba(185, 140, 255, 0.75);
+    box-shadow: 0 4px 18px 0 rgba(185, 140, 255, 0.3);
+}
 .jarvis-widget-burbuja.ambar {
     border-color: rgba(255, 184, 56, 0.7);
 }
@@ -342,4 +355,32 @@
     font-size: 14px;
     font-weight: 600;
     box-shadow: 0 4px 18px 0 rgba(0, 190, 255, 0.25);
+}
+
+/* v1.19 — píldora «Escuchando · <app>»: pequeña, sin orbe, con un punto verde fijo (sin animación: consumo ≈ 0) */
+.jarvis-isla.mini.escucha {
+    border-color: rgba(185, 140, 255, 0.55);
+    box-shadow: 0 2px 12px 0 rgba(185, 140, 255, 0.22);
+}
+.jarvis-isla.mini.escucha .jarvis-isla-punto {
+    background-color: #00E5B0;
+}
+/* interruptor de la escucha del widget (cabecera, junto a «–»): apagado tenue; encendido violeta (el rojo es del micrófono y la reunión) */
+.jarvis-widget-escucha-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    color: rgba(200, 245, 255, 0.6);
+    background-color: rgba(0, 220, 255, 0.06);
+    border: 1px solid rgba(0, 220, 255, 0.2);
+}
+.jarvis-widget-escucha-btn:hover {
+    color: #e8fbff;
+    background-color: rgba(0, 220, 255, 0.18);
+}
+.jarvis-widget-escucha-btn.activo,
+.jarvis-widget-escucha-btn:checked {
+    color: #f3eaff;
+    background-color: rgba(185, 140, 255, 0.25);
+    border-color: rgba(185, 140, 255, 0.8);
 }

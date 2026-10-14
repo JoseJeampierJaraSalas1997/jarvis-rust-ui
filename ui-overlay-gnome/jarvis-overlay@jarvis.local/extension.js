@@ -15,6 +15,9 @@
 // enfoca, mueve, minimiza, maximiza y cierra ventanas, teclea, hace atajos, clics y desplaza, y captura; responde `escritorio.resultado`.
 // Solo acepta órdenes del socket local con el mismo uid; nunca teclea con la pantalla bloqueada ni en diálogos de contraseña; borde
 // cian y aviso mientras controla; Esc cancela (cmd `pc.cancelar`). Al conectar: cmd `escritorio.registrar`. Ver control.js y escritorio.js.
+// v1.19: escucha continua de lo que suena — mientras `escucha.estado` diga `escuchando`, la isla en reposo es la píldora «● Escuchando ·
+// <app>» (sin timeline ni temporizadores; se ve aunque «auto-mostrar» esté apagado: es el indicador de que Jarvis oye). El widget tiene
+// la línea y el botón alternable «Escucha» (`escucha.continua`). La extensión solo se suscribe a `escucha.estado`.
 // Privacidad: los textos del usuario solo se pintan; nunca se escriben en el log.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -184,6 +187,9 @@ export default class JarvisOverlay extends Extension {
         // v1.9 — una solicitud espera al usuario
         case 'atencion':
             return {vista: 'mini', estado: md.textoAtencion, ambar: true};
+        // v1.19 — la escucha continua está oyendo lo que suena
+        case 'escucha':
+            return {vista: 'mini', estado: md.textoEscucha, escucha: true};
         }
         return null;
     }
@@ -243,7 +249,7 @@ export default class JarvisOverlay extends Extension {
         const c = this._contenido();
         if (!c || !this._mostrada) return;
         const exp = c.vista === 'expandida', mini = c.vista === 'mini';
-        this._isla.style_class = 'jarvis-isla' + (c.ambar ? ' ambar' : '') + (exp ? ' expandida' : '') + (mini ? ' mini' : '');
+        this._isla.style_class = 'jarvis-isla' + (c.ambar ? ' ambar' : '') + (c.escucha ? ' escucha' : '') + (exp ? ' expandida' : '') + (mini ? ' mini' : '');
         this._etqEstado.style_class = 'jarvis-isla-estado' + (c.vista === 'compacta' ? '' : mini ? ' mini' : ' pequena');
         this._punto.visible = mini; this._orbe.visible = !mini;
         this._ponerTexto(this._etqEstado, c.estado);
@@ -345,8 +351,9 @@ export default class JarvisOverlay extends Extension {
     _actualizarVisibilidad(animar = true) {
         if (!this._isla) return;
         this._widget?.refrescar();   // v1.10: el widget lee las aprobaciones y la reunión del mismo modelo
-        // v1.9: la píldora de atención se muestra siempre (es una petición del usuario pendiente), aunque auto-mostrar esté apagado
-        const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || ['aviso', 'atencion'].includes(this._modelo.fase));
+        // v1.9: la píldora de atención se muestra siempre (es una petición del usuario pendiente), aunque auto-mostrar esté apagado;
+        // v1.19: la de la escucha también (es el indicador de que Jarvis oye lo que suena)
+        const quiere = this._modelo.fase !== 'oculta' && (this._s.get_boolean('auto-mostrar') || ['aviso', 'atencion', 'escucha'].includes(this._modelo.fase));
         const puede = !Main.sessionMode.isLocked && !this._appEnfocada();
         if (quiere && puede) this._mostrarIsla(animar);
         else this._ocultarIsla(animar && puede);
@@ -387,7 +394,7 @@ export default class JarvisOverlay extends Extension {
     // Timeline sincronizado con el reloj de cuadros del compositor; solo existe con la isla visible
     _sincronizarAnimacion() {
         // v1.8: la píldora de la reunión y el «acta guardada» no animan el orbe (consumo bajo durante horas)
-        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta', 'atencion', 'tarea'].includes(this._modelo?.fase);
+        const activa = this._mostrada && this._st.enable_animations && !['reunion', 'acta', 'atencion', 'tarea', 'escucha'].includes(this._modelo?.fase);
         if (activa && !this._tl) {
             this._tPrev = GLib.get_monotonic_time();
             this._tl = new Clutter.Timeline({actor: this._orbe, duration: 1000, repeat_count: -1});
@@ -423,7 +430,7 @@ export default class JarvisOverlay extends Extension {
             return;
         }
         if (ev.tipo === 'hola-error') { this._cerrarBus(); this._fuente = 'dbus'; this._reconectar(); return; }
-        if (ev.tipo === 'hola' || (ev.inicial && ev.tipo !== 'reunion')) {   // foto inicial: no abre la isla
+        if (ev.tipo === 'hola' || (ev.inicial && ev.tipo !== 'reunion' && ev.tipo !== 'escucha')) {   // foto inicial: no abre la isla (v1.8 reunión y v1.19 escucha sí)
             this._backoff = 250;
             // v1.8: pide el estado de la reunión para recuperar una en curso (un backend antiguo responde con error: se ignora)
             if (ev.tipo === 'hola' || ev.tipo === 'estado') {
@@ -495,6 +502,8 @@ export default class JarvisOverlay extends Extension {
             this._modelo.fase = 'oculta'; this._modelo.reiniciar();
         } else if (this._modelo.fase === 'oculta' && this._modelo.reunion) {
             this._modelo.fase = 'reunion';   // v1.8: el atajo vuelve a mostrar la píldora de la reunión
+        } else if (this._modelo.fase === 'oculta' && this._modelo.escuchando) {
+            this._modelo.fase = 'escucha';   // v1.19: y la de la escucha
         } else if (this._modelo.fase === 'oculta') {
             this._modelo.fase = 'aviso'; this._programarSalida();
         }
@@ -609,6 +618,8 @@ export default class JarvisOverlay extends Extension {
                     'ejecutor.solicitud',
                     // v1.15: manos libres permanente (línea «Te escucho siempre» del widget)
                     'conversacion.*',
+                    // v1.19: escucha continua (píldora «Escuchando» y botón del widget); solo el estado, no las tarjetas
+                    'escucha.estado',
                     // v1.17 B: control del escritorio (el backend manda las órdenes solo a esta conexión)
                     'escritorio.orden']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
@@ -677,6 +688,8 @@ export default class JarvisOverlay extends Extension {
         if (this._modelo?.enTurno) this._aplicar({tipo: 'fin', resultado: 'error'});
         // sin backend no hay reunión que mostrar (al reconectar se pide reunion.estado)
         if (this._modelo?.reunion) this._aplicar({tipo: 'reunion', activa: false, id: null});
+        // v1.19: sin backend nadie escucha (al reconectar el widget vuelve a pedir escucha.estado)
+        if (this._modelo?.escucha) this._aplicar({tipo: 'escucha', continua: false, estado: 'apagada', app: '', motivo: null});
         // v1.9: las solicitudes pendientes viven en el backend: sin él no hay nada que aprobar
         if (this._modelo?.atencion.size) { this._modelo.atencion.clear(); this._modelo.caducas.clear(); if (this._modelo.fase === 'atencion') this._modelo.descansar(); this._programarCaducidad(); this._actualizarVisibilidad(); }
         this._reconectar();
@@ -721,6 +734,7 @@ export default class JarvisOverlay extends Extension {
                     atencion: self._modelo?.atencion.size ?? 0, ambar: !!self._isla?.has_style_class_name?.('ambar'),
                     reunion: !!self._modelo?.reunion, reloj: !!self._tReloj, consejo: self._modelo?.fase === 'consejo',
                     tarea: self._modelo?.fase === 'tarea', pedidoPanel: self._ultimoPedido ?? null,   // v1.12
+                    escucha: self._modelo?.escucha?.estado ?? null,   // v1.19 (sin títulos)
                     fuente: self._fuente, conectado: !!self._conn, animaciones: self._st?.enable_animations,
                     w: self._isla?.width, h: self._isla?.height,
                     widget: self._widget?.diagnostico() ?? null,   // v1.10 C

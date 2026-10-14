@@ -7,6 +7,8 @@
 // v1.13: en la fila de la tarea, quién trabaja (especialista o mesa) con un punto de su color.
 // v1.12: fila de la tarea en segundo plano en curso (título · fase · cronómetro; el mismo temporizador de 1 Hz, solo con una tarea en
 // curso y la tarjeta desplegada y visible) y aviso breve al terminar (✓ / ✕). Clic en cualquiera → la app en el panel de tareas.
+// v1.19: línea «● Escuchando lo que suena · <app>» bajo la de manos libres, botón alternable «Escucha» (`escucha.continua`, solo si el
+// backend la tiene) y, plegado, la burbuja con un aro violeta mientras escucha. Sin temporizadores nuevos.
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
@@ -71,11 +73,18 @@ export class VistaWidget {
         this._etqFecha = etiqueta('jarvis-widget-fecha');
         this._etqContinua = etiqueta('jarvis-widget-continua');   // v1.15: «● Te escucho siempre» / «En pausa: reunión»
         this._etqContinua.visible = false;
-        colCab.add_child(this._etqEstado); colCab.add_child(this._etqFecha); colCab.add_child(this._etqContinua);
+        this._etqEscucha = etiqueta('jarvis-widget-escucha');      // v1.19: «● Escuchando lo que suena · Spotify» / «Escucha en pausa: reunión»
+        this._etqEscucha.visible = false;
+        colCab.add_child(this._etqEstado); colCab.add_child(this._etqFecha); colCab.add_child(this._etqContinua); colCab.add_child(this._etqEscucha);
         this._btnPlegar = new St.Button({style_class: 'jarvis-widget-plegar', label: '–', y_align: Clutter.ActorAlign.START,
             accessible_name: 'Plegar el widget'});
         this._btnPlegar.connect('clicked', () => this._s.set_boolean('widget-plegado', true));
-        cab.add_child(this._huecoOrbe); cab.add_child(colCab); cab.add_child(this._btnPlegar);
+        // v1.19: interruptor de la escucha continua (alternable, como «Reunión» / «Terminar reunión»: `checked` lo expone como pulsado). En
+        // la cabecera, junto a «–»: en la fila de abajo no cabe un cuarto botón cuando dice «Terminar reunión».
+        this._btnEscucha = new St.Button({style_class: 'jarvis-widget-escucha-btn', y_align: Clutter.ActorAlign.START, visible: false,
+            accessible_name: 'Escucha continua apagada: encenderla', child: new St.Icon({icon_name: 'audio-headphones-symbolic', icon_size: 14})});
+        this._btnEscucha.connect('clicked', () => this._cmd(this.modelo.comandoEscucha()));
+        cab.add_child(this._huecoOrbe); cab.add_child(colCab); cab.add_child(this._btnEscucha); cab.add_child(this._btnPlegar);
         this._tarjeta.add_child(cab);
 
         // último intercambio
@@ -329,7 +338,7 @@ export class VistaWidget {
     /** La isla cambió (atenciones, reunión): repinta si afecta al widget. */
     refrescar() {
         if (!this.modelo) return;
-        const r = this.modelo.reunion, firma = `${this.modelo.pendientes}|${r?.id ?? ''}|${r?.inicioTs ?? ''}`;
+        const r = this.modelo.reunion, firma = `${this.modelo.pendientes}|${r?.id ?? ''}|${r?.inicioTs ?? ''}|${this.modelo.textoEscucha}`;   // v1.19
         if (firma !== this._firma) this._render();
     }
     desconectado() { if (this.modelo) { this.modelo.desconectado(); this._render(); } }
@@ -339,6 +348,7 @@ export class VistaWidget {
         this._ext._enviar(this.modelo.comandoEquipo());   // v1.13: nombres y colores del equipo (un backend sin él responde error: se ignora)
         this._ext._enviar(this.modelo.comandoTareas());
         this._ext._enviar(this.modelo.comandoContinua());   // v1.15: estado de manos libres
+        this._ext._enviar(this.modelo.comandoEstadoEscucha());   // v1.19: estado de la escucha (sin escucha.* → error: sin botón)
     }
 
     /** v1.12: fila de la tarea (título · fase recortados; cronómetro y «(+N)» aparte, siempre visibles). */
@@ -357,12 +367,12 @@ export class VistaWidget {
         const md = this.modelo;
         if (!md || !this.actor) return;
         const r = md.reunion;
-        this._firma = `${md.pendientes}|${r?.id ?? ''}|${r?.inicioTs ?? ''}`;
+        this._firma = `${md.pendientes}|${r?.id ?? ''}|${r?.inicioTs ?? ''}|${md.textoEscucha}`;
         const n = md.pendientes;
         // burbuja: solo el orbe y la insignia ámbar
         this._insignia.visible = n > 0; this._insignia.text = n > 9 ? '9+' : String(n);
         if (n > 0) { const [, an] = this._insignia.get_preferred_width(-1); this._insignia.set_position(Math.round(BURBUJA - an + 3), -3); }
-        this._burbuja.style_class = 'jarvis-widget-burbuja' + (n ? ' ambar' : '');
+        this._burbuja.style_class = 'jarvis-widget-burbuja' + (n ? ' ambar' : '') + (md.isla.escuchando ? ' escucha' : '');   // v1.19: plegado, se ve que escucha
         if (!this._plegado) {
             this._etqEstado.text = ETIQUETA_ESTADO[md.estado] ?? 'Inactivo';
             this._etqEstado.style_class = `jarvis-widget-estado ${md.estado}`;
@@ -370,6 +380,14 @@ export class VistaWidget {
             const tc = md.textoContinua;   // v1.15
             this._etqContinua.visible = !!tc; this._etqContinua.text = tc ? `● ${tc}` : '';
             this._etqContinua.style_class = 'jarvis-widget-continua' + (md.continua?.activo ? '' : ' pausa');
+            const te = md.textoEscucha;   // v1.19
+            this._etqEscucha.visible = !!te; this._etqEscucha.text = te ? `● ${te}` : '';
+            this._etqEscucha.style_class = 'jarvis-widget-escucha' + (md.isla.escuchando ? '' : ' pausa');
+            const on = md.escuchaEncendida;
+            this._btnEscucha.visible = md.escuchaSoportada === true && md.estado !== 'desconectado';
+            this._btnEscucha.checked = on;
+            this._btnEscucha.accessible_name = on ? 'Escucha continua encendida: apagarla' : 'Escucha continua apagada: encenderla';
+            this._btnEscucha.style_class = 'jarvis-widget-escucha-btn' + (on ? ' activo' : '');
             this._etqTu.text = md.tu ? `«${md.tu}»` : ''; this._filaTu.visible = !!md.tu;
             this._etqJarvis.text = md.jarvis; this._filaJarvis.visible = !!md.jarvis;
             this._etqVacio.visible = !md.tu && !md.jarvis;
@@ -475,6 +493,7 @@ export class VistaWidget {
             capa: this._capa, opacidad: this.actor?.opacity, monitor: this._monitor,
             timeline: !!this._tl, temporizadores: ['_tWReloj', '_tWCrono', '_tWVence'].filter(k => this[k]),
             continua: this._etqContinua?.visible ? this._etqContinua.text : '',   // v1.15
+            escucha: {estado: md?.escucha?.estado ?? null, boton: !!this._btnEscucha?.visible, encendida: !!md?.escuchaEncendida},   // v1.19 (sin títulos)
             pendientes: md?.pendientes ?? 0, estado: md?.estado, grabando: !!md?.grabando, aviso: !!md?.aviso,
             flujo: f ? {pasos: f.pasos.length, paso: f.actual ? f.pasos.indexOf(f.actual) + 1 : 0, fin: f.fin} : null,
             estudio: md?.estudio ? {pct: md.estudio.pct, fin: md.estudio.fin, pausado: md.estudio.pausado} : null,
@@ -483,6 +502,6 @@ export class VistaWidget {
                 fila: !!this._btnTarea?.visible, especialista: md.tarea?.esp ?? null, mesa: md.tarea?.esps?.length ?? 0,
                 color: md.partesTarea(Date.now())?.color ?? null, equipo: md.equipo.size} : null,   // v1.12 (sin títulos); v1.13: quién (ids)
             botones: {tarea: rect(this._btnTarea), tareaFin: rect(this._btnTareaFin), ptt: rect(this._btnPtt), reunion: rect(this._btnReunion), app: rect(this._btnApp), plegar: rect(this._btnPlegar),
-                pendientes: rect(this._btnPend), burbuja: rect(this._burbuja), tarjeta: rect(this._tarjeta)}};
+                pendientes: rect(this._btnPend), burbuja: rect(this._burbuja), tarjeta: rect(this._tarjeta), escucha: rect(this._btnEscucha)}};
     }
 }
