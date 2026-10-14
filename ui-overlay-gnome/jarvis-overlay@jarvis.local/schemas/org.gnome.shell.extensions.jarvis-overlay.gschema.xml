@@ -65,5 +65,9 @@
       <default>false</default>
       <summary>Widget plegado a una burbuja con el orbe</summary>
     </key>
+    <key name="medios-dir" type="s">
+      <default>''</default>
+      <summary>v1.17: carpeta de medios de Jarvis (vacío = $XDG_DATA_HOME/jarvis/medios); las capturas van solo a su subcarpeta capturas/</summary>
+    </key>
   </schema>
 </schemalist>

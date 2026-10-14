@@ -140,10 +140,107 @@ botón «Pantalla» de la app); la región es toda la ventana (no un círculo).
 Pruebas: `node --test tests/holo.test.mjs` (reconocimiento y posición). En el shell anidado (`ui-tauri/tests/capturas_v116.py`) se comprueba
 con `Shell.Eval` que mutter tiene la ventana `jarvis-holo` con `is_above()` y `is_on_all_workspaces()` a `true`.
 
+## Control del escritorio (v1.17 B)
+
+La extensión vive en el compositor, así que es la única pieza que en GNOME Wayland puede listar y mover ventanas, teclear y hacer clic
+por Jarvis. Lo hacen `control.js` (la parte de GNOME) y `escritorio.js` (lógica pura, probada con Node). Protocolo del contrato
+(`docs/ipc/contrato-app-v1.md`, «Protocolo v1.17», apartado 2; esquema y fixtures en `jarvis/ipc/schema/` de la rama del backend):
+
+1. En el `hola`, la extensión se suscribe a **`escritorio.orden`**. Cuando el backend acepta el `hola`, manda el cmd
+   **`escritorio.registrar {version, acciones}`** con las 11 acciones (→ resp `{plazo_s}`).
+2. El backend publica el **evento `escritorio.orden {orden_id:"d-<10 hex>", accion, args, plazo_s}`**, solo a esta conexión.
+3. La extensión responde con el **cmd `escritorio.resultado {orden_id, ok, datos?|error?:{codigo, mensaje, motivo?}}`**
+   (→ resp `{aceptado}`). Las órdenes se ejecutan en serie.
+
+| `accion` | `args` | `datos` (si `ok`) | Cómo |
+|---|---|---|---|
+| `ventanas` | `{}` | `{ventanas:[{id, app, titulo, pid, enfocada, minimizada, espacio, …}]}` | ventanas normales y diálogos de `global.get_window_actors()`, de la de arriba a la de abajo. `id` = `Meta.Window.get_id()` (entero), `app` = id de la app (`Shell.WindowTracker`, p. ej. `org.gnome.TextEditor`). Extra: `nombre`, `wm_class`, `maximizada`, `x`, `y`, `ancho`, `alto`, `tipo` |
+| `enfocar` | `{id}` / `{app}` / `{titulo}` | `{id, ventana}` | `Main.activateWindow` (también la desminimiza); comprueba que el foco llegó (un reintento) o responde `interno`. `app` por id, nombre visible o `wm_class`; `titulo` por subcadena, sin mayúsculas ni tildes |
+| `mover` | `{id, x, y, ancho, alto}` | `{ventana}` | `move_resize_frame` (antes la desmaximiza o la saca de pantalla completa) |
+| `minimizar` / `maximizar` | `{id}` | `{ventana}` | `minimize()` / `maximize()` |
+| `cerrar` | `{id}` | `{cerrada, editor}` | `delete(global.get_current_time())`, como el botón «×» (la app puede preguntar si guarda). Lo peligroso lo decide el backend antes |
+| `teclear` | `{texto}` (≤ 2000) | `{caracteres, via, dudosos?}` | ver abajo |
+| `atajo` | `{teclas:"ctrl+l"}` | `{teclas, destructivo}` | `ctrl`/`alt`/`shift`/`super` + una tecla: letras, `f1`–`f12`, nombres en inglés o español (`enter`/`intro`, `esc`, `supr`, `avpag`…) y cualquier `Clutter.KEY_*` en minúscula |
+| `clic` | `{x, y, boton?, doble?}` | `{x, y, boton, ventana}` | puntero virtual: `notify_absolute_motion` + `notify_button` (píxeles lógicos) |
+| `desplazar` | `{dx, dy, x?, y?}` (−20…20) | `{dx, dy}` | pasos de rueda con `notify_discrete_scroll` (dy > 0 = abajo) |
+| `captura` | `{ruta, id?}` | `{ruta, ancho, alto, bytes}` | sin `id`, `Shell.Screenshot.screenshot` (pantalla entera, sin el borde cian); con `id`, el actor de la ventana (`paint_to_content` + `composite_to_stream`), sin enfocarla |
+
+**Teclear.** Dispositivos virtuales de Clutter (`seat.create_virtual_device(KEYBOARD_DEVICE)` y `POINTER_DEVICE`):
+- Si la ventana tiene un campo de texto con el método de entrada de Wayland (text-input: GTK, GNOME, Qt…), el texto se confirma con
+  `Main.inputMethod.commit()`, igual que el teclado en pantalla de GNOME. Así llega cualquier Unicode (tildes, ñ, «», €, —, emoji), sin
+  depender de la distribución del teclado. `\n` y `\t` se pulsan como Intro y Tab, con 80 ms a cada lado: sin esa pausa, un Intro
+  podía llegar después del texto que lo sigue.
+- Si no (XWayland, Chrome sin IME de Wayland…), se teclea tecla a tecla con `notify_keyval` y `Clutter.unicode_to_keysym`. Mutter añade
+  Mayús o AltGr según el nivel, pero solo pulsa keysyms que existan en la distribución activa. En **latam** y **es**, á é í ó ú ü (y à,
+  â…) van como tecla muerta + letra; en latam, «¿» y «¡» se pulsan por su tecla física (mutter escogía otra con nivel 4 y salía «'»).
+  `dudosos` cuenta los caracteres fuera de Latin-1 (salvo €) que pueden no llegar por esta vía.
+- El texto se normaliza a NFC. No se admiten caracteres de control ni invisibles (bidi, ancho cero).
+
+**Seguridad en la extensión** (además de la política del backend):
+- **Solo el bus de Jarvis.** Las órdenes solo se aceptan como *evento* de la conexión al socket local. Además, el par del socket tiene
+  que tener **nuestro mismo uid** (`SO_PEERCRED` con `Gio.Socket.get_credentials`). La interfaz D-Bus `local.jarvis.Overlay` no expone
+  nada de esto.
+- **No teclea en ventanas de contraseña.** `teclear` y `atajo` se rechazan (`prohibido`) si la ventana enfocada es de contraseña,
+  polkit o llavero: `wm_class`/app-id `gcr-prompter`, `polkit-*-authentication-agent*`, `pinentry*`, `*askpass*`, `*keyring*`,
+  KeePassXC, 1Password o Bitwarden, o un diálogo (`Meta.WindowType` DIALOG/MODAL_DIALOG) cuyo título pide una contraseña. `clic` se
+  rechaza si cae sobre una de esas ventanas.
+- **Ni con un diálogo del shell.** Con un diálogo modal del propio shell a la vista (polkit y llavero de GNOME, «Ejecutar un comando»,
+  apagar), se rechazan todas las acciones de entrada: `teclear`, `atajo`, `clic` y `desplazar`.
+- **Ni secretos.** `teclear` también rechaza lo que parece un secreto: números de tarjeta (Luhn), claves privadas y tokens conocidos.
+- **Pantalla bloqueada.** Si llegara una orden con la pantalla bloqueada, se responde `no_permitido` (`motivo:"bloqueado"`). En la
+  práctica GNOME **desactiva la extensión al bloquear** (no declara `unlock-dialog`), así que no queda nadie que obedezca y el backend
+  agota su plazo (`tiempo`).
+- **Indicador visible.** Mientras Jarvis controla (desde la primera orden hasta 6 s después de la última), hay un **borde cian sutil**
+  en cada monitor y abajo al centro la píldora **«Jarvis está usando tu PC · Esc para parar»**. Ninguno de los dos recibe clics.
+- **Esc para parar.** Mientras dura el control, la extensión reserva **Esc** (`global.display.grab_accelerator`). Al pulsarla:
+  - se para lo que esté en curso (la orden en vuelo responde `no_permitido` con `motivo:"cancelado"`);
+  - se quita el aviso;
+  - se rechazan las órdenes de los 4 s siguientes;
+  - se manda el cmd **`pc.cancelar {}`**, el mismo «Parar» de la app y el «para» por voz, que corta el bucle de «usar la computadora».
+
+  Una Esc que manda el propio Jarvis (`atajo "esc"`) no cancela. Al bloquear la pantalla también se cancela.
+- **Capturas.** La ruta tiene que ser `<medios>/capturas/<nombre>.png`, directamente en esa carpeta y con un nombre simple, sin `..`.
+  `<medios>` es la clave `medios-dir`; si está vacía, `$XDG_DATA_HOME/jarvis/medios`, la del backend.
+  - La carpeta se crea con 0700 si no existe, y tiene que ser del usuario y no un enlace simbólico.
+  - El archivo se crea con `G_FILE_CREATE_PRIVATE` (**0600**), nunca se sobrescribe y no sigue enlaces.
+  - Sin `ruta`, se usa `escritorio-<fecha>-<aleatorio>.png`.
+- **Privacidad.** Ni los textos tecleados ni los títulos de ventanas van al log. `Diagnostico` solo dice si está activo, cuántas
+  órdenes van, la última acción y su código, si Esc está reservada y si hay método de entrada.
+
+Clave GSettings nueva: `medios-dir` (s, `''`).
+
+**Pruebas:**
+- `node --test tests/escritorio.test.mjs` cubre:
+  - el mapeo de teclas: tildes, ñ, mayúsculas, símbolos, €, emoji, NFD, teclas muertas en latam/es y teclas físicas;
+  - los atajos y su análisis;
+  - la validación de órdenes con las 11 acciones y sus rechazos;
+  - las rutas de captura;
+  - las ventanas protegidas, los secretos y la elección de ventana;
+  - los fixtures del contrato, si la rama del backend está en `../wt-control`.
+- `nested-test/probar-escritorio.sh [DIR] [--editor] [--bloqueo]` prueba en el shell anidado, aislado como `probar-isla.sh`, con la
+  distribución latam y una carpeta de medios temporal. El bus falso `bus_escritorio.py` manda órdenes de verdad y valida cada mensaje,
+  en los dos sentidos, contra `bus-v1.schema.json` del backend (`ESQUEMA_BUS=…`). Las ventanas GTK4 de prueba (`ventana_texto.py`)
+  vuelcan a un JSON lo que les llega. Comprueba:
+  - `ventanas`, `enfocar` (por título, por id, por app y una minimizada), `mover`, `maximizar`, `minimizar` y `cerrar`;
+  - `teclear` por el método de entrada (texto con tildes, ñ, ¿¡, «», €, —, emoji, saltos de línea y tabuladores, exacto) y tecla a tecla
+    (latam: «Hola Mundo! año ÑU á é í ó ú ü ¿? ¡sí! 123 @#», exacto);
+  - `atajo` (`ctrl+a`; `ctrl+w` marcado como destructivo), `clic` izquierdo y derecho, y `desplazar`;
+  - `captura` de la pantalla (1280×720) y de una ventana: 0600 y carpeta 0700. Rechaza rutas fuera, con `..`, en subcarpetas o con otra
+    extensión, no sobrescribe y no sigue un enlace;
+  - los rechazos de seguridad: el diálogo de llavero, el diálogo del shell y un número de tarjeta;
+  - la Esc del usuario (desde otro teclado virtual) → `pc.cancelar`, también a mitad de un tecleo largo (que se corta), sin que la Esc de
+    Jarvis cancele;
+  - que el aviso se apaga solo;
+  - con `--editor`, **gnome-text-editor** de verdad: teclear con tildes + `ctrl+s` guarda el texto exacto;
+  - con `--bloqueo`, que con la pantalla bloqueada no se ejecuta nada.
+
+  Resultado: **59/59 OK** (dos pasadas seguidas). El log del shell queda sin textos tecleados.
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.
 - `holo.js` (v1.16): reconocer la ventana `jarvis-holo` y colocarla (lógica pura).
+- `escritorio.js` / `control.js` (v1.17 B): control del escritorio (lógica pura / GNOME). Ver «Control del escritorio».
 - `widget.js` (v1.10): lógica pura del widget — eventos extra (`flujo.*`, `estudio.*`, `turno.respuesta`, `resp`/`error` de sus comandos),
   `ModeloWidget` (estado, último intercambio, flujos, estudio, comandos con `id` único, vencimientos; lee las aprobaciones y la reunión del
   `ModeloIsla` compartido), fecha/hora en español, recorte con elipsis, posición por defecto y ajuste al monitor. Test: `tests/widget.test.mjs`.
@@ -158,7 +255,7 @@ con `Shell.Eval` que mutter tiene la ventana `jarvis-holo` con `is_above()` y `i
 - **Fallback D-Bus** `local.jarvis.Overlay` (`/local/jarvis/Overlay`): métodos `SetEstado(s)`, `SetRms(d)` (solo si no hay socket), `Mostrar(b)` y `Alternar()`, y propiedades `Estado`, `FuenteActiva` y `Diagnostico`.
 - **Atajo** `atajo` (por defecto `<Super>space`): muestra u oculta la isla. No se registra si choca con otro atajo (fuente de entrada o IBus) salvo que actives `forzar-atajo`.
 
-Claves GSettings (`org.gnome.shell.extensions.jarvis-overlay`): `atajo`, `forzar-atajo`, `auto-mostrar`, `ocultar-tras-ms` (4000), `socket-ruta`, `app-comando`, `atencion-al-frente` (v1.9, `true`) y, para el widget (v1.10):
+Claves GSettings (`org.gnome.shell.extensions.jarvis-overlay`): `atajo`, `forzar-atajo`, `auto-mostrar`, `ocultar-tras-ms` (4000), `socket-ruta`, `app-comando`, `atencion-al-frente` (v1.9, `true`), `medios-dir` (v1.17, `''` = `$XDG_DATA_HOME/jarvis/medios`) y, para el widget (v1.10):
 
 | Clave | Tipo | Defecto | Qué hace |
 |---|---|---|---|
@@ -231,6 +328,20 @@ gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensio
 - **Para que aparezca al decir «Jarvis»**, el backend debe correr con el bus (`JARVIS_BUS_V1=1`, lo hace `scripts/jarvis-app`) y con el despertar por voz de la rama `app/despertar`. Sin `despertar.detectado`, la isla se abre igualmente con PTT/oneshot (`estado.cambio` `escuchando`/`grabando`).
 
 ## Limitaciones conocidas
+
+- v1.17 B (control del escritorio):
+  - **Tecla a tecla** (apps sin método de entrada de Wayland: XWayland, Chrome sin `--enable-wayland-ime`) solo llega lo que tenga
+    tecla en la distribución activa. En latam: «—» y los emoji no llegan; sí €, «», ñ, ¿¡ y las vocales acentuadas. Mutter avisa con
+    «No keycode found for keyval» en el journal, pero la extensión no puede saberlo: lo resume `dudosos`. Las teclas muertas solo
+    están para latam y es; otras distribuciones con vocales acentuadas por tecla muerta (pt, us+intl…) usan el keysym directo.
+  - El texto por el método de entrada va al campo con foco de la ventana enfocada. Si la ventana acaba de abrirse, conviene `enfocar`
+    antes: la última ventana mapeada se lleva el foco al aparecer.
+  - `captura` de una ventana usa su actor: sin sombras de otras ventanas encima, pero sin el cursor. Una ventana minimizada no se puede
+    capturar (`invalido`).
+  - Con la pantalla bloqueada GNOME desactiva la extensión: el backend recibe `tiempo`, no un error explícito.
+  - Esc se reserva solo mientras dura el control (hasta 6 s después de la última orden): en ese rato, una Esc del usuario para a Jarvis
+    y no le llega a la app.
+  - El aviso «Esc para parar» sale en el monitor principal; el borde, en todos.
 
 - v1.10 (widget):
   - El modo `escritorio` usa `Main.layoutManager._backgroundGroup` (privado de GNOME Shell; si desapareciera, el widget cae a `encima`).
