@@ -96,6 +96,12 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "holo.auto.set" => validar_holo_auto(&datos).map_err(|e| format!("invalido: {e}"))?,
         // v1.17: «Parar» del indicador «usando tu PC» y estado del control (van vacíos)
         "pc.cancelar" | "web.clientes" | "escritorio.estado" => json!({}),
+        // v1.18: memoria de navegación (filtros validados; olvidar: una sola de pagina_id, dominio o todo; modo por perfil)
+        "navegacion.lista" => validar_lista_nav(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "navegacion.olvidar" => validar_olvidar_nav(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "navegacion.modo" => validar_modo_nav(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "navegacion.estado" => json!({}),
+        "tarea.pausar" | "tarea.reanudar" => validar_pausar_tarea(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -165,6 +171,16 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "pc.cancelar" => return Ok(normalizar_cancelar_pc(&r)),
         "web.clientes" => return normalizar_clientes_web(&r).map_err(n),
         "escritorio.estado" => return Ok(normalizar_estado_escritorio(&r)),
+        // v1.18
+        "navegacion.lista" => {
+            let d = descartadas_nav(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI navegacion.lista: {d} páginas descartadas"); }
+            return normalizar_lista_nav(&r).map_err(n);
+        }
+        "navegacion.olvidar" => return Ok(normalizar_olvidar_nav(&r)),
+        "navegacion.estado" => return normalizar_estado_nav(&r).map_err(n),
+        "navegacion.modo" => return Ok(normalizar_modo_nav(&r)),
+        "tarea.pausar" | "tarea.reanudar" => return Ok(normalizar_pausar_tarea(&r)),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)

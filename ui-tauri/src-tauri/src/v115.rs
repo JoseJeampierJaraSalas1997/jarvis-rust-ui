@@ -210,6 +210,10 @@ pub fn normalizar_nodo(d: &Value, pedido: &str) -> Result<Value, String> {
     if let Some(r) = d.get("ruta").and_then(Value::as_str).filter(|r| !r.trim().is_empty() && r.chars().count() <= MAX_RUTA && !r.chars().any(char::is_control)) {
         o.insert("ruta".into(), r.trim().into());
     }
+    // v1.18 (F): el informe de un análisis (artefacto v1.9) — `artefacto_id` del nodo o de una de sus acciones
+    let art = d.get("artefacto_id").and_then(Value::as_str)
+        .or_else(|| d.get("acciones").and_then(Value::as_array).and_then(|a| a.iter().find_map(|x| x.get("artefacto_id").and_then(Value::as_str))));
+    if let Some(a) = art.filter(|a| super::id_artefacto(a)) { o.insert("artefacto_id".into(), a.into()); }
     Ok(Value::Object(o))
 }
 /// Bloques descartados al normalizar (para el registro de depuración).

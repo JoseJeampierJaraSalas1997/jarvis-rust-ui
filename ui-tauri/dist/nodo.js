@@ -26,7 +26,7 @@ export const ICO = {
 export const ACCIONES = {narrar: 'Escúchalo', preguntar: 'Preguntar sobre esto', abrir: 'Abrir', continuar: 'Continuar'};
 const ORDEN_ACC = ['narrar', 'preguntar', 'abrir', 'continuar'];
 const ARTICULO = {sesion: 'la sesión', tarea: 'la tarea', skill: 'la skill', proyecto: 'el proyecto', dato: 'el dato', persona: 'la persona',
-  documento: 'el documento', tema: 'el tema', especialista: 'el especialista', yo: 'lo que sabes de mí'};
+  documento: 'el documento', tema: 'el tema', especialista: 'el especialista', pagina: 'la página', yo: 'lo que sabes de mí'};
 
 export const nombreTipo = (t) => (t === 'yo' ? 'Tú' : TIPOS[t]?.nombre || 'Nodo');
 const unaLinea = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -107,7 +107,21 @@ const hora = (ts) => (typeof ts === 'number' && ts > 0 ? new Date(ts * 1000).toL
  * @param o.decir      (texto) → se lo pide a Jarvis como si se escribiera
  * @param o.limDer     () → px del borde izquierdo del panel de conversación
  */
-export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, decir, limDer, rm, log, prueba, tiraMedios}) {
+/** v1.18: URL http/https de una página (la ruta de su acción `abrir`), o null. */
+export function urlDePagina(m) {
+  if (m?.tipo !== 'pagina') return null;
+  const a = (m.acciones || []).find((x) => x && x.tipo === 'abrir' && /^https?:\/\/[^\s]+$/i.test(String(x.ruta || '')));
+  return a ? a.ruta : /^https?:\/\/[^\s]+$/i.test(String(m.ruta || '')) ? m.ruta : null;
+}
+/** v1.18 (F): id del informe de un nodo `tarea` (el del detalle o, si no, el que conoce el panel de tareas por su `tarea_id`). */
+export function informeDeNodo(m, porTarea) {
+  if (m?.tipo !== 'tarea') return null;
+  if (m.artefacto_id) return m.artefacto_id;
+  const k = String(m.id || '').match(/\bk-[0-9a-f]+/i);
+  return (k && porTarea ? porTarea(k[0]) : null) || null;
+}
+
+export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, decir, limDer, rm, log, prueba, tiraMedios, verInforme, informeDeTarea}) {
   const $ = (id) => document.getElementById(id);
   const el = $('ncentro'), cont = $('nc-c'), accs = $('nc-acc'), voz = $('nc-voz'), estadoEl = $('nc-estado');
   let abierto = false, m = null, token = 0, soportado = null, narrable = true, focoAntes = null, tSalir = 0, rect = null;
@@ -199,6 +213,28 @@ export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, 
     pintarVoz();
     cont.replaceChildren();
     if (m.resumen) { const r = h('div', 'nc-res nc-md'); r.appendChild(renderMarkdown(m.resumen)); cont.appendChild(r); }
+    // v1.18: una página muestra su URL (copiable; «Abrir» se lo pide a Jarvis) y una tarea de análisis, su informe
+    const url = urlDePagina(m);
+    if (url) {
+      const s = h('section', 'nc-b nc-url'); s.setAttribute('aria-label', 'Dirección de la página');
+      s.appendChild(h('h3', 'nc-sec', 'DIRECCIÓN'));
+      const fila = h('div', 'nc-url-f'), c = h('code', null, url); c.title = url;
+      const cp = h('button', 'mini nc-url-cp', 'Copiar'); cp.type = 'button';
+      cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); cp.textContent = 'Copiado ✓'; } catch { cp.textContent = 'No se pudo'; } setTimeout(() => { cp.textContent = 'Copiar'; }, 1500); });
+      fila.append(c, cp); s.appendChild(fila); cont.appendChild(s);
+    }
+    const inf = informeDeNodo(m, informeDeTarea);
+    if (inf && verInforme) {
+      const s = h('section', 'nc-b nc-informe'); s.setAttribute('aria-label', 'Informe del análisis');
+      s.appendChild(h('h3', 'nc-sec', 'INFORME'));
+      const b = h('button', 'mini prim nc-inf'); b.type = 'button'; b.dataset.artefacto = inf;
+      b.innerHTML = svg(ICO.archivo) + '<span>Ver el informe</span>';
+      b.addEventListener('click', async () => {
+        log && log(`nodo informe ${m.id} → ${inf}`);
+        if (!(await verInforme(inf))) estado('Jarvis ya no tiene ese informe.', 'error');
+      });
+      s.appendChild(b); cont.appendChild(s);
+    }
     for (const b of m.bloques || []) cont.appendChild(bloque(b));
     if (!(m.bloques || []).length && !m.resumen) cont.appendChild(h('p', 'nc-vacio', m.parcial ? 'Este nodo no tiene más detalle guardado.' : 'Sin detalle.'));
     if ((m.relacionados || []).length) {
@@ -239,6 +275,12 @@ export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, 
     } else if (b.tipo === 'texto') {
       if (b.titulo) s.appendChild(h('h3', 'nc-sec', b.titulo.toUpperCase()));
       const d = h('div', 'nc-md'); d.appendChild(renderMarkdown(b.texto)); s.appendChild(d);
+    } else if (b.tipo === 'lista' && m?.tipo === 'pagina' && /^temas$/i.test(b.titulo || '')) {   // v1.18: temas de una página como chips
+      s.classList.add('nc-temas');
+      s.appendChild(h('h3', 'nc-sec', 'TEMAS'));
+      const ul = h('ul', 'nc-chips');
+      for (const i of b.items) { const li = h('li'); const c = h('span', 'nc-chip nc-tema'); c.innerHTML = icono(TIPOS.tema.forma, TIPOS.tema.col) + '<span></span>'; c.lastChild.textContent = corta(i, 42); li.appendChild(c); ul.appendChild(li); }
+      s.appendChild(ul);
     } else if (b.tipo === 'lista') {
       if (b.titulo) s.appendChild(h('h3', 'nc-sec', b.titulo.toUpperCase()));
       const ul = h('ul', 'nc-lista'); for (const i of b.items) ul.appendChild(h('li', null, i)); s.appendChild(ul);
@@ -402,6 +444,15 @@ export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, 
       }
       case 'cerrado': return abierto ? -1 : 300;
       case 'info': log && log('nodo info ' + JSON.stringify(info())); return 100;
+      // v1.18: «!nodo:pagina» registra lo que se ve de una página (URL, temas, visitas); «!nodo:informe» pulsa «Ver el informe»
+      case 'pagina': {
+        if (!m || m.tipo !== 'pagina' || m.parcial) return -1;
+        const temas = [...cont.querySelectorAll('.nc-temas .nc-chip')].map((x) => x.textContent);
+        const vis = [...cont.querySelectorAll('.nc-lista li')].length;
+        log && log(`nodo pagina url=${urlDePagina(m) || '-'} resumen=${m.resumen ? 'sí' : 'no'} temas=${temas.join('|')} visitas=${vis} acciones=${[...accs.children].map((b) => b.dataset.accion).join(',')}`);
+        return 200;
+      }
+      case 'informe': { const b = cont.querySelector('.nc-inf'); if (!b) return -1; b.click(); return 900; }
       default: return 0;
     }
   }

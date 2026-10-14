@@ -54,6 +54,9 @@ bus_falso_v113.py (equipo de especialistas: «@investigador …», «pregúntale
 libres permanente conversacion.continua.*; --continua-activa, --sin-v115).
 v1.16: ver bus_falso_v116.py (galería multimedia y pantalla flotante: «enséñame la captura de ayer»,
 «ponte en pantalla», «quita la pantalla», «activa manos libres»; --con-medios, --medios-desconocido).
+v1.18: ver bus_falso_v118.py (memoria de navegación: navegacion.lista/olvidar/estado/modo, «comparte esta página» → navegacion.nueva
+sin y con resumen, nodos pagina/tema; análisis en segundo plano: «en segundo plano, haz un análisis completo de …» → tarea con etapas,
+tarea.pausar/reanudar e informe como artefacto; --con-navegacion, --sin-v118, --escala-analisis F).
 v1.17: ver bus_falso_v117.py (control total: «abre Chrome con mi perfil de aybarsac», «en esa página dale clic a Reportes», «envía el
 formulario» → tarjeta web, «cierra la ventana de LibreOffice» → tarjeta de escritorio, «usa la PC para …» → pasos y pc.cancelar, «mira este
 documento»; --sin-v117, --escala-pc F, --caer-tras S: el backend se cae solo a los S s del primer hola).
@@ -77,6 +80,7 @@ from bus_falso_v114 import V114, probar_v114  # noqa: E402  (v1.14: ejecutar —
 from bus_falso_v115 import V115, probar_v115  # noqa: E402  (v1.15: centro del grafo funcional y manos libres permanente)
 from bus_falso_v116 import V116, probar_v116  # noqa: E402  (v1.16: galería multimedia y pantalla flotante)
 from bus_falso_v117 import V117, probar_v117, probar_caida  # noqa: E402  (v1.17: control total y backend caído)
+from bus_falso_v118 import V118, probar_v118  # noqa: E402  (v1.18: memoria de navegación y análisis en segundo plano)
 
 MAX_LINEA = 64 * 1024
 ESTADO_INICIAL = {"estado": "inactivo", "modo": "ptt", "motivo": "arranque"}
@@ -316,7 +320,7 @@ class Cliente:
         self.enviar({"v": 1, "tipo": "evento", "nombre": nombre, "ts": round(time.time(), 6), "seq": self.seq, "datos": datos})
 
 
-class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
+class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117, V118):
     """Estado de un Jarvis de mentira, compartido por todos los clientes."""
 
     FRASES = ["Jarvis, ¿qué tengo pendiente para hoy?", "Pon una alarma a las siete y media de la mañana.",
@@ -363,7 +367,8 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
                  con_procesos=False, caduca_ejecutor=300.0, escala_proceso=1.0,
                  continua_activa=False, sin_v115=False, continua_sin_perfil=False,
                  con_medios=False, medios_desconocido=False,
-                 sin_v117=False, caer_tras=0.0, escala_pc=1.0):
+                 sin_v117=False, caer_tras=0.0, escala_pc=1.0,
+                 sin_v118=False, con_navegacion=False, escala_analisis=1.0):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
         self.grabando_desde, self.sesion, self.log = None, secrets.token_hex(6), log
         # v1.1: perfil de voz y enrolamiento (umbrales de duración ajustables para la autoprueba)
@@ -390,6 +395,7 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
         self.iniciar_v115(continua_activa=continua_activa, sin_v115=sin_v115, continua_sin_perfil=continua_sin_perfil)
         self.iniciar_v116(con_medios=con_medios, medios_desconocido=medios_desconocido)
         self.iniciar_v117(sin_v117=sin_v117, caer_tras=caer_tras, escala_pc=escala_pc)
+        self.iniciar_v118(sin_v118=sin_v118, con_navegacion=con_navegacion, escala_analisis=escala_analisis)
         self.atencion_tras = atencion_tras
         if con_historial:
             self.historial = historial_ejemplo()
@@ -853,7 +859,9 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
     def router(self, tid, texto):
         """Router falso (v1.2): devuelve la corrutina que responde según la vía."""
         low = texto.lower()
-        r = self.router_v117(tid, texto)  # v1.17: Chrome con perfil, web, escritorio, usar la PC (antes que «abre …» de v1.14)
+        r = self.router_v118(tid, texto)  # v1.18: «comparte esta página», «análisis completo de …»
+        if r is None:
+            r = self.router_v117(tid, texto)  # v1.17: Chrome con perfil, web, escritorio, usar la PC (antes que «abre …» de v1.14)
         if r is None:
             r = self.router_v114(tid, texto)  # v1.14: ejecutar («abre …», «ejecuta …», «levanta …»)
         if r is None:
@@ -945,6 +953,9 @@ class Jarvis(V19, V110, V111, V112, V113, V114, V115, V116, V117):
             return True, {"nodos": self.nodos, "aristas": self.aristas, "actualizado": round(time.time(), 3)}
         if nombre == "estado.get":
             return True, self.estado
+        r = self.cmd_v118(nombre, d)   # v1.18: navegacion.*, tarea.pausar|reanudar y memoria.nodo de páginas, temas y análisis
+        if r is not None:
+            return r
         r = self.cmd_deleg(nombre, d)
         if r is not None:
             return r
@@ -1187,7 +1198,7 @@ async def probar(ruta):
             eventos.append(json.loads(await asyncio.wait_for(r.readline(), 10)))
 
     eventos = []
-    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*", "artefacto.*", "atencion.*", "sistema.*", "estudio.*", "flujo.*", "palabra.*", "tarea.*", "ejecutor.*", "conversacion.*", "medios.*", "holo.*"]})
+    h = await cmd("hola", {"cliente": "autoprueba", "version": "0", "v_soportadas": [1], "suscribir": ["estado.*", "tts.*", "turno.*", "enrolamiento.*", "memoria.*", "delegacion.*", "archivos.*", "reunion.*", "artefacto.*", "atencion.*", "sistema.*", "estudio.*", "flujo.*", "palabra.*", "tarea.*", "ejecutor.*", "conversacion.*", "medios.*", "holo.*", "navegacion.*"]})
     assert h["tipo"] == "resp" and len(h["datos"]["sesion"]) == 12, h
     assert (await cmd("texto.enviar", {"texto": "   "}))["datos"]["codigo"] == "invalido"
     t = await cmd("texto.enviar", {"texto": "hola"})
@@ -1483,6 +1494,9 @@ async def probar(ruta):
     # v1.17 — control total (Chrome, web, escritorio, usar la PC con Parar, documento)
     eventos.clear()
     await probar_v117(j, cmd, hasta, eventos)
+    # v1.18 — memoria de navegación (lista, búsqueda, modos, olvidar, página nueva en vivo) y análisis en segundo plano
+    eventos.clear()
+    await probar_v118(j, cmd, hasta, eventos)
 
     # v1.1 — voz del usuario
     eventos.clear()
@@ -1606,6 +1620,9 @@ def main():
     ap.add_argument("--sin-v117", action="store_true", help="v1.17: pc.cancelar, web.clientes y escritorio.estado no existen (backend anterior)")
     ap.add_argument("--escala-pc", type=float, default=1.0, help="v1.17: factor de tiempo de los pasos de «usar la PC» (1 = 1,5 s por paso)")
     ap.add_argument("--caer-tras", type=float, default=0.0, help="v1.17: S s después del primer hola, el backend se cae (socket borrado, proceso fuera)")
+    ap.add_argument("--sin-v118", action="store_true", help="v1.18: navegacion.* y tarea.pausar|reanudar no existen (backend anterior)")
+    ap.add_argument("--con-navegacion", action="store_true", help="v1.18: 9 páginas de ejemplo de 3 perfiles (y sus nodos pagina/tema en el grafo)")
+    ap.add_argument("--escala-analisis", type=float, default=1.0, help="v1.18: factor de tiempo del análisis en segundo plano (1 = 1,2 s por paso)")
     ap.add_argument("--estudio-sin-carpetas", action="store_true", help="v1.10: estudio.solicitud con el formato v1.9 (sin carpetas)")
     a = ap.parse_args()
     ruta = a.sock or ruta_por_defecto()
@@ -1632,7 +1649,9 @@ def main():
                                                                           continua_activa=a.continua_activa, sin_v115=a.sin_v115,
                                                                           continua_sin_perfil=a.continua_sin_perfil,
                                                                           con_medios=a.con_medios, medios_desconocido=a.medios_desconocido,
-                                                                          sin_v117=a.sin_v117, caer_tras=a.caer_tras, escala_pc=a.escala_pc))
+                                                                          sin_v117=a.sin_v117, caer_tras=a.caer_tras, escala_pc=a.escala_pc,
+                                                                          sin_v118=a.sin_v118, con_navegacion=a.con_navegacion,
+                                                                          escala_analisis=a.escala_analisis))
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

@@ -21,11 +21,12 @@ export const TIPOS = {
   persona:   {nombre: 'Persona',   plural: 'Personas',   col: '#9BE36B', forma: 'persona'},
   documento: {nombre: 'Documento', plural: 'Documentos', col: '#C9D6DF', forma: 'doc'},
   especialista: {nombre: 'Especialista', plural: 'Equipo', col: '#8FB4FF', forma: 'equipo'},   // v1.13 (cada uno con su color)
+  pagina:    {nombre: 'Página',    plural: 'Páginas',    col: '#4FC8FF', forma: 'globo'},   // v1.18: lo que navegas (sus temas: `tema`)
 };
-const NUEVOS_V19 = ['tema', 'persona', 'documento', 'especialista'];
-const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea', 'tema', 'persona', 'documento', 'especialista'];
+const NUEVOS_V19 = ['tema', 'persona', 'documento', 'especialista', 'pagina'];
+const ORDEN_LEY = ['dato', 'skill', 'sesion', 'proyecto', 'tarea', 'tema', 'pagina', 'persona', 'documento', 'especialista'];
 // prioridad para mostrar etiqueta cuando no caben todas
-const PRIO = {especialista: 0, proyecto: 0, tarea: 1, tema: 2, persona: 3, dato: 4, documento: 5, skill: 6, sesion: 7};
+const PRIO = {especialista: 0, proyecto: 0, tarea: 1, tema: 2, persona: 3, dato: 4, documento: 5, pagina: 5, skill: 6, sesion: 7};
 /** Color de un nodo: el suyo (especialista) o el de su tipo. */
 const colNodo = (n) => (n?.tipo === 'especialista' && n.color ? colorDe(n.color) : TIPOS[n?.tipo]?.col || '#9FC3CF');
 const MAX_ETQ = 26;
@@ -41,6 +42,7 @@ export function icono(forma, col) {
     persona: '<circle cx="6" cy="3.6" r="2.3"/><path d="M1.6 11a4.4 4.4 0 018.8 0z"/>',
     doc: '<path d="M2.6 1h4.6l2.2 2.2V11H2.6z"/>',
     yo: '<circle cx="6" cy="6" r="4.5" fill="none" stroke-width="1.4"/><circle cx="6" cy="6" r="1.8"/>',
+    globo: '<circle cx="6" cy="6" r="4.6" fill="none" stroke-width="1.3"/><path d="M1.6 6h8.8M6 1.4c-1.7 2.4-1.7 6.8 0 9.2M6 1.4c1.7 2.4 1.7 6.8 0 9.2" fill="none" stroke-width="1"/>',
     equipo: '<circle cx="4" cy="4" r="1.9"/><circle cx="8.6" cy="4.4" r="1.5"/><path d="M.6 10.8a3.4 3.4 0 016.8 0zM6.6 10.8c.2-1.9 1.2-3 2.6-3s2.3 1 2.4 3z"/>',
   }[forma];
   return `<svg class="gico" viewBox="0 0 12 12" aria-hidden="true" fill="${col}" stroke="${col}">${f}</svg>`;
