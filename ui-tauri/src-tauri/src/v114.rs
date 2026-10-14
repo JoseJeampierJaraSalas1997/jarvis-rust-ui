@@ -20,9 +20,14 @@ use serde_json::{json, Map, Value};
 /// Estados de un proceso largo.
 pub const ESTADOS_PROCESO: &[&str] = &["corriendo", "terminado", "fallo", "detenido"];
 /// Quién pide un comando peligroso.
-pub const ORIGENES_EJECUTOR: &[&str] = &["hermes", "jarvis"];
-/// Tipos de `ejecutor.accion`.
-pub const TIPOS_ACCION: &[&str] = &["app", "abrir", "comando"];
+/// v1.17: `web` y `escritorio` (tarjeta de OK de una acción en Chrome o en el escritorio; ver `v117.rs`).
+pub const ORIGENES_EJECUTOR: &[&str] = &["hermes", "jarvis", "web", "escritorio"];
+/// Tipos de `ejecutor.accion`. v1.17 añade `web`, `escritorio`, `documento` y `chrome`.
+pub const TIPOS_ACCION: &[&str] = &["app", "abrir", "comando", "web", "escritorio", "documento", "chrome"];
+/// v1.17: `tipo` de una `ejecutor.solicitud` (aditivo; uno desconocido se ignora, no descarta la tarjeta).
+pub const TIPOS_SOLICITUD: &[&str] = &["ejecutar", "levantar", "abrir", "web", "escritorio"];
+/// v1.17: quién pidió la acción web/escritorio (`pedido_por`).
+pub const PEDIDO_POR: &[&str] = &["hermes", "jarvis"];
 /// Caducidad de una solicitud si el backend no manda `caduca_ts` (contrato: 5 min).
 pub const CADUCA_EJECUTOR_S: f64 = 300.0;
 const MAX_ID: usize = 100;
@@ -32,6 +37,7 @@ const MAX_MOTIVO: usize = 600;
 const MAX_NOMBRE: usize = 200;
 const MAX_URL: usize = 2048;
 const MAX_RESUMEN: usize = 600;
+const MAX_DESTINO: usize = 300;
 const MAX_LINEAS: usize = 50;
 const MAX_LINEA: usize = 16 * 1024;
 const MAX_PROCESOS: usize = 100;
@@ -70,6 +76,12 @@ pub struct SolicitudEjecutor {
     pub solicitud_id: String, pub nonce: String, pub comando: String, pub carpeta: String, pub motivo: String, pub origen: String,
     #[serde(skip_serializing_if = "Option::is_none")] pub especialista: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub caduca_ts: Option<f64>,
+    /// v1.17 (aditivos): `tipo` (ejecutar|levantar|abrir|web|escritorio), `destino` humano («Chrome · aybarsac.com · mail.google.com»),
+    /// `pedido_por` (hermes|jarvis) y `medio_id` (captura registrada como medio, `m-<16 hex>`; propuesta: el backend aún no la manda).
+    #[serde(skip_serializing_if = "Option::is_none")] pub tipo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub destino: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub pedido_por: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub medio_id: Option<String>,
 }
 impl SolicitudEjecutor {
     pub fn desde(d: &Value) -> Result<SolicitudEjecutor, String> {
@@ -86,11 +98,32 @@ impl SolicitudEjecutor {
             None | Some(Value::Null) => None,
             Some(v) => Some(v.as_f64().filter(|x| x.is_finite() && *x > 0.0).ok_or(format!("{c} caduca_ts no es un ts > 0"))?),
         };
+        // v1.17: web/escritorio — el motivo puede venir vacío (el esquema no exige mínimo): la tarjeta pone uno genérico
+        let accion_pc = origen == "web" || origen == "escritorio";
+        let motivo = match d.get("motivo") {
+            Some(Value::String(m)) if accion_pc && m.trim().is_empty() => String::new(),
+            _ => d_texto(d, "motivo", c, MAX_MOTIVO, true)?,
+        };
+        let tipo = match d_opt_txt(d, "tipo", c)?.map(str::trim) { Some(t) if TIPOS_SOLICITUD.contains(&t) => Some(t.to_string()), _ => None };
+        let destino = match d_opt_txt(d, "destino", c)?.map(|x| x.split_whitespace().collect::<Vec<_>>().join(" ")) {
+            Some(x) if !x.is_empty() => Some(x.chars().take(MAX_DESTINO).collect()),
+            _ => None,
+        };
+        let pedido_por = match d_opt_txt(d, "pedido_por", c)?.map(str::trim) {
+            None | Some("") => None,
+            Some(p) if PEDIDO_POR.contains(&p) => Some(p.to_string()),
+            Some(_) => return Err(format!("{c} pedido_por inválido")),
+        };
+        let medio_id = match d_opt_txt(d, "medio_id", c)?.map(str::trim) {
+            None | Some("") => None,
+            Some(m) if super::v116::id_medio_ok(m) => Some(m.to_string()),
+            Some(_) => return Err(format!("{c} medio_id inválido")),
+        };
         Ok(SolicitudEjecutor {
             solicitud_id: d_id(d, "solicitud_id", c)?, nonce: d_txt_lleno(d, "nonce", c, 512)?.to_string(),
             // el comando puede ser de varias líneas (un heredoc): se muestra tal cual en monoespaciado
             comando: d_texto(d, "comando", c, MAX_COMANDO, true)?, carpeta: d_texto(d, "carpeta", c, MAX_CARPETA, false)?,
-            motivo: d_texto(d, "motivo", c, MAX_MOTIVO, true)?, origen: origen.into(), especialista, caduca_ts,
+            motivo, origen: origen.into(), especialista, caduca_ts, tipo, destino, pedido_por, medio_id,
         })
     }
 }
@@ -149,14 +182,29 @@ impl SalidaEjecutor {
 
 /// `ejecutor.accion`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AccionEjecutor { pub tipo: String, pub resumen: String, #[serde(skip_serializing_if = "Option::is_none")] pub codigo: Option<i64> }
+pub struct AccionEjecutor {
+    pub tipo: String, pub resumen: String, #[serde(skip_serializing_if = "Option::is_none")] pub codigo: Option<i64>,
+    /// v1.17: paso del bucle «usar la computadora» (`paso` de `pasos_max`, 1…100). Si no cuadran, se ignoran (la línea se pinta igual).
+    #[serde(skip_serializing_if = "Option::is_none")] pub paso: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub pasos_max: Option<u32>,
+}
 impl AccionEjecutor {
     pub fn desde(d: &Value) -> Result<AccionEjecutor, String> {
         let c = "ejecutor.accion";
         let tipo = d_txt(d, "tipo", c)?.trim();
         if !TIPOS_ACCION.contains(&tipo) { return Err(format!("{c} tipo inválido {tipo}")); }
         let resumen = d_txt_lleno(d, "resumen", c, MAX_RESUMEN)?.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(AccionEjecutor { tipo: tipo.into(), resumen, codigo: d_opt_codigo(d, c)? })
+        // como el esquema: si vienen, enteros 1…100 (si no, el evento se descarta); un paso mayor que el máximo se ignora
+        let n = |k: &str| -> Result<Option<u32>, String> { match d.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_u64().filter(|x| (1..=100).contains(x)).map(|x| Some(x as u32)).ok_or(format!("{c} {k} fuera de 1…100")),
+        } };
+        let (paso, pasos_max) = match (n("paso")?, n("pasos_max")?) {
+            (Some(p), Some(m)) if p <= m => (Some(p), Some(m)),
+            (Some(p), None) => (Some(p), None),
+            _ => (None, None),
+        };
+        Ok(AccionEjecutor { tipo: tipo.into(), resumen, codigo: d_opt_codigo(d, c)?, paso, pasos_max })
     }
 }
 
@@ -342,7 +390,7 @@ mod tests {
         }
         // acción
         let s = parse_linea(&ev("ejecutor.accion", json!({"tipo":"comando","resumen":"Ejecuté `git status`","codigo":0}))).unwrap();
-        assert_eq!(EjecutorEv::desde(&s), Some(EjecutorEv::Accion(AccionEjecutor { tipo: "comando".into(), resumen: "Ejecuté `git status`".into(), codigo: Some(0) })));
+        assert_eq!(EjecutorEv::desde(&s), Some(EjecutorEv::Accion(AccionEjecutor { tipo: "comando".into(), resumen: "Ejecuté `git status`".into(), codigo: Some(0), paso: None, pasos_max: None })));
         assert!(parse_linea(&ev("ejecutor.accion", json!({"tipo":"app","resumen":"Abrí Spotify"}))).is_ok());
         for d in [json!({"tipo":"sudo","resumen":"x"}), json!({"tipo":"app","resumen":""}), json!({"tipo":"app","resumen":"x","codigo":"0"})] {
             assert!(parse_linea(&ev("ejecutor.accion", d.clone())).is_err(), "{d}");

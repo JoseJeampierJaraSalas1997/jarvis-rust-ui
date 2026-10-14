@@ -9,7 +9,7 @@
 // · «holo-accion» (atajos de la ventana holo): confirmaciones pendientes → la tarjeta en la app; un medio → la galería en grande.
 import {debeAparecer} from './mediosutil.js';
 
-export function iniciarHoloCtl({T, cmd, log, prueba, medios, atencion}) {
+export function iniciarHoloCtl({T, cmd, log, prueba, medios, atencion, encender}) {
   const btn = document.getElementById('holob');
   let visible = false, modo = 'completo', auto = true, continua = false, sola = false, cerradaEnTurno = false;
   const inv = (c, a = {}) => T.core.invoke(c, a);
@@ -108,6 +108,7 @@ export function iniciarHoloCtl({T, cmd, log, prueba, medios, atencion}) {
       log && log(`holo accion ${a?.accion}`);
       if (a?.accion === 'medio' && a.medio_id) medios.verMedio(String(a.medio_id));
       else if (a?.accion === 'confirmaciones' && a.ref_id) atencion({tipo: a.tipo, ref_id: a.ref_id});
+      else if (a?.accion === 'encender') encender?.();   // v1.17: el orbe apagado → la tarjeta con el botón (no se pulsa sola)
     });
     await T.event.listen('holo-auto', ({payload: a}) => ponerAuto(!!a));   // botón AUTO de la ventana holo
     await T.event.listen('holo-prueba-ok', ({payload: {id, ms}}) => {

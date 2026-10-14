@@ -12,6 +12,11 @@
 //   con autoseguimiento (se suelta si subes) y tope de 2000 líneas. Cerrar el panel o plegar la consola desuscribe.
 // · `ejecutor.accion {tipo, resumen, codigo?}` → una línea compacta en la conversación («▸ Abrí Spotify», «▸ Ejecuté `git status`
 //   (código 0)»): transparencia sin ruido.
+// v1.17: la misma tarjeta para las acciones peligrosas de la web y del escritorio (`origen: web|escritorio`): icono y texto de la acción
+//   («Enviar el formulario en aybarsac.com», «Cerrar la ventana de LibreOffice con cambios»), el destino («Chrome · aybarsac.com ·
+//   mail.google.com», «Ventana «Informe.odt» (LibreOffice Writer)»), quién lo pidió (`pedido_por`/especialista) y la captura si llega
+//   (`medio_id`, por `medios.obtener`). Las acciones libres de web/escritorio/documento/chrome salen como «▸ …»; los pasos de «usar la
+//   computadora» (`paso`/`pasos_max`) se agrupan en UNA línea que se actualiza («▸ Paso 3/25 · clic en «Guardar»», con «ver pasos»).
 // Todo el texto del backend entra con textContent (los `…` del resumen se pintan como <code> creando nodos, nunca como HTML).
 // Las funciones puras se prueban con `node tests/v114.test.mjs`.
 import {copiarTexto} from './md.js';
@@ -95,7 +100,53 @@ export function ordenar(lista) {
   return [...lista].sort((a, b) => (b.estado === 'corriendo') - (a.estado === 'corriendo') || (b.t || 0) - (a.t || 0));
 }
 
+/** v1.17: ¿es una tarjeta de la web o del escritorio? */
+export const esAccionPc = (sol) => sol?.origen === 'web' || sol?.origen === 'escritorio';
+/** Icono de la acción según su descripción humana (el backend no manda un tipo de acción). */
+export function iconoAccion(texto, origen) {
+  const t = String(texto || '').toLowerCase();
+  if (/\b(pag|compr|tarjeta|checkout)/.test(t)) return 'pagar';
+  if (/\b(borr|elimin|archiv|supr|papelera)/.test(t)) return 'borrar';
+  if (/\b(descarg)/.test(t)) return 'descargar';
+  if (/\b(cerr|ctrl\+w)/.test(t)) return 'cerrar';
+  if (/\b(envi|mand|public|coment|respond|submit|formulario)/.test(t)) return 'enviar';
+  if (/\b(acept|permit|cookies|t[eé]rminos)/.test(t)) return 'aceptar';
+  if (/\b(ajuste|configur|cuenta)/.test(t)) return 'ajuste';
+  return origen === 'escritorio' ? 'ventana' : 'clic';
+}
+/** Encabezado y título de la tarjeta. */
+export function tituloTarjeta(sol) {
+  if (sol?.origen === 'web') return {k: 'WEB · NECESITA TU OK', t: 'Jarvis quiere actuar en una web'};
+  if (sol?.origen === 'escritorio') return {k: 'ESCRITORIO · NECESITA TU OK', t: 'Jarvis quiere actuar en tu escritorio'};
+  return {k: 'EJECUTAR · NECESITA TU OK', t: 'Jarvis quiere ejecutar'};
+}
+/** Quién la pidió en una tarjeta web/escritorio: el especialista, el agente (`pedido_por: hermes`) o Jarvis. */
+export function quienPidePc(sol, info) {
+  if (sol?.especialista) return quienPide(sol, info);
+  return sol?.pedido_por === 'hermes' ? {texto: 'Jarvis', sub: 'su agente', color: null, icono: '', esp: false} : {texto: 'Jarvis', sub: '', color: null, icono: '', esp: false};
+}
+/** Motivo por defecto (el esquema admite motivo vacío en web/escritorio). */
+export const motivoPc = (sol) => String(sol?.motivo || '').trim() || (sol?.origen === 'web' ? 'Es una acción que no se puede deshacer en la página.' : 'Puede cerrar o cambiar algo en tu escritorio.');
+/** Prefijo de una línea de acción libre (title) por tipo. */
+export const TITULO_ACCION = {app: 'Jarvis abrió una aplicación', abrir: 'Jarvis abrió un archivo, carpeta o enlace', comando: 'Jarvis ejecutó un comando sin pedir permiso (no era peligroso)',
+  web: 'Jarvis actuó en tu Chrome (algo que no necesita tu OK)', chrome: 'Jarvis abrió tu Chrome', escritorio: 'Jarvis actuó en tu escritorio (algo que no necesita tu OK)',
+  documento: 'Jarvis leyó el documento que tienes abierto'};
+/** ¿Este paso continúa la línea agrupada anterior? (mismo bucle: paso mayor, mismo máximo, < 3 min). */
+export function continuaPasos(prev, d, ahoraMs) {
+  return !!prev && Number.isInteger(d?.paso) && d.paso > prev.paso && (prev.max ?? null) === (d.pasos_max ?? null) && ahoraMs - prev.t < 180000;
+}
+
 const ICO = {
+  pagar: '<rect x="1.8" y="3.5" width="12.4" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.8 6.5h12.4M4.5 10h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  borrar: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  descargar: '<path d="M8 2v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  cerrar: '<rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 5.5h12.4M6 8l4 3.5M10 8l-4 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  enviar: '<path d="M2 8l12-5.5L10 14l-2.3-4.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M7.7 9.6L14 2.5" stroke="currentColor" stroke-width="1.3"/>',
+  aceptar: '<rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  ajuste: '<circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  ventana: '<rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 5.5h12.4" stroke="currentColor" stroke-width="1.3"/>',
+  clic: '<path d="M5 2.5l7.5 5-3.3.8 1.9 3.6-1.6.8-1.9-3.6L5 11.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  globo: '<circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.2c-2.2 3-2.2 8.6 0 11.6M8 2.2c2.2 3 2.2 8.6 0 11.6" fill="none" stroke="currentColor" stroke-width="1.1"/>',
   term: '<rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 6.5l2 1.8-2 1.8M8 10.5h3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   reloj: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
   carpeta: '<path d="M1.8 4h4.4l1.5 1.6h6.5v7.6H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
@@ -122,20 +173,36 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
   const tarjetas = new Map();   // solicitud_id → {c, sol, linea, resp}
   let n = 0;
 
+  /** v1.17: la captura de la tarjeta (un medio registrado: la miniatura o el original que sirve el puente por jarvis-medio://). */
+  async function captura(fig, id) {
+    try {
+      const r = await cmd('medios.obtener', {medio_id: id});
+      const src = r.medio?.mini || (r.url && String(r.mime || '').startsWith('image/') ? r.url : null);
+      if (!src) return;
+      fig.querySelector('img').src = src; fig.hidden = false;
+      log && log(`ejecutor captura ${id} ok`);
+    } catch (e) { log && log(`ejecutor captura ${id} error ${codigo(e)}`); }
+  }
   function crearTarjeta(d) {
     if (tarjetas.has(d.solicitud_id)) return;
     const k = ++n, ahora = Date.now() / 1000;
     const sol = {...d, caduca_ts: caducidad(d, ahora)};
-    const q0 = quienPide(sol, especialista);
+    const pc = esAccionPc(sol);
+    const q0 = pc ? quienPidePc(sol, especialista) : quienPide(sol, especialista);
+    const tt = tituloTarjeta(sol);
     const el = h('article', 'xcard');
+    if (pc) el.dataset.origen = sol.origen;
     el.setAttribute('aria-labelledby', `xc${k}-t`);
     el.setAttribute('aria-describedby', `xc${k}-m`);
     el.innerHTML = `
-      <header class="dc-h">${svg('term')}<span class="dc-k">EJECUTAR · NECESITA TU OK</span><span class="dc-reloj" role="timer" aria-live="off">${svg('reloj')}<span></span></span></header>
-      <h3 class="dc-t" id="xc${k}-t" tabindex="-1">Jarvis quiere ejecutar</h3>
+      <header class="dc-h">${svg(pc ? (sol.origen === 'web' ? 'globo' : 'ventana') : 'term')}<span class="dc-k">${tt.k}</span><span class="dc-reloj" role="timer" aria-live="off">${svg('reloj')}<span></span></span></header>
+      <h3 class="dc-t" id="xc${k}-t" tabindex="-1">${tt.t}</h3>
       <p class="xc-quien"><span class="xc-qk">LO PIDE</span><span class="xc-q"><b></b><small></small></span></p>
-      <div class="xc-cmd"><pre tabindex="0" aria-label="Comando que se ejecutaría"><code></code></pre><button type="button" class="mini xc-cp" title="Copiar el comando">${svg('copiar')}<span>Copiar</span></button></div>
-      <p class="xc-dir">${svg('carpeta')}<span class="xc-dk">EN</span><code></code></p>
+      ${pc ? `<div class="xc-acc"><span class="xa-ico" aria-hidden="true">${svg(iconoAccion(sol.comando, sol.origen))}</span><span class="xa-t"></span></div>
+      <p class="xc-dest">${svg(sol.origen === 'web' ? 'globo' : 'ventana')}<span class="xc-dk">EN</span><span></span></p>
+      <figure class="xc-cap" hidden><img alt=""><figcaption>Captura de lo que ve Jarvis</figcaption></figure>`
+    : `<div class="xc-cmd"><pre tabindex="0" aria-label="Comando que se ejecutaría"><code></code></pre><button type="button" class="mini xc-cp" title="Copiar el comando">${svg('copiar')}<span>Copiar</span></button></div>
+      <p class="xc-dir">${svg('carpeta')}<span class="xc-dk">EN</span><code></code></p>`}
       <p class="xc-mot" id="xc${k}-m">${svg('aviso')}<span><b>Por qué te lo pregunto:</b> <span class="xc-mt"></span></span></p>
       <p class="dc-sello" role="status" hidden></p>
       <div class="dc-acc"><p class="dc-msg" role="status" aria-live="polite"></p><button type="button" class="btn sec so-no xc-no" data-foco-def>${svg('no')}<span>Rechazar</span></button><button type="button" class="btn so-si xc-si">${svg('play')}<span>Permitir</span></button></div>`;
@@ -144,12 +211,20 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
     q('.xc-q small').textContent = q0.sub;
     q('.xc-q small').hidden = !q0.sub;
     if (q0.esp) { const s = q('.xc-q'); s.classList.add('esp'); s.style.setProperty('--ce', q0.color || '#8fb4ff'); s.insertAdjacentHTML('afterbegin', iconoSvg(q0.icono)); }
-    q('.xc-cmd code').textContent = sol.comando;
-    q('.xc-dir code').textContent = sol.carpeta;
-    q('.xc-dir code').title = sol.carpeta;
-    q('.xc-mt').textContent = String(sol.motivo || '').trim();
+    if (pc) {
+      const dest = sol.destino || sol.carpeta;
+      q('.xa-t').textContent = sol.comando;
+      q('.xc-dest span:last-child').textContent = dest; q('.xc-dest').title = dest;
+      q('.xc-mt').textContent = motivoPc(sol);
+      if (sol.medio_id) captura(q('.xc-cap'), sol.medio_id);
+    } else {
+      q('.xc-cmd code').textContent = sol.comando;
+      q('.xc-dir code').textContent = sol.carpeta;
+      q('.xc-dir code').title = sol.carpeta;
+      q('.xc-mt').textContent = String(sol.motivo || '').trim();
+    }
     const cp = q('.xc-cp');
-    cp.addEventListener('click', async () => {
+    cp?.addEventListener('click', async () => {
       const antes = document.activeElement;
       const ok = await copiarTexto(sol.comando);
       // el plan B de copiarTexto selecciona un textarea oculto: el foco vuelve a donde estaba (p. ej. «Rechazar»)
@@ -161,8 +236,8 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
     const t = {sol, linea: null, resp: null, k};
     t.c = solicitudes.nueva({sol, el, nombre: 'ejecutor.responder', campo: 'aprobar', armadoMs: ARMADO_EJECUTOR_MS,
       textos: {si: 'Permitir', enviando: 'Enviando…', sellos: {
-        confirmada: [() => '✓ Permitido — Jarvis lo ejecuta ahora.', 'ok'],
-        rechazada: ['Rechazado — no se ejecutó nada. Jarvis sabrá que dijiste que no.', 'info'],
+        confirmada: [() => pc ? '✓ Permitido — Jarvis lo hace ahora.' : '✓ Permitido — Jarvis lo ejecuta ahora.', 'ok'],
+        rechazada: [pc ? 'Rechazado — Jarvis no lo hará y sabrá que dijiste que no.' : 'Rechazado — no se ejecutó nada. Jarvis sabrá que dijiste que no.', 'info'],
         caducada: ['Caducó sin respuesta — no se ejecutó nada (cuenta como rechazado).', 'warn'],
         invalida: ['Esta solicitud ya no es válida (caducó o ya se respondió). No se ejecutó nada.', 'warn'],
         resuelta: ['Ya se respondió desde otro sitio.', 'info']}},
@@ -179,7 +254,7 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
     // foco por defecto en «Rechazar» (Intro rechaza); no se le quita a quien está escribiendo en la caja
     const escribiendo = document.activeElement === txt && txt.value.trim();
     if (!escribiendo) q('.xc-no').focus({preventScroll: true});
-    log && log(`ejecutor.solicitud ${sol.solicitud_id} origen=${sol.origen}${sol.especialista ? ' especialista=' + sol.especialista : ''} caduca_en=${Math.round(sol.caduca_ts - ahora)}s${d.caduca_ts ? '' : ' (5 min por defecto)'} foco=${document.activeElement?.classList.contains('xc-no') ? 'Rechazar' : document.activeElement?.id || '-'}`);
+    log && log(`ejecutor.solicitud ${sol.solicitud_id} origen=${sol.origen}${pc ? ` icono=${iconoAccion(sol.comando, sol.origen)} destino=«${(sol.destino || sol.carpeta).slice(0, 60)}» pedido_por=${sol.pedido_por || '-'}` : ''}${sol.especialista ? ' especialista=' + sol.especialista : ''} caduca_en=${Math.round(sol.caduca_ts - ahora)}s${d.caduca_ts ? '' : ' (5 min por defecto)'} foco=${document.activeElement?.classList.contains('xc-no') ? 'Rechazar' : document.activeElement?.id || '-'}`);
   }
   /** La tarjeta se pliega a una línea (atencion.resuelta, o 10 s después de caducar si no llega). */
   function plegar(t, motivo) {
@@ -189,16 +264,17 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
     clearTimeout(t.tPlegar);
     const e = t.c.estado;
     if (e === 'pendiente' || e === 'enviando') { t.c.estado = 'resuelta'; solicitudes.pintar(t.c); }
-    const [ico, pre, cls] = e === 'confirmada' ? ['ok', 'Permitiste ejecutar', 'ok'] : e === 'rechazada' ? ['no', 'Rechazaste', 'no']
+    const pc = esAccionPc(t.sol);
+    const [ico, pre, cls] = e === 'confirmada' ? ['ok', pc ? 'Permitiste' : 'Permitiste ejecutar', 'ok'] : e === 'rechazada' ? ['no', 'Rechazaste', 'no']
       : e === 'caducada' ? ['reloj', 'Caducó sin respuesta (no se ejecutó)', 'cad'] : e === 'invalida' ? ['no', 'Solicitud ya no válida (no se ejecutó)', 'cad']
       : ['term', 'Respondida desde otro sitio', 'otro'];
-    const l = h('div', 'xres ' + cls);
+    const l = h('div', 'xres ' + cls + (pc ? (t.sol.origen === 'web' ? ' web' : ' esc') : ''));
     l.setAttribute('role', 'status');
     l.innerHTML = `${svg(ico)}<span class="xr-t"></span><code></code><small></small>`;
     l.querySelector('.xr-t').textContent = pre + ':';
     l.querySelector('code').textContent = t.sol.comando.split('\n')[0] + (t.sol.comando.includes('\n') ? ' …' : '');
     l.querySelector('code').title = t.sol.comando;
-    l.querySelector('small').textContent = t.sol.carpeta;
+    l.querySelector('small').textContent = pc ? (t.sol.destino || t.sol.carpeta) : t.sol.carpeta;
     const el = t.c.el;
     if (el.contains(document.activeElement)) txt.focus({preventScroll: true});
     el.replaceWith(l);
@@ -207,19 +283,53 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
   }
 
   // ============================================ acciones libres ============================================
-  let nAcc = 0;
+  let nAcc = 0, grupo = null;   // v1.17: línea agrupada de los pasos de «usar la computadora» {el, paso, max, t, pasos[]}
   function accion(d) {
     const a = textoAccion(d);
+    // v1.17: los pasos del bucle se agrupan en una sola línea que se actualiza (con «ver pasos»)
+    if (Number.isInteger(d.paso)) {
+      const sinPref = a.resumen.replace(/^Paso\s+\d+(\/\d+)?:\s*/i, '');
+      if (continuaPasos(grupo, d, Date.now()) && grupo.el.isConnected) {
+        grupo.paso = d.paso; grupo.t = Date.now(); grupo.pasos.push(sinPref);
+        pintarGrupo(d, sinPref);
+        nAcc++;
+        log && log(`ejecutor.accion ${d.tipo} paso ${d.paso}/${d.pasos_max ?? '?'} (agrupado, ${grupo.pasos.length} pasos) «${sinPref}»`);
+        return;
+      }
+      const el = h('div', 'eacc pasos');
+      el.setAttribute('role', 'status');
+      grupo = {el, paso: d.paso, max: d.pasos_max ?? null, t: Date.now(), pasos: [sinPref], abierto: false};
+      pintarGrupo(d, sinPref);
+      agregar(el); nAcc++;
+      log && log(`ejecutor.accion ${d.tipo} paso ${d.paso}/${d.pasos_max ?? '?'} (nuevo grupo) «${sinPref}»`);
+      return;
+    }
     const el = h('div', 'eacc' + (a.mal ? ' mal' : ''));
     el.dataset.tipo = d.tipo || '';
     el.setAttribute('role', 'status');
-    el.title = {app: 'Jarvis abrió una aplicación', abrir: 'Jarvis abrió un archivo, carpeta o enlace', comando: 'Jarvis ejecutó un comando sin pedir permiso (no era peligroso)'}[d.tipo] || '';
+    el.title = TITULO_ACCION[d.tipo] || '';
     el.appendChild(h('span', 'ea-m', '▸'));
     const t = conCodigo(h('span', 'ea-t'), a.resumen);
     if (a.extra) t.appendChild(h('span', 'ea-c', a.extra));
     el.appendChild(t);
     agregar(el); nAcc++;
     log && log(`ejecutor.accion ${d.tipo} «${a.resumen}»${Number.isInteger(d.codigo) ? ' codigo=' + d.codigo : ''}`);
+  }
+  function pintarGrupo(d, texto) {
+    const g = grupo, el = g.el;
+    el.dataset.tipo = d.tipo || 'escritorio';
+    el.title = 'Jarvis está usando tu PC paso a paso («usar la computadora»)';
+    el.textContent = '';
+    el.appendChild(h('span', 'ea-m', '▸'));
+    el.appendChild(h('span', 'ea-paso', g.max ? `Paso ${g.paso}/${g.max}` : `Paso ${g.paso}`));
+    el.appendChild(conCodigo(h('span', 'ea-t'), texto));
+    if (g.pasos.length > 1) {
+      const b = h('button', 'ea-mas', g.abierto ? 'ocultar pasos' : `ver ${g.pasos.length} pasos`);
+      b.type = 'button'; b.setAttribute('aria-expanded', String(g.abierto));
+      b.addEventListener('click', () => { g.abierto = !g.abierto; pintarGrupo(d, texto); });
+      el.appendChild(b);
+      if (g.abierto) { const ol = h('ol'); g.pasos.forEach((p) => ol.appendChild(conCodigo(h('li'), p))); el.appendChild(ol); }
+    }
   }
 
   // ============================================ panel «Procesos» ============================================
@@ -466,6 +576,10 @@ export function iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl,
       case 'detener': { const li = itemN(arg); const b = li?.querySelector('.xp-det'); if (!b || b.hidden || panel.hidden) return -1; b.click(); return 400; }
       case 'abrir': { const li = itemN(arg); const b = li?.querySelector('.xp-url'); if (!b || b.hidden || panel.hidden) return -1; b.click(); return 400; }
       case 'accion': return nAcc >= (Number(arg) || 1) ? 200 : -1;
+      // v1.17: «!eje:origen:web» (la última tarjeta es de ese origen), «!eje:grupo:n» (la línea agrupada lleva n pasos), «!eje:verpasos»
+      case 'origen': return t && t.sol.origen === arg ? 200 : -1;
+      case 'grupo': return grupo && grupo.pasos.length >= (Number(arg) || 1) ? 200 : -1;
+      case 'verpasos': { const b = grupo?.el.querySelector('.ea-mas'); if (!b) return -1; b.click(); return 300; }
       default: return 0;
     }
   }

@@ -612,7 +612,7 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 .rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
 .rf-sub{margin:0}
 @media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
-</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"><link rel="stylesheet" href="v116.css"></head><body>
+</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"><link rel="stylesheet" href="v116.css"><link rel="stylesheet" href="v117.css"></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
 <div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
@@ -692,6 +692,15 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
  <p id="rn-msg" role="status"></p>
 </section>
 <div id="sinbus" role="alert" hidden><span class="giro" aria-hidden="true"></span><span>Jarvis no está en ejecución</span><small>reintentando…</small></div>
+<!-- v1.17: backend caído → «Volver a encender Jarvis» (encender.js); Jarvis actuando en tu PC/Chrome → «Parar» (control.js) -->
+<section id="apagado" role="alert" aria-labelledby="ap-t" aria-describedby="ap-d" data-f="apagado" hidden>
+ <span class="ap-orbe" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.8v5.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M4.6 4a5.2 5.2 0 106.8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+ <h2 class="ap-t" id="ap-t">Jarvis está apagado</h2>
+ <p class="ap-d" id="ap-d"></p>
+ <div class="ap-acc"><span class="ap-giro" aria-hidden="true" hidden></span><button type="button" id="ap-btn" class="btn"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8v5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4.6 4a5.2 5.2 0 106.8 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Volver a encender Jarvis</span></button></div>
+ <p class="ap-msg" role="status"></p>
+</section>
+<div id="usando" role="status" aria-live="polite" data-que="pc" hidden><span class="us-ico" aria-hidden="true"></span><span class="us-tx"><b class="us-t"></b><span class="us-d"></span></span><span class="us-p"></span><button type="button" class="us-parar" title="Que Jarvis deje de usar tu PC ahora (pc.cancelar)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg><span>Parar</span></button></div>
 <main id="panel" aria-label="Conversación con Jarvis">
  <div class="phead"><span>CONVERSACIÓN</span><div id="mlind" role="status" aria-live="polite" data-e="off" hidden><span class="ml-anillo" aria-hidden="true"><i></i></span><span class="ml-t"></span></div><span id="pmodo"></span></div>
  <div id="log" role="log" aria-live="polite" aria-relevant="additions text">
