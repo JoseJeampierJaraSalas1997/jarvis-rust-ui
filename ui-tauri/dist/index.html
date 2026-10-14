@@ -744,8 +744,47 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
   <button type="button" id="vf-ok" class="btn prim">Hecho</button>
  </div>
  <div id="vpal" class="vcuerpo" hidden>
+  <div id="pl-intro" class="plintro" hidden>
+   <h2 id="pl-intro-h" tabindex="-1">Enséñale a Jarvis cómo dices su nombre</h2>
+   <p class="plintro-sub">Unos <b>5 minutos</b>, <b>manos libres</b>: no tienes que pulsar nada en cada toma. Cuando el círculo se ponga <span class="plverde">verde</span>, habla.</p>
+   <ol class="plintro-pasos">
+    <li><b>Di «Jarvis»</b><span>Unas 40 veces y de formas distintas: normal, bajito, rápido, desde lejos y con una orden corta.</span></li>
+    <li><b>Lee un texto sin decir «Jarvis»</b><span>Un párrafo (~40 s) y un rato de habla libre (~30 s), para que aprenda lo que <em>no</em> es su nombre.</span></li>
+    <li><b>Entreno el detector</b><span>Tarda unos minutos y te digo, con números claros, qué tal salió.</span></li>
+   </ol>
+   <div class="plintro-tips" role="note" aria-labelledby="pl-tips-h"><b id="pl-tips-h">Antes de empezar</b>
+    <ul><li>Usa el <b>micrófono de siempre</b>, el mismo con el que hablarás a Jarvis.</li><li>Busca un sitio <b>tranquilo</b>, sin tele ni música.</li><li>Habla con tu <b>voz normal</b>: ni gritar ni pegarte al micrófono.</li></ul>
+    <small>Puedes pausar (<kbd>Espacio</kbd>) o salir (<kbd>Esc</kbd>) cuando quieras; lo ya grabado se conserva.</small></div>
+   <div class="vacc plintro-acc"><button type="button" id="pl-empezar" class="btn prim plgrande">Empezar</button><button type="button" id="pl-intro-no" class="btn sec">Ahora no</button></div>
+   <p id="pl-intro-msg" class="vmsg" role="status" aria-live="polite"></p>
+  </div>
+  <div id="pl-auto" class="plauto" data-tipo="positivo" hidden>
+   <div class="plauto-cab"><b id="pl-toma" class="pltoma">Toma 1 de 44</b><span id="pl-parte" class="plparte"></span></div>
+   <div id="pl-segs" class="plsegs" role="progressbar" aria-label="Tomas aceptadas" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"></div>
+   <p id="pl-sub" class="plsubpaso"></p>
+   <p id="pl-a-aviso" class="plaviso" hidden></p>
+   <div id="pl-di" class="pldi"><span id="pl-di-l" class="pldi-l">Di:</span><b id="pl-di-t" class="pldi-t">Jarvis</b></div>
+   <blockquote id="pl-di-p" class="vfrase pltexto largo" hidden></blockquote>
+   <p id="pl-a-consejo" class="plconsejo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z"/></svg><span id="pl-a-consejo-t"></span></p>
+   <div class="plestado">
+    <div id="pl-circ" class="plcirc" data-e="prep" aria-hidden="true"><i class="anillo"></i><span class="nucleo"><svg class="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><svg class="i-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="i-rep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg><svg class="i-pausa" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1"/><rect x="13.4" y="5" width="3.6" height="14" rx="1"/></svg></span></div>
+    <div class="plestado-t">
+     <div id="pl-circ-txt" role="status" aria-live="polite" aria-atomic="true"><b id="pl-circ-l" class="plcirc-l">Prepárate…</b><span id="pl-circ-s" class="plcirc-s"></span></div>
+     <div id="pl-crono" class="plcrono" hidden><span id="pl-crono-t" role="timer" aria-live="off">0:00</span><small id="pl-crono-o"></small><div class="plcrono-b" aria-hidden="true"><i id="pl-crono-b"></i></div></div>
+     <div id="pl-vol" class="plvol" data-zona="silencio" hidden>
+      <div class="plvol-fila"><span class="plvol-tit">Volumen</span><small id="pl-vol-t" aria-live="polite"></small></div>
+      <div class="plvol-pista" aria-hidden="true"><span class="plvol-ideal"></span><i id="pl-vol-i"></i></div>
+      <div class="plvol-esc" aria-hidden="true"><span>bajo</span><span>ideal</span><span>alto</span></div>
+     </div>
+    </div>
+   </div>
+   <div class="vacc placc"><button type="button" id="pl-pausa" class="btn sec" aria-keyshortcuts="Space"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="5" width="3.6" height="14" rx="1"/><rect x="13.4" y="5" width="3.6" height="14" rx="1"/></svg><span id="pl-pausa-l">Pausar</span></button><button type="button" id="pl-salir" class="btn sec" aria-keyshortcuts="Escape">Salir</button>
+    <small class="plteclas"><kbd>Espacio</kbd> pausa · <kbd>Esc</kbd> sale · lo grabado se conserva</small></div>
+   <p id="pl-a-nota" class="vmsg plnota" role="status" aria-live="polite"></p>
+  </div>
   <ol id="pl-grupos" class="vfases plgrupos" aria-label="Partes de la grabación"></ol>
   <div id="pl-grabar" class="plcol">
+   <p id="pl-ptt-nota" class="plnota-ptt" hidden>Esta versión de Jarvis aún no graba sola: en cada toma pulsa <b>Grabar</b>, habla y vuelve a pulsar.</p>
    <div class="plcab"><span id="pl-paso">Paso 1</span><div id="pl-pasos" class="plpasos" aria-hidden="true"></div><b id="pl-rep" class="plrep">Repetición 1/10</b></div>
    <p id="pl-aviso" class="plaviso" hidden></p>
    <blockquote id="pl-texto" class="vfrase pltexto"></blockquote>

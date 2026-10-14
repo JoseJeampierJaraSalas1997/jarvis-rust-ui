@@ -1,6 +1,7 @@
 // node tests/v111.test.mjs — textos de la palabra «Jarvis» propia (contrato app-v1 §v1.11)
 import assert from 'node:assert/strict';
-import {textoRecall, textoFalsos, nombreFase, normProgreso, agruparPasos, motivoMuestra, segs, MIN_RECALL, MAX_FALSOS_H} from '../dist/palabra.js';
+import {textoRecall, textoFalsos, nombreFase, normProgreso, agruparPasos, motivoMuestra, segs, MIN_RECALL, MAX_FALSOS_H,
+  MENSAJES_MOTIVO, mensajeToma, NIVEL, posNivel, zonaNivel, avisoNivel, pasoBajito, fraseToma, ESPERA_AUTO_MS} from '../dist/palabra.js';
 
 // recall en lenguaje claro
 assert.deepEqual(textoRecall(0.92), {corto: '92 %', claro: 'Te responde 92 de cada 100 veces que dices «Jarvis»'});
@@ -31,4 +32,39 @@ assert.deepEqual(motivoMuestra('dijo_jarvis', 'negativo'), ['se oyó «Jarvis»'
 assert.equal(motivoMuestra('sin_voz', 'positivo')[0], 'no se oyó voz');
 assert.equal(motivoMuestra('raro', 'negativo')[0], 'no se pudo usar la grabación');
 assert.equal(segs(70), '1 min 10 s'); assert.equal(segs(40), '40 s'); assert.equal(segs(120), '2 min');
+
+// ---------- v1.11.1: manos libres ----------
+// mensajes humanos del contrato; el `mensaje` del backend manda
+assert.equal(MENSAJES_MOTIVO.sin_voz, 'No te oí. Habla cuando el círculo esté verde.');
+assert.equal(MENSAJES_MOTIVO.saturada, 'Muy fuerte: aléjate un poco del micrófono o habla más suave.');
+assert.equal(mensajeToma({motivo: 'saturada'}, 'positivo'), MENSAJES_MOTIVO.saturada);
+assert.equal(mensajeToma({motivo: 'saturada', mensaje: '  Más bajito, por favor.  '}, 'positivo'), 'Más bajito, por favor.');
+assert.equal(mensajeToma({motivo: 'muy_corta'}, 'negativo'), 'Muy corto: sigue leyendo hasta el final del texto.');
+assert.equal(mensajeToma({motivo: 'nuevo_motivo'}, 'positivo'), 'No pude usar esa toma. Repítela.');
+assert.equal(mensajeToma({}, 'negativo'), 'No pude usar esa lectura. Vuelve a leer el texto.');
+for (const m of ['sin_voz', 'saturada', 'muy_corta', 'muy_larga', 'ruido']) assert.ok(!/_/.test(mensajeToma({motivo: m}, 'positivo')), m);
+// medidor: −60..0 dBFS; zona ideal −36..−6
+assert.deepEqual(NIVEL, {piso: -60, bajo: -36, alto: -6});
+assert.equal(posNivel(-60), 0); assert.equal(posNivel(0), 1); assert.equal(posNivel(-30), 0.5); assert.equal(posNivel(-120), 0); assert.equal(posNivel(3), 1); assert.equal(posNivel('x'), 0);
+assert.equal(zonaNivel(-20, true), 'ideal'); assert.equal(zonaNivel(-40, true), 'bajo'); assert.equal(zonaNivel(-2, true), 'alto');
+assert.equal(zonaNivel(-2, false), 'alto', 'saturar sin voz también es alto'); assert.equal(zonaNivel(-50, false), 'silencio'); assert.equal(zonaNivel(null, true), 'silencio');
+// avisos con tendencia (sin parpadeo por un solo fotograma)
+assert.deepEqual(avisoNivel([]), ['silencio', '']);
+assert.deepEqual(avisoNivel(['silencio', 'silencio', 'ideal']), ['ideal', '']);
+assert.equal(avisoNivel(['ideal', 'ideal', 'ideal'])[0], 'ideal');
+assert.equal(avisoNivel(['ideal', 'alto', 'ideal', 'alto'])[1], 'Demasiado alto: aléjate un poco o habla más suave');
+assert.equal(avisoNivel(['bajo', 'bajo', 'bajo', 'bajo', 'silencio'])[1], 'Muy bajo: acércate un poco o habla con tu voz normal');
+assert.equal(avisoNivel(['bajo', 'bajo', 'bajo', 'bajo'], true)[1], 'Bajito, como pide este paso');
+assert.equal(avisoNivel(['bajo', 'ideal', 'ideal', 'ideal'])[0], 'ideal');
+assert.ok(pasoBajito('Bajito, casi susurrando')); assert.ok(pasoBajito('Aléjate ~2 m del micrófono')); assert.ok(!pasoBajito('Rápido, sin pausa')); assert.ok(!pasoBajito(null));
+// órdenes: una por repetición
+const ord = 'Jarvis, apaga la luz · ¿qué hora es? · pon música';
+assert.equal(fraseToma(ord, 1), 'Jarvis, apaga la luz'); assert.equal(fraseToma(ord, 2), 'Jarvis, ¿qué hora es?'); assert.equal(fraseToma(ord, 4), 'Jarvis, apaga la luz');
+assert.equal(fraseToma('Hola Jarvis', 3), 'Hola Jarvis'); assert.equal(fraseToma('Jarvis, pon música', 2), 'Jarvis, pon música'); assert.equal(fraseToma('', 1), '');
+// backend real: paso «orden» con `textos` y consejos «Aléjate unos 2 metros» / subtipo
+assert.equal(fraseToma('Jarvis, <orden>', 2, ['Jarvis, ¿qué hora es?', 'Jarvis, abre el correo.']), 'Jarvis, abre el correo.');
+assert.equal(fraseToma('Jarvis, <orden>', 3, ['Jarvis, ¿qué hora es?', 'Jarvis, abre el correo.']), 'Jarvis, ¿qué hora es?');
+assert.ok(pasoBajito('Aléjate unos 2 metros del micrófono y dilo normal.')); assert.ok(pasoBajito('', 'lejos')); assert.ok(pasoBajito('', 'bajito'));
+assert.ok(!pasoBajito('Dilo rápido, como cuando tienes prisa.', 'rapido'));
+assert.ok(ESPERA_AUTO_MS > 3000 && ESPERA_AUTO_MS < 10000, 'esperar al backend (≤ 3 s cancelando un turno) antes de caer al flujo PTT');
 console.log('v111.test: OK');

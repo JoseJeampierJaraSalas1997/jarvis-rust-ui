@@ -62,7 +62,10 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "flujo.guardar" => validar_guardar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         "flujo.cancelar" => validar_cancelar_flujo(&datos).map_err(|e| format!("invalido: {e}"))?,
         // v1.11: grabación, entrenamiento, borrado y estado van vacíos; despertar.set solo {activo}; cancelar solo el sesion_id
-        "palabra.grabacion.iniciar" | "palabra.entrenar" | "palabra.muestras.borrar" | "palabra.estado" | "despertar.estado" => json!({}),
+        "palabra.entrenar" | "palabra.muestras.borrar" | "palabra.estado" | "despertar.estado" => json!({}),
+        // v1.11.1: iniciar solo lleva el modo (auto | ptt); pausar y reanudar van vacíos
+        "palabra.grabacion.iniciar" => validar_iniciar_palabra(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "palabra.grabacion.pausar" | "palabra.grabacion.reanudar" => json!({}),
         "palabra.grabacion.cancelar" => validar_cancelar_palabra(&datos).map_err(|e| format!("invalido: {e}"))?,
         "despertar.set" => validar_set_despertar(&datos).map_err(|e| format!("invalido: {e}"))?,
         // v1.12: listar va vacío; cancelar solo lleva el tarea_id
@@ -91,6 +94,7 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "palabra.muestras.borrar" => return normalizar_borrar_muestras(&r).map_err(n),
         "palabra.estado" => return normalizar_estado_palabra(&r).map_err(n),
         "palabra.grabacion.cancelar" => return Ok(if r.is_object() { r } else { json!({}) }),
+        "palabra.grabacion.pausar" | "palabra.grabacion.reanudar" => return normalizar_pausa_palabra(&r, &nombre).map_err(n),
         "despertar.estado" => return normalizar_estado_despertar(&r).map_err(n),
         "despertar.set" => return normalizar_set_despertar(&r).map_err(n),
         // v1.12: tareas en segundo plano

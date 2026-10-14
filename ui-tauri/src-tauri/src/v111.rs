@@ -2,6 +2,8 @@
 //! Validación ligera de lo que entra (eventos `palabra.*` y `resp` de sus comandos y de `despertar.*`) y filtro de lo que sale
 //! hacia el backend (`enviar_cmd`): a la grabación, al entrenamiento y al borrado no sale nada más que `{}` (o el id de sesión
 //! al cancelar); a `despertar.set` solo `{"activo": bool}`.
+//! v1.11.1 («manos libres»): `palabra.grabacion.iniciar` lleva solo `{"modo": "auto"|"ptt"}`, `pausar`/`reanudar` van vacíos y se
+//! validan los eventos nuevos `palabra.grabacion.esperando` y `palabra.grabacion.nivel` (y el `mensaje` de `.muestra`).
 use super::{d_opt_txt, d_txt_lleno};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -11,6 +13,12 @@ pub const TIPOS_PASO_PALABRA: &[&str] = &["positivo", "negativo"];
 /// Máximo de pasos y de repeticiones por paso que la UI acepta (el contrato usa 8 pasos y ≤ 10 repeticiones).
 pub const MAX_PASOS_PALABRA: usize = 40;
 pub const MAX_REPETICIONES: u64 = 50;
+/// v1.11.1: modos de `palabra.grabacion.iniciar` (`auto` = manos libres, lo conduce el backend; `ptt` = un clic por toma).
+pub const MODOS_GRABACION: &[&str] = &["auto", "ptt"];
+/// v1.11.1: rango aceptado de `palabra.grabacion.nivel.dbfs` (el silencio digital puede llegar muy bajo; nunca > +6 dBFS).
+pub const DBFS_MIN: f64 = -200.0;
+pub const DBFS_MAX: f64 = 6.0;
+const MAX_MENSAJE: usize = 300;
 const MAX_TEXTO_PASO: usize = 4000;
 const MAX_CONSEJO: usize = 300;
 
@@ -42,10 +50,17 @@ fn d_corto(d: &Value, k: &str, c: &str, max: usize) -> Result<Option<String>, St
 pub struct PasoPalabra { pub indice: u64, pub tipo: String, pub texto: String, pub repeticiones: u64,
                          #[serde(skip_serializing_if = "Option::is_none")] pub consejo: Option<String>,
                          /// duración orientativa de un paso largo (negativos: ~40 s de lectura, 30 s de habla libre), si el backend la da
-                         #[serde(skip_serializing_if = "Option::is_none")] pub duracion_s: Option<f64> }
+                         #[serde(skip_serializing_if = "Option::is_none")] pub duracion_s: Option<f64>,
+                         /// v1.11.1 (backend real): normal | bajito | rapido | lejos | hola | orden | parrafo | libre…
+                         #[serde(skip_serializing_if = "Option::is_none")] pub subtipo: Option<String>,
+                         /// v1.11.1: frases de un paso con una orden distinta por repetición («Jarvis, ¿qué hora es?», …)
+                         #[serde(skip_serializing_if = "Option::is_none")] pub textos: Option<Vec<String>> }
 /// `resp.datos` de `palabra.grabacion.iniciar` normalizada: `total` = nº de grabaciones (suma de repeticiones).
+/// v1.11.1: `modo` (`auto` | `ptt`) solo si el backend lo dice; sin él la UI espera `palabra.grabacion.esperando` y, si no
+/// llega, sigue con el flujo PTT de la v1.11.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct InicioPalabra { pub sesion_id: String, pub pasos: Vec<PasoPalabra>, pub total: u64 }
+pub struct InicioPalabra { pub sesion_id: String, pub pasos: Vec<PasoPalabra>, pub total: u64,
+                           #[serde(skip_serializing_if = "Option::is_none")] pub modo: Option<String> }
 impl InicioPalabra {
     pub fn desde(d: &Value) -> Result<InicioPalabra, String> {
         let c = "palabra.grabacion.iniciar";
@@ -65,10 +80,23 @@ impl InicioPalabra {
             if !(1..=MAX_REPETICIONES).contains(&repeticiones) { return Err(format!("{cp} repeticiones fuera de 1..{MAX_REPETICIONES}")); }
             let consejo = d_corto(p, "consejo", &cp, MAX_CONSEJO)?;
             let duracion_s = d_opt_num(p, "duracion_s", &cp, 0.0, 600.0)?.or(d_opt_num(p, "min_voz_s", &cp, 0.0, 600.0)?);
-            pasos.push(PasoPalabra { indice, tipo: tipo.into(), texto: texto.into(), repeticiones, consejo, duracion_s });
+            let subtipo = d_corto(p, "subtipo", &cp, 40)?;
+            let textos = match p.get("textos") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(a)) if a.len() <= MAX_REPETICIONES as usize => {
+                    let v: Vec<String> = a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty() && !x.chars().any(char::is_control))
+                        .map(|x| x.chars().take(MAX_CONSEJO).collect()).collect();
+                    if v.len() != a.len() { return Err(format!("{cp} textos con elementos no válidos")); }
+                    (!v.is_empty()).then_some(v)
+                }
+                Some(_) => return Err(format!("{cp} textos no es una lista de ≤ {MAX_REPETICIONES} textos")),
+            };
+            pasos.push(PasoPalabra { indice, tipo: tipo.into(), texto: texto.into(), repeticiones, consejo, duracion_s, subtipo, textos });
         }
         let total = pasos.iter().map(|p| p.repeticiones).sum();
-        Ok(InicioPalabra { sesion_id, pasos, total })
+        // un modo desconocido se ignora (la UI decide por los eventos que lleguen)
+        let modo = d_corto(d, "modo", c, 20)?.filter(|m| MODOS_GRABACION.contains(&m.as_str()));
+        Ok(InicioPalabra { sesion_id, pasos, total, modo })
     }
 }
 
@@ -76,7 +104,14 @@ impl InicioPalabra {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum PalabraEv {
     /// Resultado de una grabación: con `ok:false` se repite la misma repetición (`motivo` libre: la UI explica los conocidos).
-    Muestra { sesion_id: String, indice: u64, repeticion: u64, ok: bool, motivo: Option<String> },
+    Muestra { sesion_id: String, indice: u64, repeticion: u64, ok: bool, motivo: Option<String>,
+              /// v1.11.1: explicación en español para la persona (la UI la prefiere a su propio texto del `motivo`)
+              mensaje: Option<String> },
+    /// v1.11.1 (sesión `auto`): el backend abrió la captura de esta toma; la UI pasa a «Habla ahora».
+    Esperando { sesion_id: String, indice: u64, repeticion: u64, total_rep: Option<u64>, texto: Option<String>,
+                consejo: Option<String>, tipo: String },
+    /// v1.11.1: nivel del micrófono (~10 Hz mientras escucha); solo un número y si hay voz, nunca audio ni texto.
+    Nivel { dbfs: f64, voz: bool },
     Fin { sesion_id: String, n_positivos: u64, n_negativos_s: f64 },
     /// Progreso del entrenamiento (`progreso` 0..1; se admite 0..100 y la UI lo normaliza).
     Entrenamiento { fase: String, progreso: f64, trabajo_id: Option<String> },
@@ -122,7 +157,26 @@ impl PalabraEv {
                 if indice < 1 || indice > MAX_PASOS_PALABRA as u64 { return Err(format!("{c} indice {indice} fuera de 1..{MAX_PASOS_PALABRA}")); }
                 if repeticion < 1 || repeticion > MAX_REPETICIONES { return Err(format!("{c} repeticion {repeticion} fuera de 1..{MAX_REPETICIONES}")); }
                 let motivo = match d_opt_txt(d, "motivo", c)? { Some(m) if m.trim().is_empty() => return Err(format!("{c} motivo vacío")), m => m.map(|m| m.trim().chars().take(80).collect()) };
-                PalabraEv::Muestra { sesion_id: d_id(d, "sesion_id", c)?, indice, repeticion, ok: d_bool(d, "ok", c)?, motivo }
+                let mensaje = d_corto(d, "mensaje", c, MAX_MENSAJE)?;
+                if mensaje.as_deref().is_some_and(|m| m.chars().any(char::is_control)) { return Err(format!("{c} mensaje con caracteres de control")); }
+                PalabraEv::Muestra { sesion_id: d_id(d, "sesion_id", c)?, indice, repeticion, ok: d_bool(d, "ok", c)?, motivo, mensaje }
+            }
+            "palabra.grabacion.esperando" => {
+                let (indice, repeticion) = (d_u64(d, "indice", c)?, d_u64(d, "repeticion", c)?);
+                if indice < 1 || indice > MAX_PASOS_PALABRA as u64 { return Err(format!("{c} indice {indice} fuera de 1..{MAX_PASOS_PALABRA}")); }
+                if repeticion < 1 || repeticion > MAX_REPETICIONES { return Err(format!("{c} repeticion {repeticion} fuera de 1..{MAX_REPETICIONES}")); }
+                let total_rep = match d.get("total_rep") { None | Some(Value::Null) => None, Some(v) => Some(v.as_u64().ok_or(format!("{c} total_rep no es entero"))?) };
+                if let Some(t) = total_rep { if t < repeticion || t > MAX_REPETICIONES { return Err(format!("{c} total_rep {t} fuera de {repeticion}..{MAX_REPETICIONES}")); } }
+                let tipo = d_txt_lleno(d, "tipo", c, 20)?.trim();
+                if !TIPOS_PASO_PALABRA.contains(&tipo) { return Err(format!("{c} tipo inválido {tipo}")); }
+                PalabraEv::Esperando { sesion_id: d_id(d, "sesion_id", c)?, indice, repeticion, total_rep,
+                    texto: d_corto(d, "texto", c, MAX_TEXTO_PASO)?, consejo: d_corto(d, "consejo", c, MAX_CONSEJO)?, tipo: tipo.into() }
+            }
+            "palabra.grabacion.nivel" => {
+                let dbfs = d_opt_num(d, "dbfs", c, DBFS_MIN, DBFS_MAX)?.ok_or(format!("{c} sin dbfs ({DBFS_MIN}..{DBFS_MAX})"))?;
+                // el backend real añade el sesion_id: si viene, tiene que ser un id válido
+                if d.get("sesion_id").is_some_and(|v| !v.is_null()) { d_id(d, "sesion_id", c)?; }
+                PalabraEv::Nivel { dbfs, voz: d_bool(d, "voz", c)? }
             }
             "palabra.grabacion.fin" => PalabraEv::Fin { sesion_id: d_id(d, "sesion_id", c)?, n_positivos: d_u64(d, "n_positivos", c)?,
                 n_negativos_s: d_opt_num(d, "n_negativos_s", c, 0.0, 1e6)?.ok_or(format!("{c} sin n_negativos_s (>= 0)"))? },
@@ -146,6 +200,25 @@ impl PalabraEv {
 pub fn validar_set_despertar(d: &Value) -> Result<Value, String> {
     let a = d.get("activo").and_then(|v| v.as_bool()).ok_or("despertar.set sin activo (bool)")?;
     Ok(json!({"activo": a}))
+}
+/// v1.11.1 — `palabra.grabacion.iniciar`: solo `{"modo": "auto"|"ptt"}` (sin modo → `{}`, que el backend trata como `auto`).
+pub fn validar_iniciar_palabra(d: &Value) -> Result<Value, String> {
+    match d.get("modo") {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::String(m)) if MODOS_GRABACION.contains(&m.as_str()) => Ok(json!({"modo": m})),
+        Some(m) => Err(format!("palabra.grabacion.iniciar modo inválido {m}")),
+    }
+}
+/// v1.11.1 — `palabra.grabacion.pausar` / `.reanudar` → `{"pausado": bool, "hechas"?, "total"?}` (el backend real manda también
+/// `sesion_id`, que no hace falta); una respuesta vacía se completa con lo pedido.
+pub fn normalizar_pausa_palabra(d: &Value, nombre: &str) -> Result<Value, String> {
+    let pedido = nombre.ends_with(".pausar");
+    if d.is_null() { return Ok(json!({"pausado": pedido})); }
+    let o = objeto(d, nombre)?;
+    let p = match o.get("pausado") { None | Some(Value::Null) => pedido, Some(v) => v.as_bool().ok_or(format!("{nombre} pausado no es bool"))? };
+    let mut r = json!({"pausado": p});
+    for k in ["hechas", "total"] { if let Some(n) = o.get(k).and_then(|v| v.as_u64()) { r[k] = json!(n); } }
+    Ok(r)
 }
 /// `palabra.grabacion.cancelar`: solo el `sesion_id` (best-effort: el contrato no lo exige, un backend sin él responde `desconocido`).
 pub fn validar_cancelar_palabra(d: &Value) -> Result<Value, String> {
@@ -244,9 +317,9 @@ mod tests {
     fn eventos_validos() {
         let p = |n: &str, d: Value| { let s = parse_linea(&ev(n, d)).unwrap(); PalabraEv::desde(&s).unwrap() };
         assert_eq!(p("palabra.grabacion.muestra", json!({"sesion_id":"pal-1","indice":2,"repeticion":3,"ok":false,"motivo":"sin_voz"})),
-                   PalabraEv::Muestra { sesion_id: "pal-1".into(), indice: 2, repeticion: 3, ok: false, motivo: Some("sin_voz".into()) });
+                   PalabraEv::Muestra { sesion_id: "pal-1".into(), indice: 2, repeticion: 3, ok: false, motivo: Some("sin_voz".into()), mensaje: None });
         assert_eq!(p("palabra.grabacion.muestra", json!({"sesion_id":"pal-1","indice":1,"repeticion":1,"ok":true,"motivo":null})),
-                   PalabraEv::Muestra { sesion_id: "pal-1".into(), indice: 1, repeticion: 1, ok: true, motivo: None });
+                   PalabraEv::Muestra { sesion_id: "pal-1".into(), indice: 1, repeticion: 1, ok: true, motivo: None, mensaje: None });
         assert_eq!(p("palabra.grabacion.fin", json!({"sesion_id":"pal-1","n_positivos":42,"n_negativos_s":71.5})),
                    PalabraEv::Fin { sesion_id: "pal-1".into(), n_positivos: 42, n_negativos_s: 71.5 });
         assert_eq!(p("palabra.entrenamiento", json!({"fase":"aumentos","progreso":0.4})),
@@ -279,6 +352,93 @@ mod tests {
         ] {
             assert!(parse_linea(&ev(n, d.clone())).is_err(), "{n} {d}");
         }
+    }
+
+    #[test]
+    fn v1111_manos_libres() {
+        let p = |n: &str, d: Value| { let s = parse_linea(&ev(n, d)).unwrap(); PalabraEv::desde(&s).unwrap() };
+        assert_eq!(p("palabra.grabacion.esperando", json!({"sesion_id":"pal-1","indice":2,"repeticion":3,"total_rep":6,"texto":"Jarvis",
+                                                           "consejo":"Bajito","tipo":"positivo","x":1})),
+                   PalabraEv::Esperando { sesion_id: "pal-1".into(), indice: 2, repeticion: 3, total_rep: Some(6), texto: Some("Jarvis".into()),
+                                          consejo: Some("Bajito".into()), tipo: "positivo".into() });
+        // texto, consejo y total_rep son opcionales
+        assert!(matches!(p("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":7,"repeticion":1,"tipo":"negativo"})),
+                         PalabraEv::Esperando { total_rep: None, texto: None, .. }));
+        assert_eq!(p("palabra.grabacion.nivel", json!({"dbfs":-23.5,"voz":true})), PalabraEv::Nivel { dbfs: -23.5, voz: true });
+        assert_eq!(p("palabra.grabacion.nivel", json!({"dbfs":-120,"voz":false})), PalabraEv::Nivel { dbfs: -120.0, voz: false });
+        let PalabraEv::Muestra { mensaje, motivo, .. } = p("palabra.grabacion.muestra", json!({"sesion_id":"p","indice":1,"repeticion":1,"ok":false,
+            "motivo":"saturada","mensaje":"Muy fuerte: aléjate un poco del micrófono o habla más suave."})) else { panic!() };
+        assert_eq!((motivo.as_deref(), mensaje.as_deref()), (Some("saturada"), Some("Muy fuerte: aléjate un poco del micrófono o habla más suave.")));
+        for (n, d) in [
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":0,"repeticion":1,"tipo":"positivo"})),
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":1,"repeticion":0,"tipo":"positivo"})),
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":1,"repeticion":4,"total_rep":3,"tipo":"positivo"})),
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":1,"repeticion":1,"tipo":"neutro"})),
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":1,"repeticion":1})),
+            ("palabra.grabacion.esperando", json!({"indice":1,"repeticion":1,"tipo":"positivo"})),
+            ("palabra.grabacion.esperando", json!({"sesion_id":"p","indice":1,"repeticion":1,"tipo":"positivo","texto":7})),
+            ("palabra.grabacion.nivel", json!({"dbfs":3})),
+            ("palabra.grabacion.nivel", json!({"voz":true})),
+            ("palabra.grabacion.nivel", json!({"dbfs":12,"voz":true})),
+            ("palabra.grabacion.nivel", json!({"dbfs":"-20","voz":true})),
+            ("palabra.grabacion.nivel", json!({"dbfs":-20,"voz":"si"})),
+            ("palabra.grabacion.muestra", json!({"sesion_id":"p","indice":1,"repeticion":1,"ok":false,"motivo":"sin_voz","mensaje":"a\u{7}b"})),
+            ("palabra.grabacion.muestra", json!({"sesion_id":"p","indice":1,"repeticion":1,"ok":false,"mensaje":3})),
+        ] {
+            assert!(parse_linea(&ev(n, d.clone())).is_err(), "{n} {d}");
+        }
+        // lo que sale: solo el modo conocido
+        assert_eq!(validar_iniciar_palabra(&json!({"modo":"auto","x":1})).unwrap(), json!({"modo":"auto"}));
+        assert_eq!(validar_iniciar_palabra(&json!({"modo":"ptt"})).unwrap(), json!({"modo":"ptt"}));
+        assert_eq!(validar_iniciar_palabra(&json!({"otra":1})).unwrap(), json!({}));
+        assert!(validar_iniciar_palabra(&json!({"modo":"rafaga"})).is_err());
+        assert!(validar_iniciar_palabra(&json!({"modo":true})).is_err());
+        // respuestas de pausar / reanudar (vacías → lo pedido)
+        assert_eq!(normalizar_pausa_palabra(&json!({}), "palabra.grabacion.pausar").unwrap(), json!({"pausado":true}));
+        assert_eq!(normalizar_pausa_palabra(&Value::Null, "palabra.grabacion.reanudar").unwrap(), json!({"pausado":false}));
+        assert_eq!(normalizar_pausa_palabra(&json!({"pausado":false,"x":1}), "palabra.grabacion.pausar").unwrap(), json!({"pausado":false}));
+        assert!(normalizar_pausa_palabra(&json!({"pausado":"si"}), "palabra.grabacion.pausar").is_err());
+        // el modo de la respuesta de iniciar: conocido se conserva, desconocido se ignora
+        let mut d = inicio(); d["modo"] = json!("auto");
+        assert_eq!(InicioPalabra::desde(&d).unwrap().modo.as_deref(), Some("auto"));
+        d["modo"] = json!("otro");
+        assert_eq!(InicioPalabra::desde(&d).unwrap().modo, None);
+        assert_eq!(InicioPalabra::desde(&inicio()).unwrap().modo, None);
+    }
+
+    /// Fixtures reales del backend v1.11.1 (wt-app/jarvis/ipc/schema/fixtures/validos), copiados tal cual.
+    #[test]
+    fn v1111_fixtures_reales() {
+        let ok = |l: &str| { let s = parse_linea(l).unwrap_or_else(|e| panic!("{e}: {l}")); PalabraEv::desde(&s).unwrap() };
+        assert!(matches!(ok(r#"{"v":1,"tipo":"evento","nombre":"palabra.grabacion.nivel","ts":1760308800.2,"seq":8,"datos":{"sesion_id":"pg-1a2b3c4d","dbfs":-23.4,"voz":true}}"#),
+                         PalabraEv::Nivel { voz: true, .. }));
+        assert!(matches!(ok(r#"{"v":1,"tipo":"evento","nombre":"palabra.grabacion.esperando","ts":1760308800.1,"seq":6,"datos":{"sesion_id":"pg-1a2b3c4d","indice":1,"repeticion":4,"total_rep":10,"texto":"Jarvis","consejo":"Di «Jarvis» con tu voz de siempre, a la distancia a la que sueles hablarle.","tipo":"positivo","subtipo":"normal","hechas":3,"total":44}}"#),
+                         PalabraEv::Esperando { indice: 1, repeticion: 4, total_rep: Some(10), .. }));
+        let PalabraEv::Muestra { ok: false, motivo, mensaje, .. } = ok(r#"{"v":1,"tipo":"evento","nombre":"palabra.grabacion.muestra","ts":1760308800.3,"seq":9,"datos":{"sesion_id":"pg-1a2b3c4d","indice":1,"repeticion":4,"ok":false,"motivo":"saturada","mensaje":"Muy fuerte: aléjate un poco del micrófono o habla más suave.","tipo":"positivo","subtipo":"normal","hechas":3,"total":44,"voz_s":0.58}}"#) else { panic!() };
+        assert_eq!((motivo.as_deref(), mensaje.is_some()), (Some("saturada"), true));
+        assert!(matches!(ok(r#"{"v":1,"tipo":"evento","nombre":"palabra.grabacion.muestra","ts":1760308800.1,"seq":7,"datos":{"sesion_id":"pg-1a2b3c4d","indice":2,"repeticion":1,"ok":false,"motivo":"ruido","tipo":"positivo","subtipo":"bajito","hechas":10,"total":44,"voz_s":0.55}}"#),
+                         PalabraEv::Muestra { mensaje: None, .. }));
+        assert!(matches!(ok(r#"{"v":1,"tipo":"evento","nombre":"palabra.grabacion.fin","ts":1760308800.1,"seq":7,"datos":{"sesion_id":"pg-1a2b3c4d","ok":true,"n_positivos":42,"n_negativos_s":73.4}}"#),
+                         PalabraEv::Fin { n_positivos: 42, .. }));
+        // nivel con un sesion_id inválido → se descarta
+        assert!(parse_linea(&ev("palabra.grabacion.nivel", json!({"sesion_id":"","dbfs":-20,"voz":true}))).is_err());
+        // respuesta de iniciar: subtipo, textos del paso «orden», duracion_s y modo
+        let r = json!({"sesion_id":"pg-1a2b3c4d","total":44,"modo":"auto","pasos":[
+            {"indice":1,"tipo":"positivo","subtipo":"normal","texto":"Jarvis","repeticiones":10,"consejo":"Di «Jarvis»."},
+            {"indice":2,"tipo":"positivo","subtipo":"orden","texto":"Jarvis, <orden>","repeticiones":8,"consejo":"Di «Jarvis» y la orden.",
+             "textos":["Jarvis, ¿qué hora es?","Jarvis, abre el correo."]},
+            {"indice":3,"tipo":"negativo","subtipo":"parrafo","texto":"Ayer Javier…","repeticiones":1,"consejo":"Lee.","duracion_s":40.0}]});
+        let i = InicioPalabra::desde(&r).unwrap();
+        assert_eq!((i.modo.as_deref(), i.pasos[0].subtipo.as_deref(), i.pasos[2].duracion_s), (Some("auto"), Some("normal"), Some(40.0)));
+        assert_eq!(i.pasos[1].textos.as_ref().unwrap()[1], "Jarvis, abre el correo.");
+        let v = serde_json::to_value(&i).unwrap();
+        assert_eq!(v["pasos"][1]["textos"][0], "Jarvis, ¿qué hora es?");
+        let mut mal = r.clone(); mal["pasos"][1]["textos"] = json!(["ok", 3]);
+        assert!(InicioPalabra::desde(&mal).is_err());
+        // pausar / reanudar reales
+        assert_eq!(normalizar_pausa_palabra(&json!({"pausado":true,"sesion_id":"pg-1a2b3c4d","hechas":5,"total":44}), "palabra.grabacion.pausar").unwrap(),
+                   json!({"pausado":true,"hechas":5,"total":44}));
+        assert_eq!(validar_iniciar_palabra(&json!({"modo":"auto"})).unwrap(), json!({"modo":"auto"}));
     }
 
     #[test]

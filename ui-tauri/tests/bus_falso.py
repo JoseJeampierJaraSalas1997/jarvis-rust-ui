@@ -44,7 +44,8 @@ respuestas salen solo en pantalla (turno.oracion hablada:false, sin «hablando»
 «termina la reunión» → vías reunion_iniciar / reunion_terminar. No escribe el acta (la ruta es de ejemplo).
 v1.9 y v1.10: ver bus_falso_v19.py (artefactos, preguntas, sistema, estudio, atención) y bus_falso_v110.py (carpetas del estudio
 y flujos de trabajo: --con-flujos, --escala-flujo F, --estudio-sin-carpetas). v1.11: ver bus_falso_v111.py (palabra «Jarvis»
-propia: --con-palabra, --palabra-no-activable, --escala-palabra F, --palabra-corta). v1.12: ver bus_falso_v112.py (tareas en segundo
+propia: --con-palabra, --palabra-no-activable, --escala-palabra F, --palabra-corta; v1.11.1 manos libres: --palabra-v111 (backend
+anterior), --escala-auto F). v1.12: ver bus_falso_v112.py (tareas en segundo
 plano: «investiga …» / «… en segundo plano»; --con-tareas, --tarea-en-curso, --tarea-sin-turno, --escala-tarea F). v1.13: ver
 bus_falso_v113.py (equipo de especialistas: «@investigador …», «pregúntale al analista …», «@a @b …» = mesa; --con-equipo,
 --sin-equipo, --equipo-desconocido).
@@ -61,7 +62,7 @@ import argparse, asyncio, json, math, os, secrets, signal, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bus_falso_v19 import V19, probar_v19  # noqa: E402  (v1.9: artefactos, preguntas, sistema, estudio y atención)
 from bus_falso_v110 import V110, probar_v110  # noqa: E402  (v1.10: carpetas del estudio y flujos de trabajo)
-from bus_falso_v111 import V111, probar_v111  # noqa: E402  (v1.11: palabra «Jarvis» propia)
+from bus_falso_v111 import V111, probar_v111, probar_v1111  # noqa: E402  (v1.11: palabra «Jarvis» propia)
 from bus_falso_v112 import V112, probar_v112  # noqa: E402  (v1.12: tareas del agente en segundo plano)
 from bus_falso_v113 import V113, probar_v113  # noqa: E402  (v1.13: equipo de especialistas)
 
@@ -344,6 +345,7 @@ class Jarvis(V19, V110, V111, V112, V113):
                  escala_reunion=1.0, sin_sistema=False, reunion_auto_fin=False, con_artefactos=False, escala_estudio=1.0, atencion_tras=0.0,
                  con_flujos=False, escala_flujo=1.0, estudio_sin_carpetas=False,
                  con_palabra=False, palabra_no_activable=False, escala_palabra=1.0, palabra_corta=False,
+                 palabra_v111=False, escala_auto=1.0,
                  con_tareas=False, tarea_en_curso=False, tarea_sin_turno=False, escala_tarea=1.0,
                  con_equipo=False, sin_equipo=False, equipo_desconocido=False):
         self.clientes, self.estado, self.n, self.tarea, self.turno = set(), dict(ESTADO_INICIAL), 0, None, None
@@ -365,7 +367,7 @@ class Jarvis(V19, V110, V111, V112, V113):
         self.iniciar_v19(con_artefactos=con_artefactos, escala_estudio=escala_estudio)
         self.iniciar_v110(con_flujos=con_flujos, escala_flujo=escala_flujo, estudio_sin_carpetas=estudio_sin_carpetas)
         self.iniciar_v111(con_palabra=con_palabra, palabra_no_activable=palabra_no_activable, escala_palabra=escala_palabra,
-                          palabra_corta=palabra_corta)
+                          palabra_corta=palabra_corta, palabra_v111=palabra_v111, escala_auto=escala_auto)
         self.iniciar_v112(con_tareas=con_tareas, escala_tarea=escala_tarea, tarea_sin_turno=tarea_sin_turno, tarea_en_curso=tarea_en_curso)
         self.iniciar_v113(con_equipo=con_equipo, sin_equipo=sin_equipo, equipo_desconocido=equipo_desconocido)
         self.atencion_tras = atencion_tras
@@ -1416,6 +1418,9 @@ async def probar(ruta):
     # v1.11 — palabra «Jarvis» propia (grabación guiada, entrenamiento, modelo, despertar y borrado de muestras)
     eventos.clear()
     await probar_v111(j, cmd, hasta, eventos)
+    # v1.11.1 — grabación manos libres (esperando, nivel, sin_voz, saturada, pausa, salir conservando, turno en curso, backend anterior)
+    eventos.clear()
+    await probar_v1111(j, cmd, hasta, eventos)
 
     # v1.12 — tareas del agente en segundo plano (cola, cancelar, ok con respuesta larga, error, tiempo agotado)
     eventos.clear()
@@ -1526,6 +1531,8 @@ def main():
     ap.add_argument("--palabra-no-activable", action="store_true", help="v1.11: el entrenamiento da un modelo que no llega al mínimo")
     ap.add_argument("--escala-palabra", type=float, default=1.0, help="v1.11: factor de tiempo del entrenamiento (1 = ~9 s)")
     ap.add_argument("--palabra-corta", action="store_true", help="v1.11: 2 repeticiones por paso positivo (en vez de 6–10)")
+    ap.add_argument("--palabra-v111", action="store_true", help="v1.11.1: backend ANTERIOR (sin modo auto: un PTT por toma, «ocupado» con un turno)")
+    ap.add_argument("--escala-auto", type=float, default=1.0, help="v1.11.1: factor de tiempo de la sesión manos libres (1 = ~2,5 s por toma)")
     ap.add_argument("--con-tareas", action="store_true", help="v1.12: arranca con 3 tareas recientes (ok, error y tiempo agotado)")
     ap.add_argument("--tarea-en-curso", action="store_true", help="v1.12: arranca con una tarea lenta en marcha (sin turno)")
     ap.add_argument("--tarea-sin-turno", action="store_true", help="v1.12: tarea.inicio sin turno_id (solo los campos del contrato)")
@@ -1549,6 +1556,7 @@ def main():
                                                                           escala_flujo=a.escala_flujo, estudio_sin_carpetas=a.estudio_sin_carpetas,
                                                                           con_palabra=a.con_palabra, palabra_no_activable=a.palabra_no_activable,
                                                                           escala_palabra=a.escala_palabra, palabra_corta=a.palabra_corta,
+                                                                          palabra_v111=a.palabra_v111, escala_auto=a.escala_auto,
                                                                           con_tareas=a.con_tareas, tarea_en_curso=a.tarea_en_curso,
                                                                           tarea_sin_turno=a.tarea_sin_turno, escala_tarea=a.escala_tarea,
                                                                           con_equipo=a.con_equipo, sin_equipo=a.sin_equipo,

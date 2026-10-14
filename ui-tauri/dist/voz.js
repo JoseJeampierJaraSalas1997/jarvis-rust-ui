@@ -379,7 +379,7 @@ export function iniciarVoz(opts) {
     dlg.hidden = false; velo.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     pintar(); refrescar(); pal.refrescar();
-    (enr ? $('ve-mic') : pal.grabando() ? $('pl-mic') : $('pvoz-x')).focus();
+    (enr ? $('ve-mic') : pal.grabando() ? pal.foco() : $('pvoz-x')).focus();
     alCambiar();
   }
   async function cerrar() {
@@ -398,16 +398,22 @@ export function iniciarVoz(opts) {
   dlg.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
-      if (!$('vp-conf').hidden) noBorrar(); else if (pal.confAbierta()) pal.noBorrar(); else cerrar();
+      // v1.11.1: con la grabación de la palabra en curso, Esc = «Salir» (conserva lo grabado y vuelve al perfil)
+      if (!$('vp-conf').hidden) noBorrar(); else if (pal.confAbierta()) pal.noBorrar(); else if (pal.grabando()) pal.cancelar(true); else cerrar();
     } else if (e.key === 'Tab') {
       const f = focusables(); if (!f.length) return;
       const i = f.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
       else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    } else if (!e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Space' || e.key === ' ') && pal.enAuto() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) {
+      // v1.11.1: Espacio = pausar / reanudar la grabación manos libres (también con el foco en un botón: no lo activa)
+      e.preventDefault(); e.stopPropagation(); pal.alternarPausa();
     } else if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault(); e.stopPropagation(); if (enr) alternarFrase(); else if (pal.grabando()) pal.alternar();
     }
   });
+  // v1.11.1: el Espacio de pausar no debe además «pulsar» el botón con foco al soltarlo
+  dlg.addEventListener('keyup', (e) => { if ((e.code === 'Space' || e.key === ' ') && !e.ctrlKey && pal.enAuto() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) e.preventDefault(); });
   // el foco no se escapa del diálogo modal
   document.addEventListener('focusin', (e) => { if (abierto && !dlg.contains(e.target)) (focusables()[0] || dlg).focus(); });
 

@@ -7,10 +7,18 @@
 //   entrenamiento (`palabra.entrenar` → `palabra.entrenamiento` → `palabra.modelo`) y resultado en lenguaje claro.
 // `palabra.estado` (lo que la sección pinta al abrir el panel) NO está en el contrato v1.11: si el backend no lo conoce
 // (`desconocido`), la sección se apoya en `despertar.estado` y en lo que pasó en esta sesión de la app.
+// v1.11.1 (contrato §v1.11.1, «manos libres»): «Entrenar con mi voz» abre una pantalla de inicio (3 pasos, ~5 min, consejos) y
+// «Empezar» pide `palabra.grabacion.iniciar {"modo":"auto"}`. El backend conduce la sesión: `palabra.grabacion.esperando` →
+// círculo verde «Habla ahora»; `palabra.grabacion.muestra` → azul «Te escuché ✓» o ámbar con su `mensaje` y «Repite»;
+// `palabra.grabacion.nivel` → medidor de volumen con zona ideal. Pausar/Reanudar (Espacio) y Salir (Esc, conserva lo grabado).
+// «ocupado» nunca se muestra como error: se cancela el turno (`turno.cancelar`) y se reintenta con un aviso suave.
+// Compatibilidad: si en ESPERA_AUTO_MS no llega ningún `esperando` (backend v1.11), se sigue con el flujo PTT de antes.
 // No toca audio: el backend graba. Todo el texto entra con textContent.
 const $ = (id) => document.getElementById(id);
 const ARMADO_MS = 1200;             // «Sí, borrar» no responde hasta pasado este tiempo
 const T_RESULTADO_MS = {positivo: 10000, negativo: 30000};
+export const ESPERA_AUTO_MS = 4500;  // sin `palabra.grabacion.esperando` en este tiempo → backend v1.11 (flujo PTT)
+const REINTENTOS_OCUPADO = 5;        // «ocupado» al empezar: cancelar el turno y reintentar (backend v1.11)
 export const MIN_RECALL = 0.85, MAX_FALSOS_H = 0.5;   // criterio de «activable» del contrato (lo decide el backend)
 
 const pct = (x) => Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100);
@@ -70,6 +78,64 @@ export function motivoMuestra(m, tipo) {
   return [x[0], x[1][tipo] || x[1].positivo || x[1].negativo];
 }
 
+// ---------- v1.11.1: textos y medidor ----------
+/** Mensajes humanos del contrato §v1.11.1 para el `motivo` de una toma fallida (si el backend no manda `mensaje`). */
+export const MENSAJES_MOTIVO = {
+  sin_voz: 'No te oí. Habla cuando el círculo esté verde.',
+  saturada: 'Muy fuerte: aléjate un poco del micrófono o habla más suave.',
+  muy_corta: 'Muy corto: di la palabra completa.',
+  muy_larga: 'Demasiado largo: di solo lo que aparece en pantalla.',
+  ruido: 'Hay mucho ruido de fondo: prueba en un lugar más silencioso.',
+  dijo_jarvis: 'Se oyó «Jarvis»: en este paso no lo digas, lee el texto tal cual.',
+  sin_jarvis: 'No oí «Jarvis»: dilo en la toma.',
+};
+MENSAJES_MOTIVO.con_jarvis = MENSAJES_MOTIVO.dijo_jarvis;
+/** Explicación de una toma fallida: el `mensaje` del backend si viene; si no, la del contrato; si el motivo es nuevo, una genérica. */
+export function mensajeToma(d, tipo) {
+  const m = String(d?.mensaje || '').trim();
+  if (m) return m;
+  if (d?.motivo === 'sin_voz' && tipo === 'negativo') return 'No te oí. Empieza a leer cuando el círculo esté verde.';
+  if (d?.motivo === 'muy_corta' && tipo === 'negativo') return 'Muy corto: sigue leyendo hasta el final del texto.';
+  return MENSAJES_MOTIVO[d?.motivo] || (tipo === 'negativo' ? 'No pude usar esa lectura. Vuelve a leer el texto.' : 'No pude usar esa toma. Repítela.');
+}
+/** Escala del medidor: −60 dBFS (vacío) … 0 dBFS (lleno). Zona ideal: NIVEL.bajo … NIVEL.alto. */
+export const NIVEL = {piso: -60, bajo: -36, alto: -6};
+export const posNivel = (db) => { const x = db == null || db === '' ? NaN : Number(db); return Number.isFinite(x) ? Math.max(0, Math.min(1, (x - NIVEL.piso) / -NIVEL.piso)) : 0; };
+/** Zona de un nivel: «alto» (cerca de saturar), «ideal», «bajo» (voz débil) o «silencio» (sin voz). */
+export function zonaNivel(db, voz) {
+  const x = db == null || db === '' ? NaN : Number(db);
+  if (!Number.isFinite(x)) return 'silencio';
+  if (x > NIVEL.alto) return 'alto';
+  if (!voz) return 'silencio';
+  return x < NIVEL.bajo ? 'bajo' : 'ideal';
+}
+/**
+ * Aviso del medidor a partir de las últimas zonas (más reciente al final). `esperaBajo`: el paso pide hablar bajito o de lejos,
+ * así que «bajo» no se avisa. Devuelve [zona que pinta, texto] — sin aviso si no hay una tendencia clara (evita parpadeos).
+ */
+export function avisoNivel(zonas, esperaBajo = false) {
+  const z = zonas.slice(-8), n = (k) => z.filter((x) => x === k).length;
+  if (n('alto') >= 2) return ['alto', 'Demasiado alto: aléjate un poco o habla más suave'];
+  const voz = z.filter((x) => x !== 'silencio');
+  if (voz.length >= 4 && n('bajo') >= voz.length * 0.75) return ['bajo', esperaBajo ? 'Bajito, como pide este paso' : 'Muy bajo: acércate un poco o habla con tu voz normal'];
+  if (voz.length >= 2) return ['ideal', 'Bien, en la zona ideal'];
+  return [z.length ? z[z.length - 1] : 'silencio', ''];
+}
+/** ¿El consejo del paso pide hablar bajito o de lejos? (entonces un nivel bajo es lo esperado) */
+export const pasoBajito = (consejo, subtipo) => subtipo === 'bajito' || subtipo === 'lejos' || /baj|susurr|lej|\b2\s?m/i.test(String(consejo || ''));
+/**
+ * Frase de una toma: si el texto trae varias órdenes separadas por « · » («Jarvis, apaga la luz · pon música · …»),
+ * cada repetición muestra una («Jarvis, pon música» en la 2.ª). Sin « · », el texto tal cual.
+ */
+export function fraseToma(texto, rep, textos) {
+  // backend real (v1.11.1): paso «orden» con texto «Jarvis, <orden>» y la lista en `textos`
+  if (Array.isArray(textos) && textos.length) return String(textos[(Math.max(1, Number(rep) || 1) - 1) % textos.length]).trim();
+  const t = String(texto || '').trim(), m = t.match(/^([^,]{1,40}),\s*(.+)$/);
+  if (!m || !m[2].includes(' · ')) return t;
+  const ops = m[2].split(' · ').map((x) => x.trim()).filter(Boolean);
+  return `${m[1]}, ${ops[(Math.max(1, Number(rep) || 1) - 1) % ops.length]}`;
+}
+
 /**
  * opts: { cmd, errorLegible, abierto(), vista(), irA(vista) (cambia la vista del panel y repinta), alCambiar(), ocupado() (turno en
  * curso), bloqueado() (enrolamiento de voz en curso), log? (depuración) }
@@ -81,7 +147,9 @@ export function iniciarPalabra(opts) {
   let est = null, desp = null;
   // ses: grabación en curso {id, pasos, total, grupos, hechas: Map(indice → Set(rep)), fase: listo|grabando|analizando, ult}
   let ses = null, sub = 'grabar', finGrab = null, ent = null, resultado = null, grabadoAqui = false;
-  let tGrab = 0, iGrab = 0, tRes = 0, armadoBorrar = 0, tArmado = 0;
+  let tGrab = 0, iGrab = 0, tRes = 0, armadoBorrar = 0, tArmado = 0, tFallback = 0, iTick = 0;
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const codigo = (e) => String(e).split(':')[0].trim();
   const log = (l) => opts.log && opts.log(l);
 
   // ---------- estado ----------
@@ -147,10 +215,11 @@ export function iniciarPalabra(opts) {
     sw.disabled = !conectado || ocupadoCmd || !desp || desp.no_soportado || desp.disponible === false;
     $('vpal-sw-d').textContent = desp?.disponible === false ? 'El detector no está disponible en esta PC.' : 'Se apaga solo durante las reuniones.';
     // botones
-    const g = $('vpal-grabar'), bloq = !conectado || noDisp || ocupadoCmd || !!ses || entrenando() || opts.bloqueado() || opts.ocupado();
+    // v1.11.1: un turno en curso ya no bloquea (al empezar se cancela); solo el enrolamiento, otra grabación o el entrenamiento
+    const g = $('vpal-grabar'), bloq = !conectado || noDisp || ocupadoCmd || !!ses || entrenando() || opts.bloqueado();
     g.disabled = bloq;
     g.querySelector('span').textContent = m && !(m.ok && m.activable) ? 'Grabar más y reentrenar' : m ? 'Volver a entrenar' : 'Entrenar con mi voz';
-    g.title = opts.ocupado() ? 'Espera a que Jarvis termine el turno en curso' : opts.bloqueado() ? 'Termina antes la grabación de tu perfil de voz' : '';
+    g.title = opts.bloqueado() ? 'Termina antes la grabación de tu perfil de voz' : '';
     // entrenar con lo ya grabado (si el backend dice que hay muestras y no hay modelo)
     const yaGrab = !!(est?.muestras?.n_positivos) && !m && !entrenando() && !ses;
     $('vpal-solo').hidden = !yaGrab;
@@ -204,26 +273,160 @@ export function iniciarPalabra(opts) {
   }
 
   // ---------- grabación guiada ----------
+  /** «Entrenar con mi voz»: pantalla de inicio (qué va a pasar, cuánto tarda, consejos y «Empezar»). */
+  function abrirIntro() {
+    if (ses || !conectado || opts.bloqueado() || entrenando()) return;
+    sub = 'intro'; msg(''); introMsg('');
+    opts.irA('palabra');
+    if (opts.abierto()) $('pl-empezar').focus();
+  }
+  function introMsg(t, clase = '') { const m = $('pl-intro-msg'); m.className = 'vmsg ' + clase; m.textContent = t; }
+  /** `palabra.grabacion.iniciar` sin mostrar nunca «ocupado»: con un backend v1.11 que lo devuelve (había un turno), cancela el
+   *  turno y reintenta con un aviso suave. Si el backend no acepta `modo` (invalido), reintenta sin él (flujo PTT). */
+  async function pedirInicio() {
+    let datos = {modo: 'auto'};
+    for (let k = 0; ; k++) {
+      try { return {r: await cmd('palabra.grabacion.iniciar', datos), modo: datos.modo || null}; }
+      catch (e) {
+        const cod = codigo(e);
+        if (cod === 'invalido' && datos.modo) { log('palabra.grabacion.iniciar: el backend no acepta modo; sigo sin él'); datos = {}; continue; }
+        if (cod !== 'ocupado' || k >= REINTENTOS_OCUPADO) throw e;
+        introMsg('Un momento… Jarvis está terminando lo que hacía.', 'suave');
+        log(`palabra.grabacion.iniciar ocupado → turno.cancelar y reintento ${k + 1}`);
+        try { await cmd('turno.cancelar'); } catch (_) { /* puede que ya no hubiera turno */ }
+        await espera(600 + 300 * k);
+        if (!conectado) throw e;
+      }
+    }
+  }
   async function iniciar() {
     if (ses || ocupadoCmd || !conectado || opts.bloqueado() || entrenando()) return;
-    ocupadoCmd = true; msg(''); pintar();
+    ocupadoCmd = true; msg(''); introMsg(''); pintar();
     try {
-      const r = await cmd('palabra.grabacion.iniciar');
+      const {r} = await pedirInicio();
       const pasos = r.pasos.map((p) => ({...p, texto: String(p.texto || ''), consejo: p.consejo || ''}));
       ses = {id: r.sesion_id, pasos, total: r.total || pasos.reduce((a, p) => a + p.repeticiones, 0), grupos: agruparPasos(pasos),
-        hechas: new Map(pasos.map((p) => [p.indice, new Set()])), fase: 'listo', ult: null};
+        hechas: new Map(pasos.map((p) => [p.indice, new Set()])), fase: 'listo', ult: null,
+        // v1.11.1: modo «auto» (manos libres) | «ptt» (v1.11) | «espera» (aún no se sabe: esperando el primer `esperando`)
+        modo: r.modo === 'ptt' ? 'ptt' : r.modo === 'auto' ? 'auto' : 'espera', hechasBk: null, actual: null, tHablar: 0, zonas: [], volVisto: false, pausado: false,
+        repite: '', nota: '', cmdPausa: false};
+      if (ses.modo === 'auto') ses.fase = 'espera';
+      if (ses.modo === 'espera') {
+        ses.fase = 'espera';
+        clearTimeout(tFallback);
+        tFallback = setTimeout(() => {
+          if (!ses || ses.modo !== 'espera') return;
+          ses.modo = 'ptt'; ses.fase = 'listo';
+          log('palabra: sin palabra.grabacion.esperando → flujo PTT (backend v1.11)');
+          pintar(); if (opts.abierto() && opts.vista() === 'palabra') $('pl-mic').focus();
+        }, ESPERA_AUTO_MS);
+      }
       sub = 'grabar'; finGrab = null; resultado = resultado && !resultado.ok ? null : resultado;
-      $('pl-texto').dataset.paso = ''; res('', '');
-      log(`palabra.grabacion.iniciar ${ses.id} pasos=${pasos.length} total=${ses.total}`);
+      $('pl-texto').dataset.paso = ''; $('pl-di-p').dataset.paso = ''; res('', '');
+      construirSegs();
+      log(`palabra.grabacion.iniciar ${ses.id} pasos=${pasos.length} total=${ses.total} modo=${r.modo || '?'}`);
       opts.irA('palabra');
     } catch (e) {
-      const cod = String(e).split(':')[0].trim();
-      msg(cod === 'desconocido' ? 'Esta versión de Jarvis aún no puede entrenar la palabra.' : errorLegible(e), 'err');
-    } finally { ocupadoCmd = false; pintar(); alCambiar(); if (ses && opts.abierto()) $('pl-mic').focus(); }
+      const cod = codigo(e);
+      const t = cod === 'desconocido' ? 'Esta versión de Jarvis aún no puede entrenar la palabra.'
+        : cod === 'ocupado' ? 'Jarvis sigue terminando otra cosa. Espera unos segundos y pulsa «Empezar» de nuevo.' : errorLegible(e);
+      if (sub === 'intro' && opts.vista() === 'palabra') introMsg(t, cod === 'ocupado' ? 'suave' : 'err'); else msg(t, cod === 'ocupado' ? '' : 'err');
+    } finally { ocupadoCmd = false; pintar(); alCambiar(); if (ses && opts.abierto()) foco().focus(); }
+  }
+  /** Elemento que recibe el foco durante la sesión. */
+  const foco = () => (ses && ses.modo !== 'ptt' ? ($('pl-pausa').disabled ? $('pl-salir') : $('pl-pausa')) : $('pl-mic'));
+  /** Si el foco se quedó fuera de la sesión (en el body o en un botón ya oculto), lo devuelve a ella. */
+  function recolocarFoco() {
+    if (!ses || !opts.abierto() || opts.vista() !== 'palabra') return;
+    const a = document.activeElement, cont = ses.modo === 'ptt' ? $('pl-grabar') : $('pl-auto');
+    if (!a || a === document.body || !cont.contains(a) || a.offsetParent === null || (a === $('pl-salir') && !$('pl-pausa').disabled)) foco().focus();
   }
   const nOk = () => [...ses.hechas.values()].reduce((a, s) => a + s.size, 0);
   const pasoActual = () => ses.pasos.find((p) => ses.hechas.get(p.indice).size < p.repeticiones) || ses.pasos[ses.pasos.length - 1];
   const repActual = (p) => Math.min(p.repeticiones, ses.hechas.get(p.indice).size + 1);
+
+  /** Barra por fases: un segmento por paso, ancho proporcional a sus repeticiones. */
+  function construirSegs() {
+    const c = $('pl-segs');
+    c.innerHTML = '';
+    for (const p of ses.pasos) {
+      const i = document.createElement('i');
+      i.dataset.t = p.tipo; i.style.flexGrow = String(p.tipo === 'negativo' ? Math.max(3, p.repeticiones * 3) : p.repeticiones);
+      c.appendChild(i);
+    }
+  }
+  function pintarAuto() {
+    // «hechas» del backend (v1.11.1 real) manda sobre la cuenta local
+    const p = pasoAct(), a = ses.actual, tipo = a?.tipo || p.tipo, neg = tipo === 'negativo', ok = Number.isFinite(ses.hechasBk) ? ses.hechasBk : nOk();
+    const rep = a && a.indice === p.indice ? a.repeticion : repActual(p);
+    $('pl-auto').dataset.tipo = tipo;
+    // progreso: «Toma 7 de 44» (en «Te escuché» cuenta la que acaba de entrar)
+    const toma = ses.fase === 'ok' ? Math.max(1, ok) : Math.min(ses.total, ok + 1);
+    $('pl-toma').textContent = `Toma ${toma} de ${ses.total}`;
+    const g = ses.grupos.find((x) => x.tipo === p.tipo), kg = ses.grupos.indexOf(g), k = g.pasos.indexOf(p) + 1;
+    $('pl-parte').textContent = `Parte ${kg + 1} de ${ses.grupos.length} · ${neg ? 'Habla sin decir «Jarvis»' : 'Di «Jarvis»'}`;
+    $('pl-sub').textContent = `Paso ${k} de ${g.pasos.length}` + (p.repeticiones > 1 ? ` · repetición ${Math.min(rep, p.repeticiones)} de ${p.repeticiones}` : '');
+    const segsEl = $('pl-segs');
+    [...segsEl.children].forEach((el, i) => {
+      const x = ses.pasos[i], h = ses.hechas.get(x.indice).size;
+      el.style.setProperty('--p', ((h / x.repeticiones) * 100).toFixed(1) + '%');
+      el.dataset.e = x === p ? 'actual' : h >= x.repeticiones ? 'hecha' : '';
+    });
+    segsEl.setAttribute('aria-valuenow', String(ok)); segsEl.setAttribute('aria-valuemax', String(ses.total));
+    segsEl.setAttribute('aria-valuetext', `${ok} de ${ses.total} tomas aceptadas`);
+    // qué decir
+    const texto = a && a.indice === p.indice ? a.texto : p.texto, largo = String(texto).length > 100;
+    $('pl-a-aviso').hidden = !neg;
+    $('pl-a-aviso').textContent = largo ? 'Léelo con tu voz normal; NO digas «Jarvis»' : 'Habla con tu voz normal; NO digas «Jarvis»';
+    $('pl-di').hidden = neg;
+    $('pl-di-p').hidden = !neg;
+    if (neg) {
+      const dp = $('pl-di-p');
+      dp.className = 'vfrase pltexto ' + (largo ? 'largo' : 'libre');
+      if (dp.dataset.paso !== String(p.indice)) { dp.dataset.paso = String(p.indice); dp.scrollTop = 0; dp.textContent = texto; }
+      if (dp.scrollHeight > dp.clientHeight + 2) { dp.tabIndex = 0; dp.setAttribute('aria-label', 'Texto para leer, desplázalo si no cabe'); } else { dp.removeAttribute('tabindex'); dp.removeAttribute('aria-label'); }
+    } else {
+      // el texto de `esperando` ya es el de esta repetición; sin él, la lista `textos` del paso
+      const f = a && a.indice === p.indice && a.texto && !/<orden>/.test(a.texto) ? fraseToma(a.texto, rep) : fraseToma(texto, rep, p.textos);
+      $('pl-di-t').textContent = f;
+      $('pl-di-t').classList.toggle('largo', f.length > 14);
+    }
+    const consejo = (a && a.indice === p.indice ? a.consejo : p.consejo) || '';
+    $('pl-a-consejo').hidden = !consejo;
+    $('pl-a-consejo-t').textContent = consejo;
+    // estado (círculo + texto que se anuncia)
+    const fin = !ses.pasos.some((x) => ses.hechas.get(x.indice).size < x.repeticiones);
+    const sig = !fin && pasoActual(), cambio = sig && sig.tipo !== p.tipo;
+    let l, sub = '';
+    switch (ses.fase) {
+      case 'espera': l = 'Prepárate…'; sub = 'Empezamos en un momento. Cuando el círculo se ponga verde, habla.'; break;
+      case 'prep': l = 'Prepárate…'; sub = ses.repite ? 'Vamos a repetir esa toma.' : neg ? 'Ten el texto a mano: empieza a leer cuando el círculo esté verde.' : 'Cuando el círculo se ponga verde, habla.'; break;
+      case 'hablar': l = 'Habla ahora'; sub = ses.repite ? `Repite: ${ses.repite}` : neg ? (largo ? 'Lee el texto de arriba en voz alta.' : 'Habla de lo que quieras, sin decir «Jarvis».') : `Di «${$('pl-di-t').textContent}»`; break;
+      case 'ok': l = neg ? 'Listo ✓' : 'Te escuché ✓';
+        sub = fin ? 'Era la última toma. Guardando…' : cambio ? (sig.tipo === 'negativo' ? 'Ahora, sin decir «Jarvis»: vas a leer un texto.' : 'Ahora vuelve a decir «Jarvis».')
+          : sig !== p ? `Siguiente paso: ${sig.consejo || 'cambia la forma de decirlo'}` : 'Prepárate para la siguiente.'; break;
+      case 'rep': l = 'Repite'; sub = ses.repite; break;
+      case 'pausa': l = 'En pausa'; sub = 'Pulsa «Reanudar» (o Espacio) cuando quieras seguir. No se pierde nada.'; break;
+      default: l = 'Prepárate…';
+    }
+    const circ = $('pl-circ');
+    circ.dataset.e = ses.fase;
+    circ.closest('.plestado').dataset.e = ses.fase;
+    if ($('pl-circ-l').textContent !== l) $('pl-circ-l').textContent = l;
+    if ($('pl-circ-s').textContent !== sub) $('pl-circ-s').textContent = sub;
+    pintarCrono();
+    pintarVol(ses.ultDb ?? null, ses.ultZ || 'silencio');
+    // botones
+    const pb = $('pl-pausa');
+    pb.disabled = ses.cmdPausa || !conectado || ses.modo !== 'auto' || fin;
+    $('pl-pausa-l').textContent = ses.pausado ? 'Reanudar' : 'Pausar';
+    pb.setAttribute('aria-pressed', String(ses.pausado));
+    pb.title = ses.pausado ? 'Reanudar (Espacio)' : 'Pausar (Espacio)';
+    $('pl-salir').title = 'Salir (Esc): lo grabado se conserva';
+    const nota = $('pl-a-nota');
+    nota.className = 'vmsg plnota' + (ses.nota ? ' suave' : '');
+    if (nota.textContent !== ses.nota) nota.textContent = ses.nota;
+  }
 
   function pintarGrabar() {
     if (!ses) return;
@@ -253,6 +456,7 @@ export function iniciarPalabra(opts) {
     $('pl-paso').textContent = `Paso ${k} de ${g.pasos.length}${ses.grupos.length > 1 ? ` · parte ${ses.grupos.indexOf(g) + 1}` : ''}`;
     $('pl-rep').textContent = p.repeticiones > 1 ? `Repetición ${rep}/${p.repeticiones}` : neg ? 'Una sola grabación' : 'Una vez';
     $('pl-rep').hidden = false;
+    $('pl-ptt-nota').hidden = ses.modo !== 'ptt';
     // texto
     const av = $('pl-aviso'), largo = p.texto.length > 100;
     av.hidden = !neg;
@@ -299,10 +503,22 @@ export function iniciarPalabra(opts) {
   }
 
   async function alternar() {
-    if (!ses || ses.fase === 'analizando' || !conectado) return;
+    if (!ses || ses.modo !== 'ptt' || ses.fase === 'analizando' || !conectado) return;
     $('pl-mic').disabled = true;
     try {
-      const r = await cmd('escucha.ptt');
+      let r;
+      try { r = await cmd('escucha.ptt'); }
+      catch (e) {
+        // v1.11.1: «ocupado» (Jarvis respondía un turno) no es un error para la persona: cancelo el turno y reintento una vez
+        if (codigo(e) !== 'ocupado' || ses.fase === 'grabando') throw e;
+        res('Un momento…', '');
+        log('palabra: escucha.ptt ocupado → turno.cancelar y reintento');
+        try { await cmd('turno.cancelar'); } catch (_) { /* nada que cancelar */ }
+        await espera(700);
+        if (!ses) return;
+        try { r = await cmd('escucha.ptt'); }
+        catch (e2) { if (codigo(e2) === 'ocupado') { res('Jarvis aún está terminando; pulsa «Grabar» otra vez en un momento.', ''); return; } throw e2; }
+      }
       if (!ses) return;
       if (r.grabando) {
         ses.fase = 'grabando'; tGrab = performance.now();
@@ -314,6 +530,111 @@ export function iniciarPalabra(opts) {
         tRes = setTimeout(() => { if (ses && ses.fase === 'analizando') { ses.fase = 'listo'; res('No llegó el resultado de la grabación; vuelve a intentarlo.', 'err'); pintar(); } }, T_RESULTADO_MS[tipo] || 10000);
       }
     } catch (e) { if (ses) { ses.fase = 'listo'; res(errorLegible(e), 'err'); } }
+    finally { pintar(); }
+  }
+
+  // ---------- v1.11.1: sesión manos libres ----------
+  /** Pasa la sesión a «auto» (llegó un evento que solo manda un backend v1.11.1). */
+  function aAuto() {
+    if (!ses || ses.modo === 'auto') return;
+    if (ses.modo === 'ptt' && ses.fase === 'grabando') return;   // con un PTT abierto no cambio de flujo
+    const antes = ses.modo;
+    clearTimeout(tFallback); ses.modo = 'auto'; if (ses.fase === 'listo' || ses.fase === 'espera') ses.fase = 'prep';
+    log(`palabra: sesión manos libres${antes === 'ptt' ? ' (tras caer a PTT)' : ''}`);
+    requestAnimationFrame(recolocarFoco);
+  }
+  /** Paso de la toma actual: el que dijo el backend en `esperando` o, si aún no habló, el primero sin completar. */
+  const pasoAct = () => (ses.actual && ses.pasos.find((x) => x.indice === ses.actual.indice)) || pasoActual();
+  function onEsperando(d) {
+    if (!ses || d.sesion_id !== ses.id) return;
+    const p = ses.pasos.find((x) => x.indice === d.indice);
+    if (!p) return;
+    aAuto();
+    if (ses.modo !== 'auto') return;
+    // el texto del evento manda (el backend puede variar la orden en cada repetición)
+    ses.actual = {indice: d.indice, repeticion: d.repeticion, texto: d.texto || p.texto, consejo: d.consejo ?? p.consejo, tipo: d.tipo || p.tipo,
+      subtipo: d.subtipo || p.subtipo};
+    if (Number.isFinite(d.hechas)) ses.hechasBk = d.hechas;
+    ses.zonas = []; ses.ultDb = null; ses.ultZ = 'silencio'; ses.tHablar = performance.now();
+    ses.fase = ses.pausado ? 'pausa' : 'hablar';
+    clearInterval(iTick); iTick = setInterval(tick, 250);
+    log(`palabra.grabacion.esperando paso ${d.indice} rep ${d.repeticion}/${d.total_rep ?? p.repeticiones}`);
+    pintar();
+    requestAnimationFrame(recolocarFoco);
+  }
+  let ultVol = 0;
+  function onNivel(d) {
+    if (!ses || (d.sesion_id && d.sesion_id !== ses.id)) return;
+    if (ses.modo === 'espera') aAuto();
+    if (ses.modo !== 'auto') return;
+    const z = zonaNivel(d.dbfs, d.voz);
+    ses.ultDb = d.dbfs; ses.ultZ = z;
+    if (ses.fase === 'hablar') { ses.zonas.push(z); if (ses.zonas.length > 12) ses.zonas.shift(); }
+    if (!ses.volVisto) { ses.volVisto = true; log('palabra.grabacion.nivel: medidor activo'); }
+    // el medidor se pinta aparte (10 Hz) para no repintar toda la vista
+    const now = performance.now();
+    if (now - ultVol < 60) return;
+    ultVol = now;
+    pintarVol(d.dbfs, z);
+  }
+  function pintarVol(db, z) {
+    const v = $('pl-vol');
+    v.hidden = !ses || !ses.volVisto || ses.modo !== 'auto';
+    if (v.hidden) return;
+    const activa = ses.fase === 'hablar';
+    $('pl-vol-i').style.width = activa && db != null ? (posNivel(db) * 100).toFixed(1) + '%' : '0%';
+    const [zona, t] = activa ? avisoNivel(ses.zonas, pasoBajito(ses.actual?.consejo ?? pasoAct().consejo, ses.actual?.subtipo ?? pasoAct().subtipo)) : ['silencio', ''];
+    v.dataset.zona = activa ? (zona === 'silencio' ? z : zona) : 'silencio';
+    const txt = activa ? (t || (z === 'silencio' ? 'Esperando tu voz…' : '')) : ses.fase === 'pausa' ? 'En pausa' : '';
+    if ($('pl-vol-t').textContent !== txt) {
+      $('pl-vol-t').textContent = txt;
+      if (zona === 'alto' && t) log('palabra: aviso de volumen alto');
+    }
+  }
+  /** Cronómetro de los pasos negativos (lectura / habla libre) mientras se habla. */
+  function tick() {
+    if (!ses || ses.modo !== 'auto') { clearInterval(iTick); return; }
+    pintarCrono();
+  }
+  function pintarCrono() {
+    const p = pasoAct(), neg = (ses.actual?.tipo || p.tipo) === 'negativo', c = $('pl-crono');
+    c.hidden = !(neg && (ses.fase === 'hablar' || ses.fase === 'pausa'));
+    if (c.hidden) return;
+    const ms = ses.fase === 'hablar' ? performance.now() - ses.tHablar : 0, obj = Number(p.duracion_s) || 0, ok = obj ? ms / 1000 >= obj : false;
+    $('pl-crono-t').textContent = reloj(ms);
+    $('pl-crono-o').textContent = obj ? (ok ? '✓ suficiente · termina la frase y calla un momento' : `de unos ${segs(obj)} · al terminar, quédate en silencio`)
+      : 'Al terminar, quédate en silencio un momento';
+    c.dataset.ok = String(ok);
+    $('pl-crono-b').style.width = obj ? Math.min(100, (ms / 1000 / obj) * 100).toFixed(1) + '%' : '0%';
+  }
+  async function alternarPausa() {
+    if (!ses || ses.modo !== 'auto' || ses.cmdPausa || !conectado) return;
+    const pausar = !ses.pausado;
+    ses.cmdPausa = true; pintar();
+    try {
+      const r = await cmd(pausar ? 'palabra.grabacion.pausar' : 'palabra.grabacion.reanudar');
+      if (!ses) return;
+      ses.pausado = !!r.pausado; ses.nota = '';
+      if (Number.isFinite(r.hechas)) ses.hechasBk = r.hechas;
+      ses.fase = ses.pausado ? 'pausa' : 'prep';
+      log(`palabra.grabacion.${pausar ? 'pausar' : 'reanudar'} → pausado=${ses.pausado}`);
+    } catch (e) {
+      if (!ses) return;
+      ses.nota = codigo(e) === 'desconocido' ? 'Esta versión de Jarvis no puede pausar. Usa «Salir»: lo grabado se conserva.' : errorLegible(e);
+    } finally { if (ses) ses.cmdPausa = false; pintar(); }
+  }
+  function onMuestraAuto(d, p) {
+    clearInterval(iTick);
+    ses.ult = d; ses.nota = '';
+    const tipo = ses.actual?.tipo || p.tipo;
+    if (Number.isFinite(d.hechas)) ses.hechasBk = d.hechas;
+    if (d.ok) {
+      ses.hechas.get(p.indice).add(Math.min(d.repeticion, p.repeticiones));
+      ses.fase = 'ok'; ses.repite = '';
+    } else {
+      ses.fase = 'rep'; ses.repite = mensajeToma(d, tipo);
+    }
+    log(`palabra.grabacion.muestra paso ${d.indice} rep ${d.repeticion} → ${d.ok ? 'ok' : d.motivo || 'repite'}`);
     pintar();
   }
 
@@ -321,6 +642,8 @@ export function iniciarPalabra(opts) {
     if (!ses || d.sesion_id !== ses.id) return;
     const p = ses.pasos.find((x) => x.indice === d.indice);
     if (!p) return;
+    if (ses.modo === 'espera') aAuto();
+    if (ses.modo === 'auto') return onMuestraAuto(d, p);
     clearTimeout(tRes); clearInterval(iGrab);
     ses.ult = d;
     if (d.ok) {
@@ -340,7 +663,7 @@ export function iniciarPalabra(opts) {
   }
   function onFinGrabacion(d) {
     if (!ses || d.sesion_id !== ses.id) return;
-    clearTimeout(tRes); clearInterval(iGrab);
+    clearTimeout(tRes); clearInterval(iGrab); clearInterval(iTick); clearTimeout(tFallback);
     ses = null; sub = 'listo'; grabadoAqui = true;
     finGrab = {n_positivos: Number(d.n_positivos) || 0, n_negativos_s: Number(d.n_negativos_s) || 0};
     est = est ? {...est, muestras: {...finGrab}} : est;
@@ -351,10 +674,11 @@ export function iniciarPalabra(opts) {
   }
   async function cancelar(volver = true) {
     if (!ses) return;
-    clearTimeout(tRes); clearInterval(iGrab);
-    const id = ses.id; ses = null; sub = 'grabar';
+    clearTimeout(tRes); clearInterval(iGrab); clearInterval(iTick); clearTimeout(tFallback);
+    const id = ses.id, n = nOk(); ses = null; sub = 'grabar';
     try { await cmd('palabra.grabacion.cancelar', {sesion_id: id}); } catch (_) { /* best-effort: fuera del contrato v1.11 */ }
-    msg('Grabación cancelada. Lo ya grabado se queda en esta PC hasta que lo borres.', '');
+    msg(n ? `Saliste de la grabación. Tus ${n} tomas se conservan en esta PC: puedes seguir otro día o entrenar con lo que hay.`
+      : 'Saliste de la grabación. Puedes empezar cuando quieras.', '');
     log(`palabra.grabacion.cancelar ${id}`);
     if (volver) opts.irA('perfil'); else pintar();
     alCambiar(); refrescar();
@@ -414,12 +738,16 @@ export function iniciarPalabra(opts) {
     if (opts.vista() !== 'palabra') return;
     if (ses) sub = 'grabar';
     else if (entrenando()) sub = 'entrenando';
-    $('pl-grabar').hidden = sub !== 'grabar';
-    $('pl-grupos').hidden = sub !== 'grabar';
+    const auto = !!ses && ses.modo !== 'ptt';
+    $('pl-intro').hidden = sub !== 'intro';
+    if (sub === 'intro') $('pl-empezar').disabled = ocupadoCmd || !conectado || opts.bloqueado() || entrenando();
+    $('pl-auto').hidden = !(sub === 'grabar' && auto);
+    $('pl-grabar').hidden = !(sub === 'grabar' && ses && !auto);
+    $('pl-grupos').hidden = !(sub === 'grabar' && ses && !auto);
     $('pl-listo').hidden = sub !== 'listo';
     $('pl-entreno').hidden = sub !== 'entrenando';
     $('pl-result').hidden = sub !== 'resultado';
-    if (sub === 'grabar') pintarGrabar();
+    if (sub === 'grabar' && ses) { if (auto) pintarAuto(); else pintarGrabar(); }
     if (sub === 'listo') { $('pl-entrenar').disabled = ocupadoCmd || !conectado; }
     if (sub === 'entrenando') pintarBarra($('pl-entreno'), ent?.progreso || 0, nombreFase(ent?.fase));
     if (sub === 'resultado') {
@@ -432,7 +760,11 @@ export function iniciarPalabra(opts) {
   function pintar() { pintarSeccion(); pintarVista(); }
 
   // ---------- eventos del DOM ----------
-  $('vpal-grabar').addEventListener('click', iniciar);
+  $('vpal-grabar').addEventListener('click', abrirIntro);
+  $('pl-empezar').addEventListener('click', iniciar);
+  $('pl-intro-no').addEventListener('click', () => { sub = 'grabar'; opts.irA('perfil'); $('vpal-grabar').focus(); });
+  $('pl-pausa').addEventListener('click', alternarPausa);
+  $('pl-salir').addEventListener('click', () => cancelar(true));
   $('vpal-solo').addEventListener('click', entrenar);
   $('vpal-sw').addEventListener('click', () => activar($('vpal-sw').getAttribute('aria-checked') !== 'true'));
   $('pl-sw').addEventListener('click', () => activar($('pl-sw').getAttribute('aria-checked') !== 'true'));
@@ -445,21 +777,33 @@ export function iniciarPalabra(opts) {
   $('pl-entrenar').addEventListener('click', entrenar);
   $('pl-luego').addEventListener('click', () => { sub = 'grabar'; opts.irA('perfil'); $('vpal-grabar').focus(); });
   $('pl-ent-cerrar').addEventListener('click', () => { opts.irA('perfil'); });
-  $('pl-mas').addEventListener('click', () => { resultado = resultado?.ok ? resultado : null; opts.irA('perfil'); iniciar(); });
+  $('pl-mas').addEventListener('click', () => { resultado = resultado?.ok ? resultado : null; sub = 'grabar'; abrirIntro(); });
   $('pl-ok').addEventListener('click', () => { sub = 'grabar'; opts.irA('perfil'); $('vpal-grabar').focus(); });
 
   // ---------- pruebas (solo JARVIS_UI_AUTOTEST) ----------
   function pasoPrueba(accion, arg) {
     switch (accion) {
-      case 'grabar': if ($('vpal-grabar').disabled) return -1; iniciar(); return 600;
-      case 'mic': if (!ses || ses.fase === 'analizando') return -1; alternar(); return 150;
+      // v1.11.1: «grabar» = abrir la pantalla de inicio y pulsar «Empezar»; «intro» y «empezar» por separado
+      case 'grabar': if ($('vpal-grabar').disabled) return -1; abrirIntro(); iniciar(); return 600;
+      case 'intro': if ($('vpal-grabar').disabled) return -1; abrirIntro(); return 400;
+      case 'empezar': if ($('pl-intro').hidden || $('pl-empezar').disabled) return -1; $('pl-empezar').click(); return 300;
+      case 'modo': return ses && ses.modo === arg ? 150 : -1;                        // modo:auto | modo:ptt
+      case 'estado': return ses && ses.modo === 'auto' && ses.fase === arg ? 50 : -1;  // estado:prep|hablar|ok|rep|pausa
+      case 'toma': return ses && nOk() >= (Number(arg) || 0) ? 50 : -1;               // toma:n (n tomas aceptadas)
+      case 'motivo': return ses && ses.fase === 'rep' && ses.ult?.motivo === arg ? 50 : -1;
+      case 'zona': return ses && $('pl-vol').dataset.zona === arg && !$('pl-vol').hidden ? 50 : -1;
+      case 'pausar': if (!ses || ses.modo !== 'auto' || ses.pausado || ses.cmdPausa) return -1; alternarPausa(); return 400;
+      case 'reanudar': if (!ses || !ses.pausado || ses.cmdPausa) return -1; alternarPausa(); return 300;
+      case 'salir': if (!ses) return -1; cancelar(true); return 500;
+      case 'mic': if (!ses || ses.modo !== 'ptt' || ses.fase === 'analizando') return -1; alternar(); return 150;
       // una repetición completa: abre, espera arg ms (por defecto 500) y cierra cuando llegue el resultado
       // (sin arg: 500 ms en un positivo, 2600 ms en un negativo, que en la escala del bus falso equivale a leer el texto)
-      case 'rep': { if (!ses || ses.fase !== 'listo') return -1; const ms = Number(arg) || (pasoActual().tipo === 'negativo' ? 2600 : 500);
+      case 'rep': { if (!ses || ses.modo !== 'ptt' || ses.fase !== 'listo') return -1; const ms = Number(arg) || (pasoActual().tipo === 'negativo' ? 2600 : 500);
         alternar(); setTimeout(() => { if (ses && ses.fase === 'grabando') alternar(); }, ms); return ms + 200; }
-      case 'listo': return ses && ses.fase === 'listo' ? 100 : -1;
-      case 'paso': return ses && pasoActual().indice >= (Number(arg) || 1) && ses.fase === 'listo' ? 150 : -1;
-      case 'tipo': return ses && pasoActual().tipo === arg && ses.fase === 'listo' ? 150 : -1;
+      case 'listo': return ses && ses.modo === 'ptt' && ses.fase === 'listo' ? 100 : -1;
+      // en manos libres, «paso»/«tipo» esperan a que se esté hablando en ese paso
+      case 'paso': return ses && pasoAct().indice >= (Number(arg) || 1) && (ses.fase === 'listo' || ses.fase === 'hablar') ? 150 : -1;
+      case 'tipo': return ses && pasoAct().tipo === arg && (ses.fase === 'listo' || ses.fase === 'hablar') ? 150 : -1;
       case 'grabado': return !ses && sub === 'listo' ? 200 : -1;
       case 'entrenar': entrenar(); return 500;
       case 'entrenando': return ent && normProgreso(ent.progreso) >= (Number(arg) || 0) ? 150 : -1;
@@ -478,21 +822,28 @@ export function iniciarPalabra(opts) {
 
   return {
     grabando: () => !!ses,
-    micAbierto: () => !!ses && ses.fase === 'grabando',
+    // en manos libres el micrófono está «abierto» toda la sesión (un clic fuera del panel no la corta)
+    micAbierto: () => !!ses && (ses.modo !== 'ptt' || ses.fase === 'grabando'),
+    /** v1.11.1: sesión manos libres en curso (Espacio pausa / reanuda). */
+    enAuto: () => !!ses && ses.modo === 'auto',
+    alternarPausa,
+    foco: () => foco(),
     analizando: () => !!ses && ses.fase === 'analizando',
     confAbierta: () => !$('vpal-conf').hidden,
     activa: () => !!ses || entrenando() || sub === 'resultado' || sub === 'listo',
     alternar, cancelar, iniciar, noBorrar, refrescar, pintar,
     /** Al abrir el panel: si la vista «palabra» ya no tiene nada que mostrar, vuelve al perfil. */
     volverSiVacia() { if (!ses && !entrenando() && sub !== 'listo' && sub !== 'resultado') return true; return false; },
-    cerrado() { $('vpal-conf').hidden = true; if (!ses && !entrenando() && (sub === 'resultado')) sub = 'grabar'; },
+    cerrado() { $('vpal-conf').hidden = true; if (!ses && !entrenando() && (sub === 'resultado' || sub === 'intro')) sub = 'grabar'; },
     conexion(c) {
       conectado = c;
-      if (!c && ses) { clearTimeout(tRes); clearInterval(iGrab); ses = null; sub = 'grabar'; msg('Se perdió la conexión con Jarvis; la grabación se interrumpió.', 'err'); if (opts.vista() === 'palabra') opts.irA('perfil'); }
+      if (!c && ses) { clearTimeout(tRes); clearInterval(iGrab); clearInterval(iTick); clearTimeout(tFallback); ses = null; sub = 'grabar'; msg('Se perdió la conexión con Jarvis; la grabación se interrumpió.', 'err'); if (opts.vista() === 'palabra') opts.irA('perfil'); }
       if (!c) { ent = null; est = null; desp = null; pintar(); } else refrescar();
     },
     evento(nombre, d) {
-      if (nombre === 'palabra.grabacion.muestra') onMuestra(d);
+      if (nombre === 'palabra.grabacion.nivel') onNivel(d);
+      else if (nombre === 'palabra.grabacion.esperando') onEsperando(d);
+      else if (nombre === 'palabra.grabacion.muestra') onMuestra(d);
       else if (nombre === 'palabra.grabacion.fin') onFinGrabacion(d);
       else if (nombre === 'palabra.entrenamiento') onEntrenamiento(d);
       else if (nombre === 'palabra.modelo') onModelo(d);
