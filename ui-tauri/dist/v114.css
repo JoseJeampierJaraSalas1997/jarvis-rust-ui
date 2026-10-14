@@ -1,0 +1,109 @@
+/* v1.14 — ejecutar: tarjeta de comando peligroso (rojo/ámbar, como eliminar), panel «Procesos» (verde terminal) y la línea compacta
+   de lo que Jarvis hace libremente. */
+:root{--xr:#FF6B7A;--xa:#FFB070;--xp:#3DDC97;--xp-err:#FF8A95;--xp-det:#FFC24A}
+
+/* ---------- tarjeta «Jarvis quiere ejecutar» ---------- */
+.xcard{position:relative;align-self:stretch;display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;border:1px solid rgba(255,107,122,.75);border-radius:10px;
+ background:linear-gradient(rgba(255,107,122,.11),transparent 45%),var(--panel2);white-space:normal;animation:entra .2s ease-out;
+ box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 22px rgba(255,107,122,.22)}
+.xcard::before{content:"";position:absolute;top:-1px;left:-1px;width:16px;height:16px;border:2px solid var(--xr);border-right:0;border-bottom:0;border-top-left-radius:10px;pointer-events:none}
+.xcard .dc-h{color:var(--xr)}
+.xcard[data-e=pendiente]{animation:entra .2s ease-out,nodoX 2.2s ease-out .2s 2}
+@keyframes nodoX{0%{box-shadow:0 0 0 0 rgba(255,107,122,.6),0 0 22px rgba(255,107,122,.22)}100%{box-shadow:0 0 0 10px transparent,0 0 22px rgba(255,107,122,.22)}}
+.xcard:not([data-e=pendiente]):not([data-e=enviando]){box-shadow:none;animation:none}
+.xcard:not([data-e=pendiente]):not([data-e=enviando])::before{display:none}
+.xcard[data-e=rechazada],.xcard[data-e=caducada],.xcard[data-e=invalida],.xcard[data-e=resuelta]{border-color:var(--line);opacity:.8}
+.xcard[data-e=confirmada]{border-color:rgba(0,229,176,.5)}
+.xc-quien{display:flex;align-items:center;gap:10px;margin:-4px 0 0;font-size:13.5px}
+.xc-qk,.xc-dk{font:600 9.5px var(--mono);letter-spacing:.18em;color:var(--tx2)}
+.xc-q{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border:1px solid var(--line2);border-radius:999px;background:rgba(0,0,0,.25)}
+.xc-q b{font-weight:700;color:#fff}.xc-q small{color:var(--tx2);font-size:12px}.xc-q small::before{content:"· "}
+.xc-q.esp{border-color:color-mix(in srgb,var(--ce) 70%,transparent);background:color-mix(in srgb,var(--ce) 14%,transparent)}
+.xc-q.esp .eico{width:14px;height:14px;color:var(--ce)}
+.xc-cmd{position:relative;display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid rgba(255,176,112,.45);border-radius:7px;background:#060B12}
+.xc-cmd pre{flex:1;min-width:0;margin:0;max-height:min(30vh,240px);overflow:auto;font:600 14px/1.5 var(--mono);color:#FFE2C2;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
+.xc-cmd pre::before{content:"$ ";color:var(--xa);font-weight:700}
+.xc-cmd pre:focus-visible{outline:1px solid var(--xa);outline-offset:4px;border-radius:2px}
+.xc-cp{flex:none}
+.xc-dir{display:flex;align-items:center;gap:7px;margin:-2px 0 0;min-width:0;font-size:13px}
+.xc-dir svg{width:14px;height:14px;flex:none;color:var(--xa)}
+.xc-dir code{min-width:0;font:12.5px var(--mono);color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xc-mot{display:flex;gap:8px;align-items:flex-start;margin:0;padding:8px 10px;border:1px solid rgba(232,184,74,.55);border-radius:7px;background:rgba(232,184,74,.09);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.xc-mot svg{width:15px;height:15px;flex:none;margin-top:2px;color:var(--err)}
+.xc-mot b{color:#FFE29A;font-weight:700}
+.xc-mot[hidden]{display:none}
+.xcard .dc-acc{justify-content:flex-end}.xcard .dc-msg{flex-basis:100%;order:-1}.xcard .dc-msg:empty{display:none}
+.xc-no{font-weight:700;padding:0 18px}
+.xc-no:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.xc-si{background:#C23444!important;border-color:#FF5A6A!important;color:#fff!important;font-weight:700;padding:0 16px}
+.xc-si:hover:not(:disabled){background:#E04555!important}
+.xc-si:disabled{opacity:.3}
+/* plegada: una línea */
+.xres{align-self:stretch;display:flex;align-items:center;gap:8px;min-width:0;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025);
+ font-size:12.5px;color:var(--tx2);animation:entra .2s ease-out}
+.xres svg{width:13px;height:13px;flex:none}
+.xres .xr-t{flex:none;font-weight:600;color:var(--tx)}
+.xres code{min-width:0;flex:0 1 auto;font:12px var(--mono);color:#FFE2C2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xres small{flex:1 1 0;min-width:0;font:11px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.75}
+.xres.ok svg{color:var(--a2)}.xres.no svg{color:var(--xr)}.xres.cad svg{color:var(--err)}.xres.otro svg{color:var(--tx2)}
+
+/* ---------- conversación: «▸ Abrí Spotify» ---------- */
+.eacc{align-self:flex-start;display:flex;align-items:baseline;gap:7px;max-width:100%;padding:3px 10px;border-left:2px solid rgba(61,220,151,.55);
+ font-size:13px;line-height:1.45;color:var(--tx2);animation:entra .2s ease-out;overflow-wrap:anywhere}
+.eacc .ea-m{color:var(--xp);font-weight:700}
+.eacc code{font:12.5px var(--mono);color:#CFF7E4;background:rgba(61,220,151,.09);padding:0 4px;border-radius:3px}
+.eacc .ea-c{font:11.5px var(--mono);color:var(--tx2)}
+.eacc.mal{border-left-color:rgba(255,138,149,.6)}.eacc.mal .ea-m,.eacc.mal .ea-c{color:var(--xp-err)}
+
+/* ---------- cabecera: chip «Procesos N» ---------- */
+#pro{position:relative;color:var(--tx2);border-color:var(--line);cursor:pointer;font-size:12px;font-weight:600;background:var(--panel)}
+#pro:hover{border-color:var(--xp);color:var(--tx)}
+#pro svg{color:var(--xp)}
+#pro[aria-expanded="true"]{border-color:var(--xp);color:var(--tx);background:rgba(61,220,151,.12)}
+#pro[data-e=curso]{border-color:rgba(61,220,151,.65);color:var(--tx)}
+#pro .pro-n{min-width:18px;height:18px;padding:0 5px;display:inline-grid;place-items:center;border-radius:9px;background:var(--xp);color:#04140C;
+ font:700 11px var(--mono);font-variant-numeric:tabular-nums}
+@media (max-width:1360px){#pro .pro-l{display:none}}
+
+/* ---------- panel «Procesos» ---------- */
+#ppro{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - var(--pw) - 72px));
+ max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 10px 50px rgba(0,0,0,.55)}
+#ppro .phead{padding:8px 10px 8px 18px;gap:8px;color:var(--xp)}
+#ppro-t{flex:1}
+#ppro-n{font:500 11px var(--mono);color:var(--tx2);letter-spacing:.02em;margin-left:6px}
+#ppro-c{overflow-y:auto;padding:10px 12px 14px;scrollbar-width:thin}
+.xp-lista{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.xp-i{--ce:var(--tx2);border:1px solid var(--line);border-radius:9px;background:rgba(0,0,0,.25)}
+.xp-i[data-e=run]{--ce:var(--xp);border-color:rgba(61,220,151,.45)}
+.xp-i[data-e=err]{--ce:var(--xp-err)}.xp-i[data-e=det]{--ce:var(--xp-det)}.xp-i[data-e=fin]{--ce:var(--tx2)}
+.xp-it{display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;align-items:center;padding:10px 12px}
+.xp-punto{width:10px;height:10px;border-radius:50%;background:var(--ce);align-self:start;margin-top:5px}
+.xp-i[data-e=run] .xp-punto{box-shadow:0 0 0 0 rgba(61,220,151,.6);animation:xpLat 1.8s ease-out infinite}
+@keyframes xpLat{0%{box-shadow:0 0 0 0 rgba(61,220,151,.55)}100%{box-shadow:0 0 0 8px rgba(61,220,151,0)}}
+.xp-tx{min-width:0;display:flex;flex-direction:column;gap:3px}
+.xp-tx b{font-size:14.5px;font-weight:700;color:#fff;overflow-wrap:anywhere}
+.xp-dir{display:flex;align-items:center;gap:6px;min-width:0}
+.xp-dir svg{width:12px;height:12px;flex:none;color:var(--tx2)}
+.xp-dir code,.xp-cmd{min-width:0;font:11.5px var(--mono);color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xp-est{display:flex;align-items:center;gap:8px;min-width:0}
+.xp-badge{flex:none;padding:1px 7px;border:1px solid var(--ce);border-radius:4px;font:700 10px var(--mono);letter-spacing:.06em;color:var(--ce);white-space:nowrap}
+.xp-acc{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.xp-url{border-color:rgba(61,220,151,.6);color:#CFF7E4}
+.xp-url:hover{background:rgba(61,220,151,.18);border-color:var(--xp)}
+.xp-url[hidden],.xp-det[hidden]{display:none}
+.xp-i .mini.peligro{border-color:rgba(255,77,94,.6);color:#FF8A95;background:rgba(255,77,94,.06)}
+.xp-i .mini.peligro:hover{background:rgba(255,77,94,.18);border-color:var(--a4)}
+.xp-con-b svg:last-child{transition:transform .15s}
+.xp-con-b[aria-expanded="true"]{border-color:var(--xp);background:rgba(61,220,151,.12)}
+.xp-con-b[aria-expanded="true"] svg:last-child{transform:rotate(180deg)}
+.xp-msg{margin:0 12px;font-size:12.5px;color:var(--err)}.xp-msg:empty{display:none}.xp-msg:not(:empty){margin-bottom:10px}
+.xp-con{margin:0 12px 12px;border:1px solid rgba(61,220,151,.3);border-radius:7px;background:#03080C;overflow:hidden}
+.xp-con[hidden]{display:none}
+.xp-pre{margin:0;height:min(40vh,320px);overflow:auto;padding:8px 10px;font:12px/1.45 var(--mono);color:#CFEFE0;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
+.xp-pre:focus-visible{outline:1px solid var(--xp);outline-offset:-2px}
+.xp-pie{display:flex;align-items:center;gap:8px;padding:4px 10px;border-top:1px solid rgba(61,220,151,.18);background:rgba(61,220,151,.04)}
+.xp-nl{flex:1;font:500 11px var(--mono);color:var(--tx2)}
+.xp-seguir[hidden]{display:none}
+.xp-vacio svg{width:34px;height:34px;color:var(--xp);opacity:.8}
+
+@media (prefers-reduced-motion: reduce){.xcard[data-e=pendiente],.xp-i[data-e=run] .xp-punto{animation:none}.xp-con-b svg:last-child{transition:none}}

@@ -1,4 +1,5 @@
-// v1.9 — Controlador común de las tarjetas «confirmar / cancelar» (cambio de ajuste del sistema y estudio de carpetas).
+// v1.9 — Controlador común de las tarjetas «confirmar / cancelar» (cambio de ajuste del sistema y estudio de carpetas;
+// v1.10 borrado de flujos; v1.14 comandos peligrosos del ejecutor).
 // Mismo patrón anti-clic accidental que la delegación (deleg.js) y la eliminación (archivos.js):
 // · «Confirmar» solo responde a un clic real (o Enter/Espacio con el foco puesto en él): los clics sintéticos
 //   (`isTrusted:false`) se ignoran; se arma ARMADO_MS después de aparecer y nunca recibe el foco automáticamente.
@@ -17,14 +18,16 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
   /** sol: {solicitud_id, nonce, caduca_ts}; nombre: comando que responde; textos: {si, enviando, sellos:{confirmada, rechazada, caducada, invalida}};
    *  alResp(c, r): resp de la aprobación; alPintar(c): extras.
    *  v1.10: extra(c) → campos que se añaden a la aprobación (p. ej. las carpetas elegidas del estudio);
-   *  bloqueado(c) → true mientras no se pueda confirmar (p. ej. ninguna carpeta marcada). */
-  function nueva({sol, el, nombre, textos, alResp, alPintar, extra, bloqueado}) {
-    const c = {sol, el, id: sol.solicitud_id, nombre, textos, alResp, alPintar, extra, bloqueado, estado: 'pendiente', armado: performance.now() + ARMADO_MS, msg: '', msgTipo: ''};
+   *  bloqueado(c) → true mientras no se pueda confirmar (p. ej. ninguna carpeta marcada).
+   *  v1.14: campo → nombre del booleano de la respuesta (`aprobar` en ejecutor.responder; por defecto `aprobado`); armadoMs → espera
+   *  antes de poder confirmar (más larga para un comando peligroso). */
+  function nueva({sol, el, nombre, textos, alResp, alPintar, extra, bloqueado, campo = 'aprobado', armadoMs = ARMADO_MS}) {
+    const c = {sol, el, id: sol.solicitud_id, nombre, textos, alResp, alPintar, extra, bloqueado, campo, estado: 'pendiente', armado: performance.now() + armadoMs, msg: '', msgTipo: ''};
     el.querySelector('.so-si').addEventListener('click', (e) => { if (!e.isTrusted) return; confirmar(c); });
     el.querySelector('.so-no').addEventListener('click', (e) => { if (!e.isTrusted) return; rechazar(c); });
     todas.add(c);
     pintar(c);
-    setTimeout(() => pintar(c), ARMADO_MS + 30);
+    setTimeout(() => pintar(c), armadoMs + 30);
     return c;
   }
   const restante = (c) => c.sol.caduca_ts - Date.now() / 1000;
@@ -57,7 +60,9 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
   }
   function fallo(c, e) {
     const cod = String(e).split(':')[0].trim();
-    if (cod === 'invalido') { c.estado = restante(c) <= 0 ? 'caducada' : 'invalida'; c.msg = ''; }
+    // v1.14: el ejecutor responde `expirado` a una solicitud caducada
+    if (cod === 'expirado') { c.estado = 'caducada'; c.msg = ''; }
+    else if (cod === 'invalido') { c.estado = restante(c) <= 0 ? 'caducada' : 'invalida'; c.msg = ''; }
     else { c.estado = 'pendiente'; c.msg = errorLegible(e); c.msgTipo = 'err'; }
     return cod;
   }
@@ -66,7 +71,7 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
     if (restante(c) <= 0) { caducar(c); return false; }
     c.estado = 'enviando'; c.msg = ''; pintar(c);
     try {
-      const r = await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, aprobado: true, ...(c.extra ? c.extra(c) : {})});
+      const r = await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, [c.campo]: true, ...(c.extra ? c.extra(c) : {})});
       if (c.estado === 'enviando') c.estado = 'confirmada';
       c.alResp && c.alResp(c, r || {});
       pintar(c);
@@ -82,7 +87,7 @@ export function iniciarSolicitudes({cmd, errorLegible, log}) {
   async function rechazar(c) {
     if (c.estado !== 'pendiente' || !conectado) return;
     c.estado = 'enviando'; pintar(c);
-    try { await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, aprobado: false}); c.estado = 'rechazada'; }
+    try { await cmd(c.nombre, {solicitud_id: c.sol.solicitud_id, nonce: c.sol.nonce, [c.campo]: false}); c.estado = 'rechazada'; }
     catch (e) { fallo(c, e); }
     pintar(c);
     log && log(`${c.nombre} ${c.id} cancelado → ${c.estado}`);

@@ -1,7 +1,7 @@
 // node --test tests/isla.test.mjs — lógica pura de la isla (sin GNOME)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ModeloIsla, interpretar, colaTexto, rmsAhora, mmss, claseAtencion, textoAtencion} from '../jarvis-overlay@jarvis.local/isla.js';
+import {ModeloIsla, interpretar, colaTexto, rmsAhora, mmss, claseAtencion, textoAtencion, CADUCA_EJECUTOR_S} from '../jarvis-overlay@jarvis.local/isla.js';
 
 const ev = (nombre, datos) => interpretar({v: 1, tipo: 'evento', nombre, seq: 1, datos});
 
@@ -285,4 +285,28 @@ test('v1.12: en reunión, silencio (sin destello); durante un turno, el destello
     assert.equal(a.fase, 'tarea');
     a.descansar();
     assert.equal(a.fase, 'atencion');
+});
+
+// ---------- v1.14: comando peligroso del ejecutor ----------
+test('ejecutor: la solicitud abre la píldora de aprobación y se cierra con atencion.resuelta o al caducar', () => {
+    const m = new ModeloIsla();
+    assert.equal(claseAtencion('ejecutor.solicitud'), 'ejecutor');
+    // sin caduca_ts (contrato: 5 min)
+    const antes = Date.now() / 1000;
+    assert.equal(m.aplicar(ev('ejecutor.solicitud', {solicitud_id: 'x-1', nonce: 'n', comando: 'rm -rf build', carpeta: '~/p', motivo: 'Borra', origen: 'jarvis'})), false);
+    assert.ok(m.aplicar(aten('ejecutor.solicitud', 'x-1', 'Ejecutar: rm -rf build')));
+    assert.equal(m.fase, 'atencion');
+    assert.equal(m.textoAtencion, 'Necesito tu aprobación: Ejecutar: rm -rf build');
+    assert.ok(Math.abs(m.proximaCaducidad - (antes + CADUCA_EJECUTOR_S)) < 5, 'caduca a los 5 min');
+    assert.ok(m.aplicar(ev('atencion.resuelta', {ref_id: 'x-1'})));
+    assert.equal(m.fase, 'oculta');
+    // con caduca_ts: la usa
+    m.aplicar(ev('ejecutor.solicitud', {solicitud_id: 'x-2', caduca_ts: 2e9}));
+    m.aplicar(aten('ejecutor.solicitud', 'x-2', 'Ejecutar: git push'));
+    assert.equal(m.proximaCaducidad, 2e9);
+    // la atención llega antes que la solicitud: 5 min por defecto (no los 10 de otras clases)
+    const m2 = new ModeloIsla();
+    m2.aplicar(aten('ejecutor.solicitud', 'x-3', 'Ejecutar: kill 1'));
+    assert.ok(m2.proximaCaducidad - Date.now() / 1000 <= CADUCA_EJECUTOR_S + 1);
+    assert.equal(interpretar({v: 1, tipo: 'evento', nombre: 'ejecutor.solicitud', seq: 1, datos: {}}), null);
 });

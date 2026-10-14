@@ -97,6 +97,14 @@ derecha del monitor principal (sobre el área de trabajo):
 - La isla no cambia: la consulta y la mesa son tareas v1.12 (destello «Tarea lista» al terminar bien).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v113` (capturas `v113-isla-*`).
 
+## Ejecutar (v1.14)
+
+- Un comando peligroso del ejecutor (`ejecutor.solicitud` + `atencion.requerida {tipo:"ejecutor.solicitud"}`) abre la misma píldora ámbar
+  que v1.7/v1.9: «Necesito tu aprobación: Ejecutar: rm -rf build». Se cierra con `atencion.resuelta` (se aprobó o rechazó en la app, o el
+  backend la dio por caducada) o al caducar: `caduca_ts` si el backend lo manda; si no, 5 min desde que llega (`CADUCA_EJECUTOR_S`), también
+  si la atención llega antes que la solicitud. La isla no aprueba nada: hay que ir a la tarjeta de la app. `hola` suscribe solo
+  `ejecutor.solicitud` (ni la salida de los procesos ni las acciones libres llegan a la extensión). Prueba: `node --test tests/isla.test.mjs`.
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.

@@ -73,6 +73,11 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "tarea.cancelar" => validar_cancelar_tarea(&datos).map_err(|e| format!("invalido: {e}"))?,
         // v1.13: equipo.listar va vacío
         "equipo.listar" => json!({}),
+        // v1.14: ejecutor — responder solo {solicitud_id, nonce, aprobar}; procesos vacío; el resto solo {proceso_id}
+        "ejecutor.responder" => validar_responder_ejecutor(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "ejecutor.procesos" => json!({}),
+        "ejecutor.detener" | "ejecutor.suscribir" | "ejecutor.desuscribir" | "ejecutor.abrir_url" =>
+            validar_id_proceso(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -106,6 +111,14 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
             if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI equipo.listar: {d} especialistas descartados"); }
             return normalizar_listar_equipo(&r).map_err(n);
         }
+        // v1.14: ejecutor (procesos mal formados descartados; la cola del log al suscribirse, validada)
+        "ejecutor.procesos" => {
+            let d = descartados_procesos(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI ejecutor.procesos: {d} procesos descartados"); }
+            return normalizar_procesos(&r).map_err(n);
+        }
+        "ejecutor.suscribir" => return normalizar_suscribir(&r).map_err(n),
+        "ejecutor.responder" | "ejecutor.detener" | "ejecutor.desuscribir" | "ejecutor.abrir_url" => return Ok(normalizar_objeto(&r)),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)

@@ -23,6 +23,9 @@ pub use v112::*;
 /// v1.13: equipo de especialistas (contrato app-v1 §v1.13).
 pub mod v113;
 pub use v113::*;
+/// v1.14: ejecutar — abrir apps, comandos y levantar proyectos (contrato app-v1 §v1.14).
+pub mod v114;
+pub use v114::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -173,6 +176,8 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("palabra.") => { PalabraEv::validar(n, &s.datos)?; }
             // v1.12 — tareas del agente en segundo plano
             n if n.starts_with("tarea.") => { TareaEv::validar(n, &s.datos)?; }
+            // v1.14 — ejecutor (solicitud peligrosa, procesos, salida y acciones libres)
+            n if n.starts_with("ejecutor.") => { EjecutorEv::validar(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -1277,7 +1282,7 @@ pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
-                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*"]}}).to_string()
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*","ejecutor.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }

@@ -528,7 +528,9 @@ export default class JarvisOverlay extends Extension {
                     // v1.10: progreso de los flujos de trabajo para el widget
                     'flujo.*',
                     // v1.12: tareas en segundo plano (fila del widget y destello «Tarea lista» de la isla)
-                    'tarea.*']}}) + '\n';
+                    'tarea.*',
+                    // v1.14: comando peligroso del ejecutor (caducidad de la píldora de aprobación)
+                    'ejecutor.solicitud']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});

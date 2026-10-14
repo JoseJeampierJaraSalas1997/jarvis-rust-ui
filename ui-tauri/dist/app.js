@@ -13,6 +13,8 @@
 // v1.12: tareas del agente en segundo plano (tareas.js: chip «Tareas N», panel con cancelar y recientes, progreso en la burbuja).
 // v1.13: equipo de especialistas (equipo.js: panel «Equipo», «Preguntar», mesa, autocompletar «@»; quién responde en la burbuja de la
 // tarea con su nombre y color) y consumo (fotogramas.js: la esfera se pinta a 0/12/20/30/60 fps según el estado y la ventana).
+// v1.14: ejecutar (ejecutor.js: tarjeta «Jarvis quiere ejecutar» para lo peligroso, panel «Procesos» con consola en vivo y la línea
+// «▸ Abrí Spotify» de lo que hace libremente).
 import {iniciarEscena} from './escena.js';
 import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
@@ -29,6 +31,7 @@ import {iniciarEstudio} from './estudio.js';
 import {iniciarFlujos} from './flujos.js';
 import {iniciarTareas} from './tareas.js';
 import {iniciarEquipo} from './equipo.js';
+import {iniciarEjecutor} from './ejecutor.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -448,7 +451,8 @@ function setConexion(c) {
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
-    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c); }
+    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c);
+    ejecutor.conexion(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -519,7 +523,9 @@ async function autotest() {
   if (p === '!pedido') { pasos.shift(); await pedidoPanel(); return setTimeout(autotest, 600); }
   // v1.13: «!equ:<acción>[:arg]» (panel, cerrarpanel, cargado[:n], estado:id,est, preguntar:id, mesa, elegir:id, pedido:<t>, convocar,
   // escribir:<t>, ac[:n], tecla:<key>, caja:<t>, vaciar)
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo]]) {
+  // v1.14: «!eje:<acción>[:arg]» (solicitud, nsol:n, foco, ver, fondo, permitir, rechazar, intro, sintetico, copiar, caducada, plegada, panel,
+  // cerrarpanel, procesos:n, url, estado:i,e, consola:i, lineas:n, subir, detener:i, abrir:i, accion:n)
+  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -628,6 +634,9 @@ equipo = iniciarEquipo({cmd, errorLegible, txt: $('txt'), autoAltura, tituloTare
     if (antes.trim()) { $('txt').value = antes; autoAltura(); }
     return true;
   }});
+// ---------- v1.14: ejecutor (comandos peligrosos con confirmación, procesos y acciones libres) ----------
+const ejecutor = iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl: log, txt: $('txt'), especialista: (id) => equipo?.info(id),
+  log: logUi, prueba: !!cfg.autotest});
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
 async function pedidoPanel() {
   if (!T) return;
@@ -644,8 +653,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) pedi
 let atencionAtendida = false;
 const claseAtencion = (t) => { const s = String(t || ''); return s === 'turno.pregunta' || s === 'pregunta' ? 'pregunta' : s.split('.')[0]; };
 function tarjetaDe(clase, ref) {
-  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos, tarea: tareas}[clase];
-  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos, tareas].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
+  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos, tarea: tareas, ejecutor}[clase];
+  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos, tareas, ejecutor].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
 }
 function resaltar(el) {
   // los paneles modales no deben tapar lo que se pide
@@ -655,13 +664,15 @@ function resaltar(el) {
   if (flujos.abierto()) flujos.cerrar();
   if (tareas.abierto()) tareas.cerrar();
   if (equipo.abierto()) equipo.cerrar(false);
+  if (ejecutor.abierto()) ejecutor.cerrar();
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
   log.style.scrollBehavior = RM ? 'auto' : 'smooth';
   log.scrollTop = Math.max(0, el.offsetTop - log.offsetTop - 12);
   setTimeout(() => { log.style.scrollBehavior = ''; }, 600);
   setTimeout(() => el.classList.remove('atencion-resalte'), 3600);
-  el.querySelector('.dc-t')?.focus({preventScroll: true});   // el título (nunca el botón de confirmar)
+  // el título (nunca el botón de confirmar); v1.14: si la tarjeta marca un foco por defecto seguro («Rechazar»), ese
+  (el.querySelector('[data-foco-def]:not(:disabled)') || el.querySelector('.dc-t'))?.focus({preventScroll: true});
 }
 async function atencion(d) {
   const clase = claseAtencion(d.tipo);
@@ -718,6 +729,7 @@ addEventListener('keydown', (e) => {
   if (flujos.abierto()) return;     // v1.10: el panel de flujos gestiona su teclado
   if (tareas.abierto()) return;     // v1.12: el panel de tareas gestiona su teclado
   if (equipo.abierto()) return;     // v1.13: el panel Equipo gestiona su teclado
+  if (ejecutor.abierto()) return;   // v1.14: el panel Procesos gestiona su teclado
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -754,11 +766,12 @@ if (T) {
     else if (n.startsWith('reunion.')) reunion.evento(n, d);
     else if (n.startsWith('artefacto.')) artefactos.evento(n, d);
     else if (n === 'atencion.requerida') atencion(d);
-    else if (n === 'atencion.resuelta') flujos.resuelta(d.ref_id);   // v1.10: borrador o borrado de flujo respondido en otro sitio
+    else if (n === 'atencion.resuelta') { flujos.resuelta(d.ref_id); ejecutor.resuelta(d.ref_id); }   // v1.10 flujos; v1.14 la tarjeta del ejecutor se pliega
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
     else if (n.startsWith('flujo.')) flujos.evento(n, d);
     else if (n.startsWith('tarea.')) tareas.evento(n, d);   // v1.12
+    else if (n.startsWith('ejecutor.')) ejecutor.evento(n, d);   // v1.14
   });
   setConexion(await T.core.invoke('estado_conexion'));
   pedidoPanel();
