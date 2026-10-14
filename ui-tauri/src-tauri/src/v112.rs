@@ -14,7 +14,8 @@ use serde_json::{json, Map, Value};
 pub const RESULTADOS_TAREA: &[&str] = &["ok", "error", "cancelada", "tiempo_agotado"];
 /// Estado de una tarea de `en_curso` (aditivo: la cola es de ≤ 3; la que espera turno va `en_cola`). El backend real (`tarea_info`)
 /// manda `ejecutando`, que la UI trata como `en_curso`.
-pub const ESTADOS_TAREA: &[&str] = &["en_curso", "en_cola", "ejecutando"];
+/// v1.18: un análisis puede estar `pausada` (`tarea.pausar`).
+pub const ESTADOS_TAREA: &[&str] = &["en_curso", "en_cola", "ejecutando", "pausada"];
 const MAX_ID: usize = 100;
 const MAX_TITULO: usize = 300;
 const MAX_FASE: usize = 80;
@@ -163,6 +164,7 @@ fn en_curso(x: &Value, c: &str) -> Result<Value, String> {
     poner(&mut o, "transcurrido_s", d_opt_pos(x, "transcurrido_s", c)?);
     poner(&mut o, "creada_ts", d_opt_pos(x, "creada_ts", c)?);
     poner_equipo(&mut o, x, c)?;   // v1.13
+    super::poner_analisis(&mut o, x);   // v1.18: etapa y progreso del análisis
     Ok(Value::Object(o))
 }
 fn reciente(x: &Value, c: &str) -> Result<Value, String> {
@@ -181,6 +183,7 @@ fn reciente(x: &Value, c: &str) -> Result<Value, String> {
     poner(&mut o, "texto_completo", texto_completo(x, c)?);
     for k in ["inicio_ts", "fin_ts", "duracion_s"] { poner(&mut o, k, d_opt_pos(x, k, c)?); }
     poner_equipo(&mut o, x, c)?;   // v1.13
+    super::poner_analisis(&mut o, x);   // v1.18: el informe del análisis (artefacto_id)
     Ok(Value::Object(o))
 }
 /// `tarea.listar` → `{en_curso: […], recientes: […]}`. Una lista ausente es vacía; los elementos mal formados se descartan (como

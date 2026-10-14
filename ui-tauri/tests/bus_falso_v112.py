@@ -105,14 +105,17 @@ class V112:
             self.crear_tarea(None, "Investiga los precios de tarjetas gráficas de segunda mano", "lenta")
 
     # ---------- tareas ----------
-    def crear_tarea(self, tid, texto, guion, extra=None, titulo=None, pasos=None):
+    def crear_tarea(self, tid, texto, guion, extra=None, titulo=None, pasos=None, correr=None, antes=None):
         """extra (v1.13): campos aditivos de la tarea (via, especialista, especialistas) que viajan en inicio, fin y listar;
-        pasos: guion propio [(s, progreso | ("fin", …))] en vez de GUIONES[guion]."""
+        pasos: guion propio [(s, progreso | ("fin", …))] en vez de GUIONES[guion]; correr (v1.18): corrutina propia (t) → … en vez del
+        guion (el análisis en segundo plano); antes(k) (v1.18): se llama con el id antes de publicar nada."""
         k = f"k-{secrets.token_hex(4)}"
         t = {"tarea_id": k, "titulo": titulo or titulo_tarea(texto), "tipo": "agente", "estado": "en_cola", "fase": "en_cola", "herramienta": None,
              "detalle": None, "inicio_ts": round(time.time(), 3), "turno_id": tid, "guion": guion, "task": None, "t0": time.monotonic(),
-             "efectos": False, "extra": dict(extra or {}), "pasos": pasos}
+             "efectos": False, "extra": dict(extra or {}), "pasos": pasos, "correr": correr}
         self.tareas[k] = t
+        if antes:
+            antes(k)
         d = {"tarea_id": k, "titulo": t["titulo"], "tipo": "agente", "inicio_ts": t["inicio_ts"], **t["extra"]}
         if tid and not self.tarea_sin_turno:
             d["turno_id"] = tid
@@ -128,7 +131,7 @@ class V112:
     def empezar_tarea(self, t):
         self.tarea_activa = t["tarea_id"]
         t.update(estado="en_curso", fase="iniciando", inicio_ts=round(time.time(), 3), t0=time.monotonic())
-        t["task"] = asyncio.ensure_future(self.correr_tarea(t))
+        t["task"] = asyncio.ensure_future(t["correr"](t) if t.get("correr") else self.correr_tarea(t))
 
     async def correr_tarea(self, t):
         k = t["tarea_id"]
@@ -157,7 +160,7 @@ class V112:
             self.cola_tareas.remove(k)
         dur = round(time.monotonic() - t["t0"], 1) if t["estado"] == "en_curso" else 0.0
         fin = {"tarea_id": k, "resultado": resultado, "resumen": resumen, "duracion_s": dur, "titulo": t["titulo"],
-               **{c: v for c, v in t["extra"].items() if c in ("especialista", "especialistas")}}
+               **{c: v for c, v in t["extra"].items() if c in ("especialista", "especialistas", "artefacto_id", "informe_ruta")}}   # v1.18: el informe
         if texto:
             fin["texto_completo"] = texto
         self.pub("tarea.fin", fin)

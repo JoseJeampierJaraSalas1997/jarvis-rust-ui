@@ -612,7 +612,7 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 .rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
 .rf-sub{margin:0}
 @media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
-</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"><link rel="stylesheet" href="v116.css"><link rel="stylesheet" href="v117.css"></head><body>
+</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"><link rel="stylesheet" href="v116.css"><link rel="stylesheet" href="v117.css"><link rel="stylesheet" href="v118.css"><link rel="stylesheet" href="v119.css"></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
 <div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
@@ -639,7 +639,11 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
  <div class="marca"><svg viewBox="0 0 90 90" aria-hidden="true"><circle cx="45" cy="45" r="38" fill="none" stroke="#00D4FF" stroke-width="5"/><circle cx="45" cy="45" r="11" fill="#00E5B0"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(-25 45 45)"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(35 45 45)"/></svg><span>JARVIS</span></div>
  <div id="estado" class="chip" role="status" aria-label="Estado de Jarvis"></div>
  <div id="conn" class="chip" role="status"><i></i><span>Conectando…</span></div>
+ <!-- v1.18: «Aprendiendo de tu navegación · N hoy» (navegacion.js); al pulsarlo abre la sección Navegación -->
+ <button type="button" id="navb" class="chip" data-e="sin" aria-haspopup="dialog" aria-expanded="false" aria-controls="pnav" hidden><i class="navb-p" aria-hidden="true"></i><span class="navb-l">Navegación</span><span class="navb-c" aria-hidden="true"></span></button>
  <button type="button" id="manos" role="switch" aria-checked="false" aria-disabled="true" data-e="na"><span class="ml-sw" aria-hidden="true"><i></i></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="1.8" width="5" height="8" rx="2.5"/><path d="M3 7.8a5 5 0 0010 0M8 12.8v1.8"/></svg><span class="ml-l">Manos libres</span><span class="ml-est" hidden></span></button>
+ <!-- v1.19: «Escucha» — escucha continua de lo que suena en la PC (escucha.js); oculto si el backend no tiene escucha.* -->
+ <button type="button" id="escb" role="switch" aria-checked="false" aria-disabled="true" data-e="na" hidden><span class="ml-sw" aria-hidden="true"><i></i></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 6.5a4 4 0 018 0c0 2.2-1.6 2.8-2.2 4-.4.8-.2 2.3-1.8 2.3-1 0-1.6-.6-1.6-1.5"/><path d="M6.4 6.6a1.6 1.6 0 013.2 0"/></svg><span class="ml-l">Escucha</span><i class="esc-punto" aria-hidden="true"></i><span class="ml-est" hidden></span></button>
  <button type="button" id="voz" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pvoz"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 8h1.5M5 5v6M8 2.5v11M11 5v6M14 8h-1"/></svg><span>Mi voz</span><span class="sep" aria-hidden="true"></span><i aria-hidden="true"></i><span class="vest">—</span></button>
  <button type="button" id="des" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pdes" title="Delegaciones de desarrollo a Claude Code"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11"/></svg><span>Desarrollo</span><span class="dest" hidden></span></button>
  <button type="button" id="reu" class="chip" data-e="no" aria-haspopup="dialog" aria-expanded="false" aria-controls="rn-pop"><span class="rn-punto" aria-hidden="true"></span><span>Reunión</span><span class="rn-bt" hidden></span></button>
@@ -915,6 +919,22 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
  <button type="button" id="mvis-ant" class="mvis-nav" aria-label="Anterior (←)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
  <div id="mvis-c" class="mvis-c"></div>
  <button type="button" id="mvis-sig" class="mvis-nav" aria-label="Siguiente (→)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</section>
+<!-- v1.18: sección «Navegación» (páginas que conoce Jarvis, búsqueda, filtros, temas, modos por perfil y olvidar) -->
+<section id="pnav" role="dialog" aria-modal="true" aria-labelledby="pnav-t" hidden>
+ <div class="nav-h">
+  <span id="pnav-t">NAVEGACIÓN <small id="pnav-n"></small></span>
+  <input id="nav-q" type="search" placeholder="Buscar en lo que has leído…  ( / )" aria-label="Buscar en las páginas que conoce Jarvis" autocomplete="off" maxlength="200">
+  <select id="nav-perfil" aria-label="Filtrar por perfil de Chrome"></select>
+  <select id="nav-dia" aria-label="Filtrar por día"></select>
+  <button type="button" id="pnav-x" class="x" aria-label="Cerrar la sección Navegación (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+ </div>
+ <div id="nav-perfiles" class="nav-perfiles" role="group" aria-label="Cómo aprende Jarvis en cada perfil de Chrome" hidden></div>
+ <div id="nav-temas" class="nav-temas" role="group" aria-label="Filtrar por tema" hidden></div>
+ <p id="nav-msg" class="nav-msg" role="status"></p>
+ <ol id="nav-lista" class="nav-lista" aria-label="Páginas que conoce Jarvis"></ol>
+ <div id="nav-vacio" class="med-vacio nav-vacio" role="status" hidden></div>
+ <div id="nav-pie" class="nav-pie" hidden><small id="nav-pie-t"></small><button type="button" id="nav-todo" class="mini peligro">Olvidar todo…</button></div>
 </section>
 <section id="pflu" role="dialog" aria-modal="true" aria-labelledby="pflu-t" hidden>
  <div class="phead"><span id="pflu-t">FLUJOS DE TRABAJO <small id="pflu-n"></small></span><button type="button" id="pflu-nuevo" class="mini prim"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Nuevo flujo</span></button><button type="button" id="pflu-act" class="mini">Actualizar</button><button type="button" id="pflu-x" class="x" aria-label="Cerrar (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>

@@ -332,6 +332,24 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   «Jarvis está de vuelta»; a los 2 min sin conexión, «aún no responde» y reintentar. Sin sudo, sin tocar otros servicios. El orbe se pone
   gris y su panel lleva a la app (no enciende desde la `holo`).
 
+### v1.19 — «Escucha lo que yo escucho»
+- **Interruptor «Escucha»** en la cabecera (`escucha.js`, `#escb`, `role="switch"`, mismo patrón y estilo que «Manos libres», en violeta) →
+  `escucha.continua {activa}`. Refleja `escucha.estado` (lo pide al conectar): apagada; escuchando, con un punto que late (quieto con «reducir
+  animaciones»); «Pausada: reunión». Apagada por un motivo del backend lo dice: «Se apagó sola» (tope de 4 h), «No disponible» (sin monitor de
+  audio: además, aviso con su mensaje al intentar encenderla), «Falló la captura». El `title` dice qué suena («Suena: «Not Afraid» de Eminem en
+  Google Chrome»). Backend sin `escucha.*` (`desconocido`) → no aparece.
+- **Tarjetas `escucha.tarjeta`** en la conversación: icono por tipo (canción, lo que escuché, recomendaciones, aviso), hora, título, texto,
+  hasta 6 recomendaciones (con URL: «Abrir» → se le pide a Jarvis «Abre <url>», como en Navegación), fuentes por dominio, «Volver a ponerla» /
+  «Abrir donde sonó» → `escucha.abrir {pista_id}` (con su mensaje) y la marca «Te lo dije en voz alta» si `hablada`. No se apilan: las seguidas
+  van en un grupo «Escuchando contigo» que enseña las 3 últimas («Ver N anteriores»), la misma tarjeta se actualiza, la misma canción seguida
+  sustituye a la anterior y hay como mucho 24 (se van las más viejas). `escucha.olvidada {todo:true}` las quita.
+- **Tareas `tipo:"escucha"`** (vía `escucha_analizar`): misma barra y «Etapa n/4 · Reconociendo» que los análisis de v1.18 (`tareas.js`:
+  `conEtapas`), sin pausa ni informe. Vías nuevas con su chip: `que_suena`, `escucha_analizar`, `escucha_continua`, `escucha_buscar`,
+  `escucha_recomendar`.
+- **Rust** (`v119.rs`): valida lo que sale (`escucha.continua {activa}`, `historial` con texto ≤ 500 / tipo / limite 1–200, `analizar` 5–120 s y
+  pedido ≤ 500, `abrir` y `olvidar` con exactamente una forma) y normaliza lo que entra (estado coherente —apagada ⇔ `continua:false`—, pista,
+  tarjeta recortada con URLs solo http/https e ids con su patrón). `hola` se suscribe a `escucha.*`; `escucha.ptt`/`escucha.oneshot` siguen igual.
+
 ## Variables
 | Variable | Efecto |
 |---|---|
@@ -492,6 +510,11 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   cancelación; `atencion.requerida` en cada solicitud. Opciones nuevas: `--con-artefactos`, `--escala-estudio F`, `--atencion-tras S`.
 - `node tests/v19.test.mjs`: CSP y `prepararHtml` (la CSP siempre primero, sin `refresh`/`<base>`), rutas y fechas de artefactos,
   respuestas de preguntas y cierre por turno, valores legibles de ajustes, %/ETA/rutas/fases del estudio.
+- **v1.19**: `cargo test --lib v119` (con los fixtures reales de `wt-escucha` —o `JARVIS_FIXTURES`—: válidos aceptados, inválidos rechazados o
+  recortados); `node tests/v119.test.mjs` (interruptor, title, avisos, mazo de tarjetas, tareas de escucha); `python3 tests/bus_falso.py --probar`
+  incluye `probar_v119`; bus falso: `--con-escucha`, `--sin-v119`, `--escucha-sin-monitor`, `--escala-escucha F`; «escucha conmigo», «deja de
+  escuchar», «analiza lo que estoy escuchando», «¿qué suena?». Autotest `!esc:<acción>[:arg]` (`switch`, `oculto`, `estado:na|off|on|pausa`,
+  `clic`, `title`, `tarjetas:n`, `grupos:n`, `abrir[:i]`, `pista`, `mas`, `info`).
 - **v1.15**: `node tests/v115.test.mjs`; Rust `cargo test --lib v115` con los fixtures reales de `wt-manos` (o `JARVIS_FIXTURES_V115`);
   bus falso `bus_falso_v115.py` (`memoria.nodo` por tipo, narración con turno `narracion`, `conversacion.continua.*` con pausa por reunión,
   «Jarvis, silencio», «interrumpe»; `--continua-activa`, `--continua-sin-perfil`, `--sin-v115`); capturas

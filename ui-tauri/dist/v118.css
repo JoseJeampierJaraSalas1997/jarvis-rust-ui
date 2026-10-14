@@ -1,0 +1,129 @@
+/* v1.18 — Jarvis conoce lo que navegas: indicador de la cabecera, sección «Navegación», nodo `pagina` y análisis en segundo plano. */
+:root{--nav:#4FC8FF;--nav-on:#00E5B0}
+
+/* ---------- indicador discreto de la cabecera ---------- */
+#navb{color:var(--tx2);border-color:var(--line);background:var(--panel);font-size:11.5px;font-weight:500;letter-spacing:.02em;cursor:pointer;gap:7px;padding:0 11px}
+#navb:hover{color:var(--tx);border-color:var(--nav)}
+#navb[aria-expanded="true"]{color:var(--tx);border-color:var(--nav);background:rgba(79,200,255,.12)}
+#navb .navb-p{width:7px;height:7px;border-radius:50%;background:#6F8C99;flex:none}
+#navb[data-e=aprende] .navb-p{background:var(--nav-on);box-shadow:0 0 8px var(--nav-on);animation:navb-latido 2.4s ease-in-out infinite}
+#navb[data-e=manual] .navb-p{background:var(--nav)}
+#navb[data-e=apagado]{opacity:.75}
+#navb .navb-c{display:none;font:500 11px var(--mono)}
+@keyframes navb-latido{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){#navb[data-e=aprende] .navb-p{animation:none}}
+@media (max-width:1500px){#navb .navb-l{display:none}#navb .navb-c{display:inline}}
+
+/* ---------- sección Navegación (capa sobre la escena, como la galería) ---------- */
+#pnav{position:fixed;z-index:7;left:16px;top:64px;bottom:16px;right:calc(var(--pw) + 32px);display:flex;flex-direction:column;
+ background:radial-gradient(ellipse at 30% 0%,rgba(0,40,62,.92),rgba(2,6,12,.97) 70%);border:1px solid var(--line2);border-radius:12px;
+ box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 40px rgba(0,136,255,.18),inset 0 0 50px rgba(0,212,255,.05);overflow:hidden;animation:med-entra .28s ease-out}
+#pnav::before,#pnav::after{content:"";position:absolute;width:22px;height:22px;border:2px solid var(--nav);pointer-events:none;opacity:.9;z-index:3}
+#pnav::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-top-left-radius:12px}
+#pnav::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-bottom-right-radius:12px}
+@media (prefers-reduced-motion:reduce){#pnav{animation:none}}
+.nav-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 10px 10px 18px;border-bottom:1px solid var(--line);background:rgba(2,8,14,.55)}
+#pnav-t{font:600 11px var(--mono);letter-spacing:.22em;color:var(--nav);margin-right:6px}
+#pnav-n{font-weight:500;color:var(--tx2);letter-spacing:.02em;margin-left:6px}
+.nav-h select,.nav-h input{height:28px;border:1px solid var(--line);border-radius:6px;background-color:rgba(0,0,0,.45);color:var(--tx);font:13px var(--ui);padding:0 8px}
+.nav-h select{-webkit-appearance:none;appearance:none;padding-right:26px;cursor:pointer;
+ background-image:linear-gradient(45deg,transparent 50%,var(--nav) 50%),linear-gradient(135deg,var(--nav) 50%,transparent 50%);
+ background-position:calc(100% - 14px) 12px,calc(100% - 9px) 12px;background-size:5px 5px;background-repeat:no-repeat}
+.nav-h select option{background:#04121c;color:var(--tx)}
+.nav-h input{flex:1;min-width:180px;max-width:340px}
+.nav-h input:focus,.nav-h select:focus{outline:none;border-color:var(--nav);box-shadow:0 0 0 2px rgba(79,200,255,.2)}
+.nav-h :disabled{opacity:.45}
+.nav-h .x{margin-left:auto}
+
+/* perfiles y su modo */
+.nav-perfiles{display:flex;gap:8px;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line);background:rgba(2,8,14,.35)}
+.nav-pf{display:grid;grid-template-columns:auto auto;align-items:center;gap:4px 12px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);min-width:0}
+.nav-pf-n{display:flex;align-items:baseline;gap:7px;min-width:0}
+.nav-pf-n b{font-size:13px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.nav-pf-n small{font:500 11px var(--mono);color:#6F8C99}
+.nav-pf-dot{width:7px;height:7px;border-radius:50%;background:#55656d;flex:none;align-self:center}
+.nav-pf-dot[data-c=true]{background:var(--nav-on);box-shadow:0 0 6px var(--nav-on)}
+.nav-modos{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.nav-modo{height:24px;padding:0 10px;border:0;background:transparent;font-size:11.5px;font-weight:600;color:var(--tx2);cursor:pointer}
+.nav-modo+.nav-modo{border-left:1px solid var(--line)}
+.nav-modo:hover:not(:disabled){color:var(--tx);background:rgba(79,200,255,.1)}
+.nav-modo[aria-checked=true]{background:rgba(79,200,255,.22);color:#fff}
+.nav-modo[aria-checked=true][data-modo=automatico]{background:rgba(0,229,176,.2)}
+.nav-modo[aria-checked=true][data-modo=apagado]{background:rgba(160,170,180,.18)}
+.nav-modo:disabled{cursor:default}
+.nav-modo:disabled:not([aria-checked=true]){opacity:.45}
+.nav-pf-nota{grid-column:1/-1;font-size:11.5px;color:#7F9AA6;line-height:1.35}
+.nav-pf-nota[data-e=msg]{color:var(--nav)}
+
+/* temas */
+.nav-temas{display:flex;gap:5px;flex-wrap:wrap;padding:8px 18px;border-bottom:1px solid var(--line)}
+.nav-tema{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid rgba(255,111,181,.35);border-radius:999px;background:rgba(0,0,0,.3);
+ font-size:12px;font-weight:600;color:var(--tx2);cursor:pointer}
+.nav-tema small{font:500 10.5px var(--mono);color:#7d6b77}
+.nav-tema:hover{border-color:#FF6FB5;color:var(--tx)}
+.nav-tema[aria-pressed=true]{background:rgba(255,111,181,.2);border-color:#FF6FB5;color:#fff}
+.nav-tema[aria-pressed=true] small{color:#FF9FCE}
+
+.nav-msg{margin:0;padding:0 18px;font-size:12.5px;color:var(--tx2);min-height:0}
+.nav-msg:not(:empty){padding:7px 18px;border-bottom:1px solid var(--line)}
+.nav-msg[data-e=ok]{color:var(--nav-on)}
+.nav-msg[data-e=err]{color:var(--err)}
+
+/* lista */
+.nav-lista{list-style:none;margin:0;padding:6px 10px 10px;flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(79,200,255,.35) transparent}
+.nav-p{display:grid;grid-template-columns:34px 1fr;gap:4px 12px;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);position:relative}
+.nav-p:hover{background:rgba(79,200,255,.04)}
+.nav-p[data-nueva]{animation:nav-nueva 2.4s ease-out}
+@keyframes nav-nueva{0%{background:rgba(0,229,176,.18)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.nav-p[data-nueva]{animation:none;background:rgba(0,229,176,.06)}}
+.nav-ico{--h:190;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;margin-top:2px;overflow:hidden;
+ background:hsla(var(--h),70%,45%,.22);border:1px solid hsla(var(--h),80%,60%,.45);color:hsl(var(--h),90%,78%);font:700 14px var(--ui)}
+.nav-ico img{width:18px;height:18px;object-fit:contain}
+.nav-ico[data-f=favicon]{background:rgba(255,255,255,.06);border-color:var(--line)}
+.nav-c{min-width:0;display:flex;flex-direction:column;gap:3px}
+.nav-t{font-size:14.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--tx2)}
+.nav-dom{font-family:var(--mono);font-size:11.5px;color:var(--nav)}
+.nav-sep{color:#4c6570}
+.nav-meta time{font-family:var(--mono);font-size:11.5px}
+.nav-nueva{font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#02121A;background:var(--nav-on);border-radius:4px;padding:1px 5px}
+.nav-res{margin:2px 0 0;font-size:13px;line-height:1.45;color:#C3DCE5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.nav-res-pend{color:#6F8C99;font-style:italic}
+.nav-frag{margin:2px 0 0;font-size:12.5px;line-height:1.45;color:var(--tx2);border-left:2px solid rgba(79,200,255,.4);padding-left:8px}
+.nav-frag mark{background:rgba(79,200,255,.28);color:#fff;border-radius:3px;padding:0 2px}
+.nav-pt{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.nav-pt-t{height:20px;padding:0 8px;border:1px solid rgba(255,111,181,.3);border-radius:999px;background:transparent;color:#E2A9C6;font-size:11px;cursor:pointer}
+.nav-pt-t:hover{border-color:#FF6FB5;color:#fff}
+.nav-acc{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;opacity:.75;transition:opacity .15s}
+.nav-p:hover .nav-acc,.nav-p:focus-within .nav-acc{opacity:1}
+.nav-acc .mini svg{width:13px;height:13px}
+.nav-acc .hecho{border-color:var(--nav-on);color:var(--nav-on)}
+.nav-conf{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;padding:8px 10px;border:1px solid rgba(255,77,94,.5);border-radius:8px;background:rgba(40,8,12,.6)}
+.nav-conf-t{flex:1 1 240px;font-size:13px;color:#FFD5D9}
+.nav-vacio{flex:1}
+.nav-pie{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--line);background:rgba(2,8,14,.6)}
+.nav-pie small{flex:1;font-size:11.5px;color:#6F8C99}
+.nav-pie .nav-conf{flex:1 1 100%;margin:0}
+
+/* ---------- nodo `pagina` en el centro del grafo ---------- */
+.nc-url-f{display:flex;align-items:center;gap:8px;min-width:0}
+.nc-url-f code{flex:1;min-width:0;font:12px var(--mono);color:var(--nav);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:rgba(0,0,0,.35)}
+.nc-temas .nc-chip{cursor:default}
+.nc-informe .nc-inf{display:inline-flex;align-items:center;gap:6px}
+.nc-informe .nc-inf svg{width:14px;height:14px}
+
+/* ---------- análisis en segundo plano (tareas v1.12 con etapas) ---------- */
+.tbg-an{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.an-barra{position:relative;height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.an-barra i{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,var(--a3),var(--a1));box-shadow:0 0 8px rgba(0,212,255,.5);transition:width .5s ease}
+.an-barra[data-indet=true] i{width:30%;animation:an-indet 1.6s ease-in-out infinite}
+@keyframes an-indet{0%{left:-30%}100%{left:100%}}
+@media (prefers-reduced-motion:reduce){.an-barra[data-indet=true] i{animation:none;left:0}.an-barra i{transition:none}}
+.tbg-an[data-pausada=true] .an-barra i{background:var(--err);box-shadow:none;animation:none}
+.an-extra{font:500 11.5px var(--mono);color:var(--tx2)}
+.tp-an{margin:6px 0 0 26px}
+.tp-i[data-pausada=true] .giro{animation-play-state:paused;opacity:.5}
+.tp-pausa svg,.tp-inf svg,.tbg-inf svg{width:13px;height:13px}
+.tbg-acc{display:flex;gap:6px;flex-wrap:wrap}
+/* con la sección abierta, las etiquetas y la leyenda del grafo no asoman por encima */
+body.nav-abierta #gcapa,body.nav-abierta #gley,body.nav-abierta #gvacio,body.nav-abierta #gtip{visibility:hidden}

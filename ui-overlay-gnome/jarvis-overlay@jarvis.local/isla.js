@@ -12,8 +12,11 @@
 // mismo destello (una vez por tarea_id).
 // v1.14: un comando peligroso del ejecutor (`ejecutor.solicitud`, con `atencion.requerida {tipo:"ejecutor.solicitud"}`) abre la misma
 // píldora ámbar; se cierra con `atencion.resuelta` o al caducar (`caduca_ts` si llega; si no, 5 min, como dice el contrato).
+// v1.19: escucha continua de lo que suena. Mientras `escucha.estado` diga `escuchando`, el reposo es una píldora pequeña «● Escuchando ·
+// <app>» (fase `escucha`, punto fijo, sin timeline ni temporizadores): el indicador que tiene que verse siempre (también en llamadas).
+// Va por debajo de la atención y de la reunión (en reunión la escucha se pausa: `pausada_reunion`) y la tapa cualquier turno.
 
-export const FASES = ['oculta', 'escuchando', 'pensando', 'hablando', 'fin', 'rechazado', 'aviso', 'reunion', 'consejo', 'acta', 'atencion', 'tarea'];
+export const FASES = ['oculta', 'escuchando', 'pensando', 'hablando', 'fin', 'rechazado', 'aviso', 'reunion', 'consejo', 'acta', 'atencion', 'tarea', 'escucha'];
 
 // v1.9 — atención inmediata
 export const CADUCA_ATENCION_S = 600;   // si no se conoce la caducidad de la solicitud
@@ -49,6 +52,17 @@ export function mmss(seg) {
     return h ? `${h}:${dos(seg / 60 % 60)}:${dos(seg % 60)}` : `${dos(seg / 60)}:${dos(seg % 60)}`;
 }
 
+// v1.19 — escucha continua
+const ESTADOS_ESCUCHA = ['apagada', 'escuchando', 'pausada_reunion'];
+/** `EstadoEscucha` → {tipo:'escucha', continua, estado, app, motivo} (o null si no es válido: `estado` apagada ⇔ `continua` false). */
+export function escuchaDe(d) {
+    if (!d || typeof d.continua !== 'boolean' || !ESTADOS_ESCUCHA.includes(d.estado) || d.continua !== (d.estado !== 'apagada')) return null;
+    const app = typeof d.sonando?.app === 'string' ? d.sonando.app.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+    return {tipo: 'escucha', continua: d.continua, estado: d.estado, app, motivo: typeof d.motivo === 'string' ? d.motivo.slice(0, 40) : null};
+}
+/** Texto de la píldora: «Escuchando · Spotify». */
+export const textoEscuchaIsla = (e) => (e?.app ? `Escuchando · ${e.app}` : 'Escuchando');
+
 const LIM_TEXTO = 2000;
 const limpiar = t => (typeof t === 'string' ? t.replace(/\s+/g, ' ').trim().slice(0, LIM_TEXTO) : '');
 
@@ -65,6 +79,8 @@ export function interpretar(obj) {
     if (obj.tipo === 'error' && n === 'hola') return {tipo: 'hola-error'};
     // v1.8: la isla pide `reunion.estado` al conectar para recuperar una reunión en curso
     if (obj.tipo === 'resp' && n === 'reunion.estado') { const e = interpretar({v: 1, tipo: 'evento', nombre: n, datos: d}); return e && {...e, inicial: true}; }
+    // v1.19: la resp de `escucha.estado` (la pide el widget al conectar) y la de `escucha.continua` (su botón) traen el EstadoEscucha
+    if (obj.tipo === 'resp' && (n === 'escucha.estado' || n === 'escucha.continua')) { const e = escuchaDe(d); return e && {...e, inicial: true}; }
     if (obj.tipo !== undefined && obj.tipo !== 'evento') return null;
     switch (n) {
     case 'estado.cambio': case 'state_changed': {
@@ -145,6 +161,9 @@ export function interpretar(obj) {
     // v1.12 — tareas en segundo plano: solo importa el fin (durante la tarea la isla no muestra nada)
     case 'tarea.fin':
         return typeof d.tarea_id === 'string' && d.tarea_id ? {tipo: 'tarea-fin', id: d.tarea_id.slice(0, 100), resultado: String(d.resultado || '')} : null;
+    // v1.19 — escucha continua (solo el estado: las tarjetas y las pistas no son de la isla)
+    case 'escucha.estado':
+        return escuchaDe(d);
     case 'rms':
         return typeof d.rms === 'number' ? {tipo: 'envelope', frames: [{t: null, rms: Math.min(1, Math.max(0, d.rms))}]} : null;
     }
@@ -160,10 +179,14 @@ export class ModeloIsla {
         this.turnosPregunta = new Map();   // pregunta_id → turno_id (turno.pregunta puede llegar antes o después del aviso)
         this.tareasAvisadas = new Set();   // v1.12: tarea_id ya anunciadas («Tarea lista» una sola vez por tarea)
         this.tareaPendiente = false;       // v1.12: destello aplazado hasta que acabe el turno en curso
+        this.escucha = null;               // v1.19: {continua, estado, app, motivo} del último escucha.estado
     }
 
-    // Fase de reposo: la píldora de atención (v1.9) si hay algo pendiente; si no, la de la reunión; si no, oculta
-    get reposo() { return this.atencion.size ? 'atencion' : this.reunion ? 'reunion' : 'oculta'; }
+    // Fase de reposo: la píldora de atención (v1.9) si hay algo pendiente; si no, la de la reunión; si no, la de la escucha (v1.19); si no, oculta
+    get reposo() { return this.atencion.size ? 'atencion' : this.reunion ? 'reunion' : this.escuchando ? 'escucha' : 'oculta'; }
+    /** v1.19: ¿la escucha continua está oyendo ahora (no apagada ni en pausa por una reunión)? */
+    get escuchando() { return this.escucha?.estado === 'escuchando'; }
+    get textoEscucha() { return textoEscuchaIsla(this.escucha); }
 
     // v1.9: solicitudes pendientes, de la más antigua a la más reciente
     get pendientes() { return [...this.atencion.values()]; }
@@ -213,7 +236,7 @@ export class ModeloIsla {
     get enTurno() { return ['escuchando', 'pensando', 'hablando'].includes(this.fase); }
 
     // Fases en las que la isla está «libre» (puede abrir un turno o un consejo encima)
-    get libre() { return ['oculta', 'reunion', 'fin', 'rechazado', 'aviso', 'consejo', 'acta', 'atencion', 'tarea'].includes(this.fase); }
+    get libre() { return ['oculta', 'reunion', 'fin', 'rechazado', 'aviso', 'consejo', 'acta', 'atencion', 'tarea', 'escucha'].includes(this.fase); }
 
     _a(fase) { const c = this.fase !== fase; this.fase = fase; return c; }
 
@@ -251,7 +274,7 @@ export class ModeloIsla {
             return this.fase !== 'oculta';
         case 'fin':
             if (ev.resultado === 'rechazado') { this.reiniciar(); return this._a('rechazado') || true; }
-            if (['oculta', 'rechazado', 'reunion', 'consejo', 'acta', 'atencion', 'tarea'].includes(this.fase)) return false;
+            if (['oculta', 'rechazado', 'reunion', 'consejo', 'acta', 'atencion', 'tarea', 'escucha'].includes(this.fase)) return false;
             this.vacio = ev.resultado === 'vacio';
             return this._a('fin');
         case 'estado':
@@ -260,7 +283,7 @@ export class ModeloIsla {
             if (ev.activa) {
                 const nueva = this.reunion?.id !== ev.id;
                 this.reunion = {id: ev.id, titulo: ev.titulo, inicioTs: ev.inicioTs ?? this.reunion?.inicioTs ?? null, sistema: ev.sistema};
-                if (this.fase === 'oculta') { this.fase = 'reunion'; return true; }
+                if (this.fase === 'oculta' || this.fase === 'escucha') { this.fase = 'reunion'; return true; }
                 return nueva && this.fase === 'reunion';
             }
             if (!this.reunion || (ev.id && ev.id !== this.reunion.id)) return false;
@@ -270,7 +293,7 @@ export class ModeloIsla {
         case 'consejo':
             // solo la prioridad 1 expande la isla, y nunca encima de un turno en curso
             if (!this.reunion || (ev.id && ev.id !== this.reunion.id) || ev.prioridad !== 1) return false;
-            if (!['reunion', 'consejo', 'oculta', 'atencion'].includes(this.fase)) return false;
+            if (!['reunion', 'consejo', 'oculta', 'atencion', 'escucha'].includes(this.fase)) return false;
             this.consejo = {clase: ev.clase, texto: ev.texto, id: ev.consejoId};
             this.fase = 'consejo';
             return true;
@@ -289,7 +312,7 @@ export class ModeloIsla {
             const caducaTs = this.caducas.get(ev.ref) ?? prev?.caducaTs ?? ahora + (ev.clase === 'pregunta' ? CADUCA_PREGUNTA_S : ev.clase === 'ejecutor' ? CADUCA_EJECUTOR_S : CADUCA_ATENCION_S);
             this.atencion.delete(ev.ref);   // la más reciente, al final
             this.atencion.set(ev.ref, {clase: ev.clase, titulo: ev.titulo, caducaTs, turnoId: prev?.turnoId ?? this.turnosPregunta.get(ev.ref) ?? null});
-            if (['oculta', 'reunion', 'tarea'].includes(this.fase)) { this.fase = 'atencion'; return true; }
+            if (['oculta', 'reunion', 'tarea', 'escucha'].includes(this.fase)) { this.fase = 'atencion'; return true; }
             return this.fase === 'atencion';   // durante un turno se verá al acabar (descansar → reposo)
         }
         case 'atencion-caduca': {
@@ -315,6 +338,14 @@ export class ModeloIsla {
             if (this.reunion) return false;   // en reunión, en silencio: ni voz ni destello
             if (this.enTurno || ['fin', 'rechazado', 'consejo', 'acta', 'aviso'].includes(this.fase)) { this.tareaPendiente = true; return false; }
             return this._a('tarea') || true;
+        // v1.19 — escucha continua: la píldora «Escuchando» es el reposo mientras oye
+        case 'escucha': {
+            const antes = this.textoEscucha, oia = this.escuchando;
+            this.escucha = {continua: ev.continua, estado: ev.estado, app: ev.app, motivo: ev.motivo};
+            if (this.escuchando && this.fase === 'oculta') { this.fase = 'escucha'; return true; }
+            if (!this.escuchando && this.fase === 'escucha') { this.fase = this.reposo; return true; }
+            return this.fase === 'escucha' && (antes !== this.textoEscucha || oia !== this.escuchando);
+        }
         }
         return false;
     }

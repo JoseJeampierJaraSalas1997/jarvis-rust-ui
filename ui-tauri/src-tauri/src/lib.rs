@@ -35,6 +35,12 @@ pub use v116::*;
 /// v1.17: control total (tarjetas web/escritorio, «usando tu PC», Parar), una sola instancia y «Volver a encender Jarvis».
 pub mod v117;
 pub use v117::*;
+/// v1.18: Jarvis conoce lo que navegas (sección «Navegación», páginas del grafo y análisis en segundo plano).
+pub mod v118;
+pub use v118::*;
+/// v1.19: «Escucha lo que yo escucho» (interruptor «Escucha», tarjetas `escucha.tarjeta` y análisis de lo que suena).
+pub mod v119;
+pub use v119::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
@@ -184,7 +190,7 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             // v1.11 — palabra «Jarvis» propia (grabación guiada, entrenamiento y modelo)
             n if n.starts_with("palabra.") => { PalabraEv::validar(n, &s.datos)?; }
             // v1.12 — tareas del agente en segundo plano
-            n if n.starts_with("tarea.") => { TareaEv::validar(n, &s.datos)?; }
+            n if n.starts_with("tarea.") => { TareaEv::validar(n, &s.datos)?; validar_tarea_v118(n, &s.datos)?; }   // v1.18: análisis
             // v1.14 — ejecutor (solicitud peligrosa, procesos, salida y acciones libres)
             n if n.starts_with("ejecutor.") => { EjecutorEv::validar(n, &s.datos)?; }
             // v1.15 — narración de un nodo y estado del modo de conversación continua
@@ -194,6 +200,10 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             // v1.16 — galería multimedia y pantalla flotante
             n if n.starts_with("medios.") => { MediosEv::validar(n, &s.datos)?; }
             n if n.starts_with("holo.") => { HoloEv::validar(n, &s.datos)?; }
+            // v1.18 — memoria de navegación
+            n if n.starts_with("navegacion.") => { validar_evento_nav(n, &s.datos)?; }
+            // v1.19 — escucha (estado, lo que suena, tarjetas y olvido; `escucha.ptt` / `escucha.oneshot` son comandos, no eventos)
+            n if n.starts_with("escucha.") => { validar_evento_escucha(n, &s.datos)?; }
             _ => {}
         }
     }
@@ -216,7 +226,8 @@ pub const FASES_AGENTE: &[&str] = &["inicio", "herramienta", "fin"];
 /// v1.4 añade `tarea` (una por delegación a Claude Code).
 /// v1.9 añade `tema`, `persona` y `documento` (estudio de carpetas).
 /// v1.13 añade `especialista` (con `icono` y `color`).
-pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea", "tema", "persona", "documento", "especialista"];
+/// v1.18 añade `pagina` (memoria de navegación; sus temas son nodos `tema`).
+pub const TIPOS_NODO: &[&str] = &["yo", "dato", "skill", "sesion", "proyecto", "tarea", "tema", "persona", "documento", "especialista", "pagina"];
 /// Máximo de nodos que la UI dibuja (el resto se descarta al normalizar).
 pub const MAX_NODOS: usize = 400;
 
@@ -1280,10 +1291,14 @@ pub fn normalizar_perfil(d: &Value) -> Result<Value, String> {
 pub fn parse_linea(l: &str) -> Result<Sobre, String> {
     // v1.9: solo la `resp` de `artefacto.leer` puede pasar de 64 KiB (contenido ≤ 2 MB)
     if l.len() > MAX_LINEA_ARTEFACTO { return Err("línea > 6 MiB".into()); }
-    let s: Sobre = serde_json::from_str(l).map_err(|e| e.to_string())?;
+    let mut s: Sobre = serde_json::from_str(l).map_err(|e| e.to_string())?;
     // v1.16: la lista de medios (≤ 200 con rutas y títulos) también puede pasar de 64 KiB
     if l.len() > MAX_LINEA && !(s.tipo == "resp" && (s.nombre == "artefacto.leer" || s.nombre == "medios.lista")) { return Err("línea > 64 KiB".into()); }
     validar(&s)?;
+    // v1.18: la página nueva llega a la webview ya normalizada (la misma forma que en `navegacion.lista`, sin el texto completo)
+    if s.tipo == "evento" && s.nombre == "navegacion.nueva" { s.datos = normalizar_nueva_nav(&s.datos)?; }
+    // v1.19: estado, pista y tarjeta de la escucha llegan normalizados (recortados, URLs http/https, sin campos de más)
+    if s.tipo == "evento" && s.nombre.starts_with("escucha.") { if let Some(d) = normalizar_evento_escucha(&s.nombre, &s.datos)? { s.datos = d; } }
     Ok(s)
 }
 
@@ -1301,7 +1316,11 @@ pub fn cmd_hola() -> String {
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
                                   "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*","ejecutor.*", "conversacion.*",
                                   // v1.16: galería y pantalla flotante
-                                  "medios.*","holo.*"]}}).to_string()
+                                  "medios.*","holo.*",
+                                  // v1.18: memoria de navegación
+                                  "navegacion.*",
+                                  // v1.19: escucha lo que suena (estado, pistas, tarjetas)
+                                  "escucha.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }
@@ -2716,7 +2735,7 @@ mod tests {
         assert_eq!(g.nodos.len(), 8);
         assert_eq!(g.aristas.len(), 8);
         assert_eq!(g.descartadas, 0);
-        for t in TIPOS_NODO.iter().filter(|t| !["tarea", "tema", "persona", "documento", "especialista"].contains(*t)) { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
+        for t in TIPOS_NODO.iter().filter(|t| !["tarea", "tema", "persona", "documento", "especialista", "pagina"].contains(*t)) { assert!(g.nodos.iter().any(|x| x.tipo == *t), "falta tipo {t}"); }
         // solo «yo», sin aristas
         let g = Grafo::desde(&json!({"nodos":[{"id":"yo","tipo":"yo","etiqueta":"Jeampier"}],"aristas":[],"actualizado":0})).unwrap();
         assert_eq!((g.nodos.len(), g.aristas.len()), (1, 0));

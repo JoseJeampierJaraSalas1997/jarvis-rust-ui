@@ -112,6 +112,20 @@ derecha del monitor principal (sobre el área de trabajo):
 - La isla no cambia (es efímera; el indicador persistente es el widget).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v115` (capturas `v115-isla-*`).
 
+## Escucha lo que yo escucho (v1.19)
+
+- **Isla**: mientras `escucha.estado` diga `escuchando`, el reposo es una píldora pequeña **«● Escuchando · Google Chrome»** (fase `escucha`,
+  punto verde fijo, borde violeta; sin timeline ni temporizadores). Es el indicador de que Jarvis oye lo que suena (también en llamadas), así
+  que se ve aunque `auto-mostrar` esté apagado. Prioridad: atención > reunión > escucha (en reunión la escucha va `pausada_reunion` y manda la
+  píldora de la reunión); un turno la tapa y vuelve al acabar; el atajo la oculta y la vuelve a mostrar. Clic → la app. Sin bus, se quita.
+- **Widget**: línea «● Escuchando lo que suena · Spotify» / «Escucha en pausa: reunión» bajo la de manos libres y un **interruptor con
+  auriculares** en la cabecera, junto a «–» (violeta encendido, `checked`; en la fila de abajo no cabe un cuarto botón cuando dice «Terminar
+  reunión») → `escucha.continua {activa}` con `id` `widget-escucha-N`. Al conectar pide `escucha.estado`: un
+  backend sin `escucha.*` responde `desconocido` y el botón no aparece. Si al encenderla el backend no puede (sin monitor de audio:
+  `motivo:"no_disponible"`), el aviso breve lleva su `mensaje`. Plegado, la burbuja lleva un aro violeta mientras escucha.
+- La extensión solo se suscribe a `escucha.estado` (ni tarjetas ni pistas llegan al shell). `escucha.ptt` (micrófono) no cambia.
+- Pruebas: `node --test tests/escucha.test.mjs` (con los fixtures de `../wt-escucha` si están). No probado en el shell anidado.
+
 ## Pantalla flotante de la app (v1.16)
 
 La app crea una segunda ventana, `holo` (título **`jarvis-holo`**): transparente, sin decoración, fuera de la barra de tareas. En X11

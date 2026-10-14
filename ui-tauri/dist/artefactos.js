@@ -268,8 +268,22 @@ export function iniciarArtefactos({cmd, errorLegible, agregar, logEl, log, prueb
       default: return 0;
     }
   }
+  /** v1.18: abre un artefacto por id desde otro sitio (el informe de un análisis en Tareas o en el núcleo). Si aún no se conoce, pide
+   *  `artefacto.listar` una vez. Devuelve true si lo abrió; false si Jarvis no lo tiene (el visor no se abre). */
+  async function ver(id) {
+    if (!id) return false;
+    if (!artefactos.has(id)) {
+      try { const r = await cmd('artefacto.listar'); ultimaLista = r.artefactos; for (const a of r.artefactos) artefactos.set(a.artefacto_id, {...artefactos.get(a.artefacto_id), ...a}); }
+      catch (e) { log && log(`artefacto ver ${id}: listar error ${String(e).split(':')[0]}`); return false; }
+    }
+    if (!artefactos.has(id)) { log && log(`artefacto ver ${id}: no está`); return false; }
+    await abrirVisor(id);
+    return true;
+  }
   return {
     evento(nombre, d) { if (nombre === 'artefacto.listo') crearTarjeta(d); },
+    ver,
+    visorAbierto: () => !visor.hidden,
     conexion() {},
     tarjeta: (id) => tarjetas.get(id) || null,
     abierto: () => !visor.hidden || !panel.hidden,

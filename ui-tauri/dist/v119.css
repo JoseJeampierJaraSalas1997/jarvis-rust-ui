@@ -1,0 +1,65 @@
+/* v1.19 — «Escucha lo que yo escucho»: interruptor «Escucha» de la cabecera (mismo patrón que «Manos libres») y tarjetas
+   `escucha.tarjeta` en la conversación. Las tareas `tipo:"escucha"` usan los estilos del análisis de v1.18 (.tbg-an, .an-barra). */
+:root{--esc:#B98CFF;--esc-on:#00E5B0}
+
+/* ---------- interruptor de la cabecera (copia de #manos, v115.css) ---------- */
+#escb{position:relative;display:inline-flex;align-items:center;gap:9px;height:34px;padding:0 14px 0 8px;border:1px solid var(--line);border-radius:999px;
+ background:var(--panel);color:var(--tx2);font:600 13px var(--ui);letter-spacing:.03em;cursor:pointer;white-space:nowrap;flex:none}
+#escb:hover{border-color:var(--esc);color:var(--tx)}
+#escb[aria-disabled=true]{opacity:.6;cursor:default}
+#escb .ml-sw{position:relative;width:34px;height:20px;border-radius:999px;background:rgba(159,195,207,.18);border:1px solid rgba(159,195,207,.35);flex:none;transition:background .2s,border-color .2s}
+#escb .ml-sw i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--tx2);transition:transform .2s,background .2s}
+#escb svg{width:16px;height:16px;flex:none}
+#escb .ml-est{font:500 11px var(--mono);letter-spacing:.04em;color:var(--tx2);padding-left:9px;border-left:1px solid var(--line)}
+#escb[data-e=on]{border-color:var(--esc);color:var(--tx);background:rgba(185,140,255,.12);box-shadow:0 0 14px rgba(185,140,255,.2)}
+#escb[data-e=on] .ml-sw{background:rgba(185,140,255,.45);border-color:var(--esc)}
+#escb[data-e=on] .ml-sw i,#escb[data-e=pausa] .ml-sw i{transform:translateX(14px);background:#F5EEFF}
+#escb[data-e=on] svg,#escb[data-e=on] .ml-est{color:var(--esc)}
+#escb[data-e=pausa]{border-color:var(--pause);color:var(--tx);background:rgba(240,160,140,.10)}
+#escb[data-e=pausa] .ml-sw{background:rgba(240,160,140,.35);border-color:var(--pause)}
+#escb[data-e=pausa] svg,#escb[data-e=pausa] .ml-est{color:var(--pause)}
+#escb[data-e=off] .ml-est{color:var(--err)}   /* apagada por un motivo (tope, sin monitor, fallo): se explica */
+/* punto que late mientras escucha: el indicador «Escuchando» que tiene que verse siempre (también en pantallas estrechas) */
+#escb .esc-punto{display:none;width:7px;height:7px;border-radius:50%;flex:none;background:var(--esc-on);box-shadow:0 0 8px var(--esc-on)}
+#escb[data-e=on] .esc-punto{display:inline-block;animation:esc-latido 1.8s ease-in-out infinite}
+#escb[data-e=pausa] .esc-punto{display:inline-block;background:var(--pause);box-shadow:none}
+@keyframes esc-latido{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+#escb.rm .esc-punto{animation:none!important}
+@media (max-width:1600px){#escb .ml-est,#escb svg{display:none}}
+
+/* ---------- tarjetas en la conversación: un grupo «Escuchando contigo» por racha ---------- */
+.esc-g{align-self:stretch;display:flex;flex-direction:column;gap:6px;padding:8px 10px 10px;border:1px solid rgba(185,140,255,.28);border-radius:10px;
+ background:linear-gradient(rgba(185,140,255,.06),transparent 70%);animation:entra .2s ease-out}
+.esc-g-h{display:flex;align-items:center;gap:7px;min-height:22px;font:600 10.5px var(--mono);letter-spacing:.2em;color:var(--esc)}
+.esc-g-h svg{width:13px;height:13px;flex:none}
+.esc-g-h .esc-mas{margin-left:auto;height:22px;padding:0 8px;font:500 11px var(--ui);letter-spacing:0}
+.esc-g-l{display:flex;flex-direction:column;gap:6px}
+.esc-t{display:grid;grid-template-columns:26px 1fr;gap:2px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.28)}
+.esc-ico{width:24px;height:24px;margin-top:1px;border-radius:7px;display:grid;place-items:center;color:var(--esc);background:rgba(185,140,255,.12);border:1px solid rgba(185,140,255,.35)}
+.esc-ico svg{width:14px;height:14px}
+.esc-t[data-tipo=cancion] .esc-ico{color:var(--esc-on);background:rgba(0,229,176,.1);border-color:rgba(0,229,176,.35)}
+.esc-t[data-tipo=recomendacion] .esc-ico{color:#FFD27A;background:rgba(255,210,122,.08);border-color:rgba(255,210,122,.35)}
+.esc-t[data-tipo=aviso]{border-color:rgba(232,184,74,.35)}
+.esc-t[data-tipo=aviso] .esc-ico{color:var(--err);background:rgba(232,184,74,.08);border-color:rgba(232,184,74,.35)}
+.esc-c{min-width:0;display:flex;flex-direction:column;gap:3px}
+.esc-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font:600 10px var(--mono);letter-spacing:.16em;color:#A48FCF}
+.esc-hora{font:500 11px var(--mono);letter-spacing:0;color:#6F8C99}
+.esc-voz{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid rgba(0,229,176,.35);border-radius:999px;font:500 10.5px var(--ui);letter-spacing:.02em;color:var(--esc-on)}
+.esc-voz svg{width:11px;height:11px}
+.esc-tit{font-size:14px;color:#fff;line-height:1.35;overflow-wrap:anywhere}
+.esc-txt{margin:0;font-size:13px;line-height:1.45;color:#C3DCE5;white-space:pre-wrap;overflow-wrap:anywhere}
+.esc-recs{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.esc-r{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid rgba(185,140,255,.2);border-radius:6px;background:rgba(185,140,255,.05)}
+.esc-r-c{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.esc-r-c b{font-size:13px;font-weight:600;color:var(--tx);overflow-wrap:anywhere}
+.esc-r-c small{font-size:12px;line-height:1.35;color:var(--tx2)}
+.esc-r .mini,.esc-acc .mini{flex:none;height:24px}
+.esc-fu{margin:2px 0 0;font-size:11.5px;color:#6F8C99}
+.esc-fu span{font-family:var(--mono);font-size:11px;color:var(--nav,#4FC8FF)}
+.esc-acc{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
+.esc-t .hecho{border-color:var(--esc-on);color:var(--esc-on)}
+.esc-msg{margin:0;font-size:12px;color:var(--tx2)}
+.esc-msg:empty{display:none}
+.esc-msg[data-e=ok]{color:var(--esc-on)}
+.esc-msg[data-e=err]{color:var(--err)}
+@media (prefers-reduced-motion:reduce){#escb[data-e=on] .esc-punto,.esc-g{animation:none}#escb .ml-sw,#escb .ml-sw i{transition:none}}
