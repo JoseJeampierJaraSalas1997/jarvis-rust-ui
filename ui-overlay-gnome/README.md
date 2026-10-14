@@ -104,6 +104,13 @@ derecha del monitor principal (sobre el área de trabajo):
   backend la dio por caducada) o al caducar: `caduca_ts` si el backend lo manda; si no, 5 min desde que llega (`CADUCA_EJECUTOR_S`), también
   si la atención llega antes que la solicitud. La isla no aprueba nada: hay que ir a la tarjeta de la app. `hola` suscribe solo
   `ejecutor.solicitud` (ni la salida de los procesos ni las acciones libres llegan a la extensión). Prueba: `node --test tests/isla.test.mjs`.
+## Manos libres permanente (v1.15)
+
+- **Widget**: bajo la fecha, una línea discreta «● Te escucho siempre» (verde) o «● En pausa: reunión» (coral) según
+  `conversacion.continua.estado {activo, preferido, motivo?}`; apagado, nada. El widget lo pide al conectar (`conversacion.continua.estado`;
+  un backend sin el comando responde error: se ignora) y la extensión se suscribe a `conversacion.*`. Sin temporizadores nuevos.
+- La isla no cambia (es efímera; el indicador persistente es el widget).
+- Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v115` (capturas `v115-isla-*`).
 
 ## Diseño técnico
 

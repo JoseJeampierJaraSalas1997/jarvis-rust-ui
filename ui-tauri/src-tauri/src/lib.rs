@@ -26,11 +26,14 @@ pub use v113::*;
 /// v1.14: ejecutar — abrir apps, comandos y levantar proyectos (contrato app-v1 §v1.14).
 pub mod v114;
 pub use v114::*;
+/// v1.15: centro del grafo funcional (detalle de nodo) y manos libres permanente (contrato app-v1 §v1.15).
+pub mod v115;
+pub use v115::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
 /// `turno.inicio.activacion` conocidas (esquema bus-v1); `flujo` = turno que abre un flujo de trabajo (sin transcripción).
-pub const ACTIVACIONES: &[&str] = &["ptt", "oneshot", "vad", "wake", "texto", "palabra", "flujo"];
+pub const ACTIVACIONES: &[&str] = &["ptt", "oneshot", "vad", "wake", "texto", "palabra", "flujo", "narracion"];   // v1.15: narración de un nodo
 pub const ESTADOS_F1: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "error"];
 pub const MAX_LINEA: usize = 64 * 1024;
 /// oracion_id de las frases de sistema (saludos, «Un momento…»), turno_id "sistema-N".
@@ -178,6 +181,10 @@ pub fn validar(s: &Sobre) -> Result<(), String> {
             n if n.starts_with("tarea.") => { TareaEv::validar(n, &s.datos)?; }
             // v1.14 — ejecutor (solicitud peligrosa, procesos, salida y acciones libres)
             n if n.starts_with("ejecutor.") => { EjecutorEv::validar(n, &s.datos)?; }
+            // v1.15 — narración de un nodo y estado del modo de conversación continua
+            "memoria.nodo.narracion" => { validar_narracion(&s.datos)?; }
+            "conversacion.continua.estado" => { normalizar_continua(&s.datos, "conversacion.continua.estado")?; }
+            "conversacion.continua.interrupcion" => { validar_interrupcion(&s.datos)?; }
             _ => {}
         }
     }
@@ -1282,7 +1289,7 @@ pub fn cmd_hola() -> String {
     json!({"v":1,"tipo":"cmd","nombre":"hola","id":ID_HOLA,
            "datos":{"cliente":"jarvis-ui","version":env!("CARGO_PKG_VERSION"),"v_soportadas":[1],
                     "suscribir":["estado.*","tts.*","turno.*","enrolamiento.*","memoria.*","delegacion.*","archivos.*","reunion.*",
-                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*","ejecutor.*"]}}).to_string()
+                                  "artefacto.*","atencion.*","sistema.*","estudio.*","flujo.*","palabra.*","tarea.*","ejecutor.*", "conversacion.*"]}}).to_string()
 }
 
 pub fn cmd(nombre: &str, id: &str) -> String { cmd_datos(nombre, id, json!({})) }

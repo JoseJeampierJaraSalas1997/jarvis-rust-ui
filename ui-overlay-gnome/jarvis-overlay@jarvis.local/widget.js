@@ -7,6 +7,8 @@
 // v1.13: si la tarea es de un especialista (o de una mesa), la fila dice quién trabaja con un punto de su color: «Investigador ·
 // precios de paneles… · web · 01:12» / «Mesa: habla Marketing (2/3) · 03:40». Nombres y colores salen de `equipo.listar` (al conectar);
 // sin catálogo, el id legible («Ing seguridad»).
+// v1.15: manos libres permanente (`conversacion.continua.estado {activo, preferido, motivo?}`, pedido al conectar y por evento): línea
+// discreta bajo el estado «● Te escucho siempre» o «En pausa: reunión» (preferido sin activo); apagado, nada.
 // Privacidad: los textos del usuario solo se guardan para pintarlos; nada de aquí escribe en el log.
 import {ModeloIsla, interpretar, mmss} from './isla.js';
 
@@ -103,8 +105,27 @@ export function interpretarWidget(obj) {
     case 'tarea.fin':
         if (typeof d.tarea_id !== 'string' || !d.tarea_id) return null;
         return {tipo: 'tarea-fin', id: d.tarea_id.slice(0, 100), resultado: RES_TAREA[d.resultado] ? d.resultado : 'error'};
+    // v1.15 — manos libres permanente
+    case 'conversacion.continua.estado':
+        return continuaDe(d);
     }
     return null;
+}
+
+// v1.15 — manos libres permanente
+const PAUSAS_CONTINUA = {reunion: 'En pausa: reunión', palabra: 'En pausa: grabando la palabra', enrolamiento: 'En pausa: grabando tu voz',
+    sin_perfil: 'En pausa: falta tu perfil de voz', no_disponible: 'En pausa: no disponible'};
+/** `{activo, preferido?, motivo?}` → {tipo:'continua', activo, preferido, motivo} (o null si no trae `activo` bool). */
+export function continuaDe(d) {
+    if (!d || typeof d.activo !== 'boolean') return null;
+    const motivo = typeof d.motivo === 'string' && d.motivo.length <= 40 ? d.motivo : null;
+    const preferido = typeof d.preferido === 'boolean' ? d.preferido : (d.activo || !!PAUSAS_CONTINUA[motivo]);
+    return {tipo: 'continua', activo: d.activo, preferido, motivo};
+}
+/** Texto de la línea del widget: «Te escucho siempre», «En pausa: reunión» o '' (apagado / desconocido). */
+export function textoContinua(c) {
+    if (!c || !c.preferido) return '';
+    return c.activo ? 'Te escucho siempre' : (PAUSAS_CONTINUA[c.motivo] ?? 'Manos libres en pausa');
 }
 
 // v1.13 — equipo de especialistas: ids válidos (como el esquema: sin rutas ni mayúsculas) y colores #rrggbb
@@ -172,7 +193,8 @@ const AVISOS = {
     'reunion.iniciar': {ocupado: 'Ya hay una reunión en curso'},
     'reunion.terminar': {invalido: 'No hay ninguna reunión activa'},
 };
-const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas', 'equipo.listar': 'equipo'};
+const CORTO = {'escucha.ptt': 'ptt', 'reunion.iniciar': 'reunion', 'reunion.terminar': 'reunion', 'tarea.listar': 'tareas', 'equipo.listar': 'equipo',
+    'conversacion.continua.estado': 'continua'};
 
 export class ModeloWidget {
     /** @param {ModeloIsla} [isla] el modelo de la isla (compartido en la extensión). Sin él crea uno propio y le aplica los eventos. */
@@ -188,6 +210,7 @@ export class ModeloWidget {
         this.tareaFin = null;      // v1.12: {texto, ok, hasta}
         this.equipo = new Map();   // v1.13: id → {nombre, color}
         this.aviso = null;         // {texto, hasta}
+        this.continua = null;      // v1.15: {activo, preferido, motivo}
         this._cmd = new Map();     // id → nombre del comando enviado
         this._n = 0;
     }
@@ -239,6 +262,9 @@ export class ModeloWidget {
     comandoTareas() { return this.comando('tarea.listar'); }
     /** v1.13: pide el catálogo del equipo al conectar (nombres y colores para la fila de la tarea). */
     comandoEquipo() { return this.comando('equipo.listar'); }
+    /** v1.15: pide el estado de manos libres al conectar (un backend sin el comando responde error: se ignora). */
+    comandoContinua() { return this.comando('conversacion.continua.estado'); }
+    get textoContinua() { return textoContinua(this.continua); }
     textoReunion(ahoraS) { return this.reunion ? `Reunión ${mmss(this.isla.segundosReunion(ahoraS))}` : ''; }
 
     /** Comando para el bus con `id` único (widget-ptt-N, widget-reunion-N). */
@@ -311,9 +337,10 @@ export class ModeloWidget {
             const nombre = this._cmd.get(x.ref);
             if (!nombre) return false;
             this._cmd.delete(x.ref);
-            if (!x.ok) return nombre === 'tarea.listar' || nombre === 'equipo.listar' ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
+            if (!x.ok) return ['tarea.listar', 'equipo.listar', 'conversacion.continua.estado'].includes(nombre) ? false : this.avisar(AVISOS[nombre]?.[x.codigo] ?? 'No se pudo completar', ahoraMs);
             if (nombre === 'tarea.listar') return this._listado(x.datos, ahoraMs);
             if (nombre === 'equipo.listar') return this._equipo(x.datos);
+            if (nombre === 'conversacion.continua.estado') return this._continua(continuaDe(x.datos));
             if (nombre === 'escucha.ptt') { const g = x.datos.grabando === true; const c = g !== this.grabando; this.grabando = g; return c; }
             return false;
         }
@@ -374,6 +401,8 @@ export class ModeloWidget {
             }
             return true;
         }
+        case 'continua':
+            return this._continua(x);
         case 'tarea-fin': {
             const t = this.tareas.get(x.id);
             (this._terminadas ??= new Set()).add(x.id);
@@ -442,8 +471,15 @@ export class ModeloWidget {
     }
 
     /** El bus cayó: sin backend no hay turno, grabación, flujos ni estudio en curso que mostrar. */
+    /** v1.15: aplica el estado de manos libres; true si cambió lo que se ve. */
+    _continua(c) {
+        if (!c) return false;
+        const antes = this.textoContinua;
+        this.continua = {activo: c.activo, preferido: c.preferido, motivo: c.motivo};
+        return antes !== this.textoContinua;
+    }
     desconectado() {
-        this.estado = 'desconectado'; this.grabando = false;
+        this.estado = 'desconectado'; this.grabando = false; this.continua = null;
         this.flujos.clear(); this.estudio = null; this._cmd.clear();
         this.tareas.clear(); this.tareaFin = null;   // v1.12: al reconectar se vuelven a pedir con tarea.listar
         if (this._propia) { this.isla.atencion.clear(); this.isla.caducas.clear(); this.isla.reunion = null; }

@@ -612,17 +612,34 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 .rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
 .rf-sub{margin:0}
 @media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
-</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"></head><body>
+</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
 <div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
 <div id="gley" hidden aria-hidden="true"></div>
 <div id="gtip" role="tooltip" hidden></div>
 <p id="gres" class="sr" role="status" aria-live="polite"></p>
+<section id="ncentro" role="dialog" aria-modal="false" aria-labelledby="nc-t" data-voz="nada" hidden>
+ <div class="nc-h">
+  <div class="nc-k"><span id="nc-tipo" class="nc-tipo"></span><button type="button" id="nc-x" class="x" aria-label="Cerrar el detalle (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+  <h2 id="nc-t" tabindex="-1"></h2>
+  <p id="nc-sub" hidden></p>
+  <div id="nc-acc" class="nc-acc" role="group" aria-label="Acciones sobre este nodo"></div>
+  <div id="nc-voz" class="nc-voz" role="status" aria-live="polite" hidden><span class="nc-onda" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b id="nc-voz-e"></b><p id="nc-voz-t" hidden></p></div>
+  <p id="nc-estado" class="nc-estado" role="status" aria-live="polite" hidden></p>
+ </div>
+ <div id="nc-c" class="nc-c" tabindex="0" aria-label="Contenido del detalle (desplázate con las flechas)"></div>
+</section>
+<section id="ml-aviso" role="dialog" aria-modal="true" aria-labelledby="ml-aviso-t" aria-describedby="ml-aviso-p" hidden>
+ <h2 id="ml-aviso-t"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>MANOS LIBRES ACTIVO</h2>
+ <p id="ml-aviso-p">Te escucharé siempre y solo responderé a tu voz cuando me hables a mí. En reuniones me pauso solo. Di «Jarvis, silencio» para apagarlo.</p>
+ <div class="acc"><button type="button" id="ml-apagar" class="btn sec">Apagar</button><button type="button" id="ml-ok" class="btn prim">Entendido</button></div>
+</section>
 <header id="hdr">
  <div class="marca"><svg viewBox="0 0 90 90" aria-hidden="true"><circle cx="45" cy="45" r="38" fill="none" stroke="#00D4FF" stroke-width="5"/><circle cx="45" cy="45" r="11" fill="#00E5B0"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(-25 45 45)"/><ellipse cx="45" cy="45" rx="38" ry="12" fill="none" stroke="#0088FF" stroke-width="4" transform="rotate(35 45 45)"/></svg><span>JARVIS</span></div>
  <div id="estado" class="chip" role="status" aria-label="Estado de Jarvis"></div>
  <div id="conn" class="chip" role="status"><i></i><span>Conectando…</span></div>
+ <button type="button" id="manos" role="switch" aria-checked="false" aria-disabled="true" data-e="na"><span class="ml-sw" aria-hidden="true"><i></i></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="1.8" width="5" height="8" rx="2.5"/><path d="M3 7.8a5 5 0 0010 0M8 12.8v1.8"/></svg><span class="ml-l">Manos libres</span><span class="ml-est" hidden></span></button>
  <button type="button" id="voz" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pvoz"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 8h1.5M5 5v6M8 2.5v11M11 5v6M14 8h-1"/></svg><span>Mi voz</span><span class="sep" aria-hidden="true"></span><i aria-hidden="true"></i><span class="vest">—</span></button>
  <button type="button" id="des" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pdes" title="Delegaciones de desarrollo a Claude Code"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11"/></svg><span>Desarrollo</span><span class="dest" hidden></span></button>
  <button type="button" id="reu" class="chip" data-e="no" aria-haspopup="dialog" aria-expanded="false" aria-controls="rn-pop"><span class="rn-punto" aria-hidden="true"></span><span>Reunión</span><span class="rn-bt" hidden></span></button>
@@ -674,7 +691,7 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 </section>
 <div id="sinbus" role="alert" hidden><span class="giro" aria-hidden="true"></span><span>Jarvis no está en ejecución</span><small>reintentando…</small></div>
 <main id="panel" aria-label="Conversación con Jarvis">
- <div class="phead"><span>CONVERSACIÓN</span><span id="pmodo"></span></div>
+ <div class="phead"><span>CONVERSACIÓN</span><div id="mlind" role="status" aria-live="polite" data-e="off" hidden><span class="ml-anillo" aria-hidden="true"><i></i></span><span class="ml-t"></span></div><span id="pmodo"></span></div>
  <div id="log" role="log" aria-live="polite" aria-relevant="additions text">
   <div id="vacio" class="vacio"><b>A SU SERVICIO</b>Escribe un mensaje o pulsa el micrófono para hablar con Jarvis.</div>
  </div>

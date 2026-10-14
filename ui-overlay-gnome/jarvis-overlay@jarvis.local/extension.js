@@ -531,6 +531,8 @@ export default class JarvisOverlay extends Extension {
                     'tarea.*',
                     // v1.14: comando peligroso del ejecutor (caducidad de la píldora de aprobación)
                     'ejecutor.solicitud']}}) + '\n';
+                    // v1.15: manos libres permanente (línea «Te escucho siempre» del widget)
+                    'conversacion.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});
