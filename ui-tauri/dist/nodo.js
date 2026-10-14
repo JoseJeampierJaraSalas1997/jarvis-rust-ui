@@ -107,7 +107,7 @@ const hora = (ts) => (typeof ts === 'number' && ts > 0 ? new Date(ts * 1000).toL
  * @param o.decir      (texto) → se lo pide a Jarvis como si se escribiera
  * @param o.limDer     () → px del borde izquierdo del panel de conversación
  */
-export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, decir, limDer, rm, log, prueba}) {
+export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, decir, limDer, rm, log, prueba, tiraMedios}) {
   const $ = (id) => document.getElementById(id);
   const el = $('ncentro'), cont = $('nc-c'), accs = $('nc-acc'), voz = $('nc-voz'), estadoEl = $('nc-estado');
   let abierto = false, m = null, token = 0, soportado = null, narrable = true, focoAntes = null, tSalir = 0, rect = null;
@@ -252,6 +252,9 @@ export function iniciarNodo({escena, grafo, cmd, errorLegible, txt, autoAltura, 
         li.appendChild(c); ul.appendChild(li);
       }
       s.appendChild(ul);
+    } else if (b.tipo === 'medios') {   // v1.16: tira de miniaturas (medios.js); clic → la galería ampliada en ese medio
+      s.appendChild(h('h3', 'nc-sec', b.medio_ids.length === 1 ? 'MEDIO' : `MEDIOS · ${b.medio_ids.length}`));
+      if (tiraMedios) tiraMedios(s, b.medio_ids); else s.appendChild(h('p', 'nc-vacio', 'Galería no disponible.'));
     } else if (b.tipo === 'commits') {
       s.appendChild(h('h3', 'nc-sec', `COMMITS · ${b.items.length}`));
       const ul = h('ul', 'nc-commits');

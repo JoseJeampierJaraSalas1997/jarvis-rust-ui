@@ -260,10 +260,51 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
 «Jarvis no está en ejecución», controles deshabilitados y reconexión automática (250 ms → 5 s).
 
+**v1.16 — galería multimedia holográfica y pantalla flotante** (§v1.16; `dist/medios.js`, `dist/galeria3d.js`, `dist/mediosutil.js`,
+`dist/v116.css`, `dist/holoctl.js`, ventana `dist/holo.html|holo.js|holo.css`; Rust `src-tauri/src/v116.rs` y `holo.rs`):
+- **Medios** (botón de la cabecera): capa sobre la escena (la conversación sigue a la derecha) con un **carrusel 3D en arco** (Three.js):
+  tarjetas flotantes con la miniatura como textura, esquinas redondeadas, borde y halo cian, líneas de escaneo, polvo y anillos HUD, leve
+  parallax con el ratón y flotación (30 fps en reposo; con «reducir movimiento» no flota ni anima). Clic en la del centro (o Intro) →
+  **visor a pantalla**: imagen original, **video con controles** (Range: se puede adelantar), web como tarjeta (la app no navega: «Copiar
+  enlace»), «Pantalla completa» (F). Filtros: tipo (chips con recuento), fecha (hoy, ayer, 7 y 30 días), origen y búsqueda (sin tildes, por
+  título, nombre, dominio y origen). Teclado: ← → (RePág/AvPág, Inicio/Fin), Intro, «/» busca, Esc cierra (visor → galería). Sin WebGL: rejilla.
+- `medios.mostrar {medio_ids, disposicion, titulo?}` (voz: «enséñame la captura de ayer») → la misma capa solo con esos medios («Jarvis te
+  muestra 1 medio · de ayer» + «Ver todos»); `disposicion:"uno"` abre el visor directo. `medios.ocultar` la cierra. `medios.nuevo` refresca.
+- Backend sin v1.16 (`desconocido`): aviso amable en la sección («Galería aún no disponible…»).
+- Reutilizable: `pintarTiraMedios({contenedor, medio_ids, cmd, abrirGaleria})` (export de `medios.js`) o `medios.tira(contenedor, ids)`: tira
+  de miniaturas para el bloque `{"tipo":"medios","medio_ids":[…]}` de `memoria.nodo` (v1.15); clic → galería ampliada en ese medio.
+- **Protocolo `jarvis-medio://`** (`holo::protocolo` + `v116::responder_medio`): la webview nunca carga rutas. Solo se sirve
+  `jarvis-medio://localhost/<id>/miniatura` = `<medios>/miniaturas/<id>.webp` (id `^m-[0-9a-f]{16}$`, sin seguir enlaces: ni el archivo ni
+  la carpeta, `O_NOFOLLOW`) y `jarvis-medio://localhost/<id>` = la `ruta_local` que devolvió `medios.obtener` para ESE id (mapa en memoria,
+  ≤ 4000), revalidada (absoluta, sin `..`, archivo regular, extensión de imagen/video sin SVG, fuera de `.ssh`/`.gnupg`/llaveros/`.hermes`/
+  perfiles de navegador…, dentro de `~`, la carpeta de medios, `/tmp`, `/media`, `/mnt`). Todo lo demás: 404. Con `Range` (206/416) y CORS
+  (`Access-Control-Allow-Origin: *`; el esquema se registra como CORS en WebKit para poder usar las miniaturas como texturas WebGL).
+  Carpeta de medios: `$JARVIS_MEDIOS_DIR` o `~/.local/share/jarvis/medios`. **Video**: WebKitGTK reproduce con GStreamer (`webkitwebsrc`),
+  que no carga medios de un esquema propio ni de un `blob:` de la página (FormatError / MEDIA_ERR_SRC_NOT_SUPPORTED, visto con `GST_DEBUG`);
+  por eso el puente sirve los videos registrados por `http://127.0.0.1:<puerto>/<secreto 128 bits>/<id>` (`medio_video_url`, solo
+  loopback, solo GET/HEAD, mismo mapa y misma validación, con Range). Imágenes y miniaturas siguen por `jarvis-medio://`. La CSP de la app es `null` (no hace falta añadir `jarvis-medio:`;
+  si algún día se pone, `img-src`/`media-src` deben incluirlo).
+- **Pantalla flotante** (ventana `holo`, creada en tiempo de ejecución): transparente, sin decoración, fuera de la barra de tareas, siempre
+  encima, en todos los escritorios, sin robar el foco, título `jarvis-holo`. Muestra la respuesta en curso (lo que dijiste, el texto oración a
+  oración y al final en markdown seguro, con la **onda de voz** de `tts.envelope`), medios (`medios.mostrar` / `contenido.tipo:"medios"`;
+  clic → galería), resultados de búsqueda, el proceso levantado de v1.14 (`ejecutor.proceso`: nombre, estado, URL) y las confirmaciones
+  pendientes (`atencion.requerida`, `ejecutor.solicitud`) con «Revisar en Jarvis ›» (trae la app y resalta la tarjeta). Modos «completo»
+  (redimensionable desde la esquina) y «mini» (orbe animado; clic → completo). Se arrastra por la cabecera o el orbe; Esc / × la ocultan;
+  AUTO = `holo.auto`. **Se atenúa a los 20 s** sin actividad; atenuada en modo orbe deja **pasar los clics** (input region vacía).
+  Modo, tamaño y (en X11) posición en `$XDG_CONFIG_HOME/jarvis-ui/holo.json`; en Wayland la posición la recuerda la extensión.
+- Control (`holoctl.js`): botón «Pantalla» (→ `holo.mostrar` / `holo.ocultar` al backend, que responde `{visible, modo, auto, motivo}`; sin
+  backend v1.16 se hace en local); evento `holo.estado {visible, modo, auto, motivo?, contenido?}` (voz: «ponte en pantalla» / «quita la
+  pantalla»); `holo.auto.set {activo}`; con `conversacion.continua.estado {activo:true}` (v1.15) + `auto`, **aparece sola** al responder
+  (salvo que la cierres en ese turno) y se oculta al apagar el modo continuo si salió sola. Vías nuevas: `mostrar_medios` («Medios»),
+  `holo_mostrar` / `holo_ocultar` («Pantalla» / «Quitar pantalla»).
+- Límites en GNOME Wayland: ver `ui-overlay-gnome/README.md` § v1.16 (siempre encima, stick y posición los pone la extensión; sin ella la
+  ventana es una normal más).
+
 ## Variables
 | Variable | Efecto |
 |---|---|
 | `JARVIS_BUS_SOCK` | Ruta del socket (por defecto `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock`, sin fallback a /tmp) |
+| `JARVIS_MEDIOS_DIR` | v1.16: carpeta de medios del backend (miniaturas que sirve `jarvis-medio://`); por defecto `~/.local/share/jarvis/medios` |
 | `JARVIS_UI_SIM` | `1` conversación simulada · `ciclo` turnos en bucle (medir, `medir.sh`) · `modulos` simulador de módulos |
 | `JARVIS_UI_DEBUG=1` | HUD de fps/latencia y logs `FPS`/`LATENCIA`/`UI turno …` en stderr (textos solo con `JARVIS_DEBUG_TEXT=1`) |
 | `JARVIS_UI_QS` | Abre otra página/consulta (p. ej. `/prototipo-ab.html` = prototipo visual con teclas 1–0) |
@@ -434,5 +475,12 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   marcado, motivos, marcadores, frases, validación, ids, forma canónica y progreso de los pasos. Capturas:
   `GUION=capturas_v110.py tests/capturas-anidadas.sh DIR v110` (mismo GNOME headless aislado; autotest `!est:carpetas|marcar:i|todas|ninguna|
   abrirexcl|ver|bloqueada` y `!flu:…`, ver la tabla de variables).
+- v1.16 en `cargo test` (`v116::tests`): ids y fechas ISO, rutas servibles/sensibles/enlaces, protocolo (miniatura sí, enlazada no; original
+  solo tras `medios.obtener`; Range 206/416; URLs inventadas 404), lista/obtener normalizados, lo que sale, eventos y **todos los fixtures
+  reales** de wt-media (`JARVIS_FIXTURES_V116` para otra ruta: válidos aceptados; inválidos rechazados). `bus_falso.py --probar`
+  (`tests/bus_falso_v116.py`): medios sintéticos, filtros, obtener, voz → `medios.mostrar`, `holo.*`. `node tests/v116.test.mjs`: filtros,
+  fechas, arco, teclado, aparición automática, atenuado/clic a través, onda, procesos. Capturas: `GUION=capturas_v116.py
+  tests/capturas-anidadas.sh DIR v116` (galería, visor, video, filtros, voz, ventana holo completa/orbe/atenuada/oculta, siempre encima
+  comprobado con Shell.Eval en mutter; segunda pasada sin backend v1.16).
 - `node tests/reunion.test.mjs`: tipos y prioridades de consejo, cronómetro, marcas de tiempo, aviso de fuentes, resumen del acta y
   orden/duplicados de consejos. `node tests/md.test.mjs` cubre también las listas de tareas.

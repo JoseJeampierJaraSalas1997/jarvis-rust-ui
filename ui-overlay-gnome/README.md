@@ -112,9 +112,38 @@ derecha del monitor principal (sobre el área de trabajo):
 - La isla no cambia (es efímera; el indicador persistente es el widget).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v115` (capturas `v115-isla-*`).
 
+## Pantalla flotante de la app (v1.16)
+
+La app crea una segunda ventana, `holo` (título **`jarvis-holo`**): transparente, sin decoración, fuera de la barra de tareas. En X11
+Tauri la pone siempre encima y en todos los escritorios; **en GNOME Wayland no**: xdg-shell no tiene «siempre encima» ni «en todos los
+escritorios», mutter ignora el `always_on_top` de GTK y una app no puede saber ni elegir dónde queda su ventana. Lo hace la extensión
+(`holo.js` + `_iniciarHolo` en `extension.js`):
+- reconoce la ventana por **título** `jarvis-holo` (o `wm_class`/instancia, si algún día se pone por ventana: hoy Tauri comparte el
+  `app_id` `ui-tauri` de la principal), en `window-created` y, como el título puede llegar tarde, en `notify::title` y `shown`;
+- llama a **`make_above()`** y **`stick()`** (y de nuevo cada vez que la ventana se vuelve a mostrar: ocultarla la desmapea y mutter crea otra
+  MetaWindow);
+- **recuerda la posición** (`position-changed` → `~/.config/jarvis-ui/holo-pos.json`, 0,6 s después de soltarla) y la restaura con
+  `move_frame` al volver a aparecer (la primera vez se intenta abajo a la derecha del área de trabajo, pero en el shell anidado mutter
+  la coloca él mismo al mapearla: la primera posición la decide mutter; desde ahí se respeta la que dejes);
+- la isla y el atajo «enfocar Jarvis» ignoran esa ventana (`_esJarvis` la excluye: no es «la app»).
+
+**No se instala sola**: copia `jarvis-overlay@jarvis.local` a `~/.local/share/gnome-shell/extensions/` y reinicia la sesión (Wayland).
+Sin la extensión la pantalla flotante funciona igual, pero es una ventana normal: queda debajo de la que tenga el foco y solo en su escritorio.
+
+**Clic a través (modo orbe atenuado)**: sí es posible en Wayland. La app llama a `set_ignore_cursor_events(true)`, que tao implementa con
+`gdk_window_input_shape_combine_region` (región de entrada de 1×1 px) → `wl_surface.set_input_region`, que mutter respeta: los clics pasan a
+la ventana de debajo. Se activa solo con la pantalla en modo orbe y atenuada (20 s sin actividad); cualquier actividad de Jarvis (turno,
+medios, proceso, confirmación) la despierta y vuelve a recibir clics. En modo completo atenuada sigue recibiendo el ratón (pasar por encima
+la devuelve a opaca). Límite: con el orbe atenuado no puedes hacerle clic (hay que esperar a que Jarvis hable, usar «ponte en pantalla» o el
+botón «Pantalla» de la app); la región es toda la ventana (no un círculo).
+
+Pruebas: `node --test tests/holo.test.mjs` (reconocimiento y posición). En el shell anidado (`ui-tauri/tests/capturas_v116.py`) se comprueba
+con `Shell.Eval` que mutter tiene la ventana `jarvis-holo` con `is_above()` y `is_on_all_workspaces()` a `true`.
+
 ## Diseño técnico
 
 - `isla.js`: lógica pura (normaliza los eventos bus-v1 y gestiona la máquina de fases). Se prueba con Node: `node --test tests/*.test.mjs`.
+- `holo.js` (v1.16): reconocer la ventana `jarvis-holo` y colocarla (lógica pura).
 - `widget.js` (v1.10): lógica pura del widget — eventos extra (`flujo.*`, `estudio.*`, `turno.respuesta`, `resp`/`error` de sus comandos),
   `ModeloWidget` (estado, último intercambio, flujos, estudio, comandos con `id` único, vencimientos; lee las aprobaciones y la reunión del
   `ModeloIsla` compartido), fecha/hora en español, recorte con elipsis, posición por defecto y ajuste al monitor. Test: `tests/widget.test.mjs`.

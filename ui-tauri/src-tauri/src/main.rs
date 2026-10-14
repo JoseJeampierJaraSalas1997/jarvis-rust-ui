@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 use ui_core::*;
+/// v1.16: ventana flotante `holo` y protocolo `jarvis-medio://`.
+mod holo;
 
 #[derive(Clone, serde::Serialize)]
 struct Evento { sobre: Sobre, t_recv_ns: u64, t_emit_ns: u64 }
@@ -82,10 +84,17 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "memoria.nodo" | "memoria.nodo.narrar" => validar_id_nodo(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
         "conversacion.continua.set" => validar_set_continua(&datos).map_err(|e| format!("invalido: {e}"))?,
         "conversacion.continua.estado" => json!({}),
+        // v1.16: galería (filtros validados; obtener solo el id) y pantalla flotante (contenido opcional)
+        "medios.lista" => validar_lista_medios(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "medios.obtener" => validar_obtener_medio(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "holo.mostrar" => validar_holo_mostrar(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "holo.ocultar" | "holo.estado" => json!({}),
+        "holo.auto.set" => validar_holo_auto(&datos).map_err(|e| format!("invalido: {e}"))?,
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let id_nodo = datos.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let medio_id = datos.get("medio_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
     // v1.10: todas las respuestas de flujos (y la del estudio por carpetas) validadas con la forma del backend real
     let n = |e: String| format!("invalido: {e}");
@@ -111,6 +120,20 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "tarea.listar" => return normalizar_listar_tareas(&r).map_err(n),
         "tarea.cancelar" => return normalizar_cancelar_tarea(&r).map_err(n),
         // v1.13: equipo de especialistas (los mal formados se descartan)
+        // v1.16: medios. La webview solo carga URLs jarvis-medio:// (holo.rs): la miniatura de la carpeta de medios y el original cuya
+        // ruta_local devolvió medios.obtener (validada y registrada aquí); si no pasa, `url: null` y el motivo.
+        "medios.lista" => {
+            let d = descartados_medios(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI medios.lista: {d} medios descartados"); }
+            return normalizar_lista_medios(&r).map_err(n);
+        }
+        "medios.obtener" => {
+            let o = normalizar_obtener_medio(&r, &medio_id, &mut mapa().lock().unwrap(), dir_medios().as_deref()).map_err(n)?;
+            if env_si("JARVIS_UI_DEBUG") { eprintln!("UI medios.obtener {medio_id} url={} motivo={}", !o["url"].is_null(), o.get("motivo").and_then(|m| m.as_str()).unwrap_or("-")); }
+            return Ok(o);
+        }
+        "holo.mostrar" | "holo.ocultar" | "holo.estado" => return estado_holo(&r, &nombre).map_err(n),
+        "holo.auto.set" => return validar_holo_auto(&r).map_err(n),
         "equipo.listar" => {
             let d = descartados_equipo(&r);
             if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI equipo.listar: {d} especialistas descartados"); }
@@ -293,13 +316,22 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(App { modo })
+        .manage(holo::EstadoHolo::new())
+        // v1.16: miniaturas de la carpeta de medios y originales registrados por medios.obtener (holo::protocolo)
+        .register_asynchronous_uri_scheme_protocol(ESQUEMA_MEDIO, |_ctx, req, responder| {
+            let uri = req.uri().to_string();
+            let rango = req.headers().get("range").and_then(|v| v.to_str().ok()).map(String::from);
+            std::thread::spawn(move || responder.respond(holo::protocolo(uri, rango)));
+        })
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("guardia-navegacion")
             .on_navigation(|_w, url| {
                 let ok = navegacion_permitida(url);
                 if !ok { eprintln!("UI navegación BLOQUEADA {}://{}", url.scheme(), url.host_str().unwrap_or("")); }
                 ok
             }).build())
-        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente, pedido_panel])
+        .invoke_handler(tauri::generate_handler![mono_ns_cmd, latencia, fps, qs, config, estado_conexion, enviar_cmd, log_ui, captura, traer_al_frente, pedido_panel,
+            holo::holo_abrir, holo::holo_ocultar, holo::holo_modo, holo::holo_clic_a_traves, holo::holo_estado, holo::holo_auto,
+            holo::holo_arrastrar, holo::medio_video_url, holo::holo_principal])
         .setup(|app| {
             let h = app.handle().clone();
             let enviar = move |s: Sobre, t: u64| { let _ = h.emit("bus", Evento { sobre: s, t_recv_ns: t, t_emit_ns: mono_ns() }); };
@@ -345,7 +377,7 @@ fn main() {
                         |l| eprintln!("[bus] {l}")));
                 }
             }
-            let _ = app.get_webview_window("main");
+            if let Some(w) = app.get_webview_window("main") { holo::permitir_cors(&w); }
             Ok(())
         })
         .run(tauri::generate_context!())

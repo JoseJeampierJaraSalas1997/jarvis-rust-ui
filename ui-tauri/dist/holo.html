@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>jarvis-holo</title>
+<link rel="stylesheet" href="holo.css"></head><body>
+<!-- v1.16 B — Pantalla flotante holográfica (ventana «holo», siempre encima). Ver holo.js. -->
+<div id="holo" data-modo="completo" data-estado="inactivo">
+ <section id="h-panel" aria-label="Pantalla flotante de Jarvis">
+  <header id="h-cab" title="Arrastra para mover">
+   <span class="h-orbe-mini" aria-hidden="true"></span>
+   <span class="h-marca">JARVIS</span>
+   <span id="h-est" class="h-est">En espera</span>
+   <button type="button" id="h-auto" class="h-b" aria-pressed="true" title="Aparecer sola con manos libres (holo.auto)">AUTO</button>
+   <button type="button" id="h-mini" class="h-b" aria-label="Modo orbe" title="Modo orbe"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+   <button type="button" id="h-x" class="h-b" aria-label="Ocultar la pantalla (Esc)" title="Ocultar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+  </header>
+  <div id="h-cuerpo">
+   <section id="h-resp" class="h-blq" aria-live="polite" hidden>
+    <p id="h-usu" class="h-usu" hidden></p>
+    <div id="h-txt" class="h-txt"></div>
+    <canvas id="h-onda" width="720" height="64" aria-hidden="true"></canvas>
+   </section>
+   <section id="h-med" class="h-blq" hidden><h3>MEDIOS <small id="h-med-n"></small></h3><div id="h-med-l" class="h-med-l"></div></section>
+   <section id="h-res" class="h-blq" hidden><h3 id="h-res-t">RESULTADOS</h3><div id="h-res-c" class="h-res-c"></div></section>
+   <section id="h-proc" class="h-blq" hidden><h3>PROCESO</h3><div id="h-proc-l"></div></section>
+   <div id="h-vacio" class="h-vacio"><span class="h-anillo" aria-hidden="true"></span><b>Jarvis en pantalla</b><span>Lo que respondas, veas o levantes aparecerá aquí.</span></div>
+  </div>
+  <button type="button" id="h-conf" class="h-conf" hidden><span class="h-conf-p" aria-hidden="true"></span><span id="h-conf-t"></span><span class="h-conf-ir">Revisar en Jarvis ›</span></button>
+  <span id="h-grip" class="h-grip" title="Arrastra para cambiar el tamaño" aria-hidden="true"></span>
+ </section>
+ <button type="button" id="h-orbe" aria-label="Jarvis (modo orbe): clic para ampliar"><canvas id="h-orbe-c" width="240" height="240"></canvas></button>
+</div>
+<script type="module" src="holo.js"></script>
+</body></html>

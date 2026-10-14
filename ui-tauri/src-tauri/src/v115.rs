@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 /// Tipos de bloque del detalle de un nodo.
-pub const TIPOS_BLOQUE: &[&str] = &["conversacion", "texto", "lista", "archivos", "commits"];
+pub const TIPOS_BLOQUE: &[&str] = &["conversacion", "texto", "lista", "archivos", "commits", "medios"];
 /// Roles de un turno de la conversación de una sesión.
 pub const ROLES_TURNO: &[&str] = &["usuario", "jarvis", "herramienta"];
 /// Acciones posibles sobre un nodo.
@@ -126,6 +126,15 @@ pub fn bloque(x: &Value) -> Option<Value> {
             }).take(MAX_COMMITS).collect();
             if items.is_empty() { return None; }
             Some(json!({"tipo": tipo, "items": items}))
+        }
+        // v1.16: medios vistos en la sesión (ids `m-<16 hex>`, sin repetir, ≤ 200); la app pinta la tira con medios.obtener
+        "medios" => {
+            let mut ids: Vec<Value> = vec![];
+            for i in x.get("medio_ids")?.as_array()?.iter().filter_map(Value::as_str).filter(|i| super::id_medio_ok(i)) {
+                if !ids.iter().any(|v| v == i) && ids.len() < super::MAX_MOSTRAR { ids.push(i.into()); }
+            }
+            if ids.is_empty() { return None; }
+            Some(json!({"tipo": tipo, "medio_ids": ids}))
         }
         _ => None,
     }

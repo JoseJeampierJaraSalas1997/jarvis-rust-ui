@@ -612,7 +612,7 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
 .rfin .dr-badge{color:var(--a2)}.rfin[data-r=err] .dr-badge{color:var(--err)}
 .rf-sub{margin:0}
 @media (prefers-reduced-motion: reduce){#reu[data-e=si] .rn-punto,.rn-rec{animation:none}}
-</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"></head><body>
+</style><link rel="stylesheet" href="v19.css"><link rel="stylesheet" href="v110.css"><link rel="stylesheet" href="v111.css"><link rel="stylesheet" href="v112.css"><link rel="stylesheet" href="v113.css"><link rel="stylesheet" href="v114.css"><link rel="stylesheet" href="v115.css"><link rel="stylesheet" href="v116.css"></head><body>
 <div id="escena"></div>
 <div id="gcapa" aria-hidden="true"></div>
 <div id="gvacio" hidden>Aún no sé mucho de ti — dime <b>“recuerda que…”</b></div>
@@ -644,6 +644,8 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
  <button type="button" id="des" class="chip" data-e="na" aria-haspopup="dialog" aria-expanded="false" aria-controls="pdes" title="Delegaciones de desarrollo a Claude Code"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4M9 2.5l-2 11"/></svg><span>Desarrollo</span><span class="dest" hidden></span></button>
  <button type="button" id="reu" class="chip" data-e="no" aria-haspopup="dialog" aria-expanded="false" aria-controls="rn-pop"><span class="rn-punto" aria-hidden="true"></span><span>Reunión</span><span class="rn-bt" hidden></span></button>
  <button type="button" id="arts" class="chip" aria-label="Artefactos" aria-haspopup="dialog" aria-expanded="false" aria-controls="parts" title="Páginas, documentos, tablas y diagramas que hizo Jarvis"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12M5 8.5h6M5 11h4" stroke-linecap="round"/></svg><span>Artefactos</span></button>
+ <button type="button" id="med" class="chip" aria-label="Medios" aria-haspopup="dialog" aria-expanded="false" aria-controls="pmed" title="Imágenes, capturas y videos que has visto con Jarvis"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3" width="10" height="7.5" rx="1.2"/><path d="M2.5 5.5v6.2c0 .7.5 1.3 1.3 1.3H11" stroke-linecap="round"/><path d="M5.2 9l2.2-2.4 1.6 1.6 1.3-1.2 1.6 2" stroke-linecap="round"/></svg><span class="med-l">Medios</span></button>
+ <button type="button" id="holob" class="chip" data-e="off" aria-pressed="false" aria-label="Pantalla flotante" title="Mostrar la pantalla flotante (siempre encima)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="9" height="6.6" rx="1"/><rect x="6.2" y="7" width="8" height="6" rx="1" fill="currentColor" fill-opacity=".18"/></svg><span class="holob-l">Pantalla</span></button>
  <button type="button" id="flu" class="chip" aria-label="Flujos" aria-haspopup="dialog" aria-expanded="false" aria-controls="pflu" title="Flujos de trabajo: rutinas con nombre que lanzas cuando quieres"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="3.5" cy="3.5" r="1.8"/><circle cx="12.5" cy="8" r="1.8"/><circle cx="3.5" cy="12.5" r="1.8"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7"/></svg><span>Flujos</span></button>
  <button type="button" id="flub" class="chip" data-e="curso" aria-controls="flujo" aria-expanded="true" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="3.5" cy="3.5" r="1.8"/><circle cx="12.5" cy="8" r="1.8"/><circle cx="3.5" cy="12.5" r="1.8"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7"/></svg><span>Flujo</span><span class="fbt"></span></button>
  <button type="button" id="estu" class="chip" data-e="curso" aria-controls="estudio" aria-expanded="true" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5a2.2 2.2 0 00-3.4 2.3A2.3 2.3 0 002 9a2.3 2.3 0 002.6 3.3A2 2 0 008 13V3.4A1.7 1.7 0 006 2.5zM10 2.5a2.2 2.2 0 013.4 2.3A2.3 2.3 0 0114 9a2.3 2.3 0 01-2.6 3.3A2 2 0 018 13"/></svg><span>Estudio</span><span class="ebt"></span></button>
@@ -874,6 +876,37 @@ body.en-reunion #gley,body.en-reunion #gvacio{display:none!important}
  <p id="fe-msg" role="status"></p>
 </section>
 <div id="vvelo" class="velo" hidden></div>
+<!-- v1.16: galería multimedia (carrusel 3D) y visor ampliado -->
+<section id="pmed" role="dialog" aria-modal="true" aria-labelledby="pmed-t" data-modo="todo" hidden>
+ <div class="med-h">
+  <span id="pmed-t">MEDIOS <small id="pmed-n"></small></span>
+  <div id="med-tipos" class="med-tipos" role="group" aria-label="Filtrar por tipo"></div>
+  <select id="med-fecha" aria-label="Filtrar por fecha"></select>
+  <select id="med-origen" aria-label="Filtrar por origen"></select>
+  <input id="med-q" type="search" placeholder="Buscar…  ( / )" aria-label="Buscar en los medios" autocomplete="off">
+  <button type="button" id="pmed-x" class="x" aria-label="Cerrar la galería (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+ </div>
+ <div id="med-banda" class="med-banda" hidden><span class="med-banda-p" aria-hidden="true"></span><span id="med-banda-t"></span><button type="button" id="med-todos" class="mini">Ver todos</button></div>
+ <div id="med-escena" class="med-escena"></div>
+ <div id="med-rejilla" class="med-rejilla" hidden></div>
+ <div id="med-vacio" class="med-vacio" role="status" hidden></div>
+ <div id="med-info" class="med-info" aria-live="polite">
+  <button type="button" id="med-ant" class="med-nav" aria-label="Anterior (←)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <div class="med-info-t"><b id="med-tit"></b><span id="med-sub"></span></div>
+  <span id="med-pos" class="med-pos"></span>
+  <button type="button" id="med-abrir" class="mini prim">Ampliar <kbd>Intro</kbd></button>
+  <button type="button" id="med-sig" class="med-nav" aria-label="Siguiente (→)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ </div>
+ <p class="med-ayuda"><kbd>←</kbd> <kbd>→</kbd> moverte · <kbd>Intro</kbd> ampliar · <kbd>/</kbd> buscar · <kbd>Esc</kbd> cerrar</p>
+</section>
+<section id="mvis" role="dialog" aria-modal="true" aria-labelledby="mvis-t" hidden>
+ <div class="mvis-h"><span id="mvis-t"></span><small id="mvis-sub"></small><span id="mvis-pos"></span>
+  <button type="button" id="mvis-full" class="mini" title="Pantalla completa (F)">Pantalla completa</button>
+  <button type="button" id="mvis-x" class="x" aria-label="Cerrar (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+ <button type="button" id="mvis-ant" class="mvis-nav" aria-label="Anterior (←)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ <div id="mvis-c" class="mvis-c"></div>
+ <button type="button" id="mvis-sig" class="mvis-nav" aria-label="Siguiente (→)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</section>
 <section id="pflu" role="dialog" aria-modal="true" aria-labelledby="pflu-t" hidden>
  <div class="phead"><span id="pflu-t">FLUJOS DE TRABAJO <small id="pflu-n"></small></span><button type="button" id="pflu-nuevo" class="mini prim"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Nuevo flujo</span></button><button type="button" id="pflu-act" class="mini">Actualizar</button><button type="button" id="pflu-x" class="x" aria-label="Cerrar (Esc)" title="Cerrar (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
  <div id="pflu-c" aria-live="polite"></div>

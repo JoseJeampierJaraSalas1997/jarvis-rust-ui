@@ -17,6 +17,8 @@
 // «▸ Abrí Spotify» de lo que hace libremente).
 // v1.15: centro del grafo funcional (nodo.js: clic en un nodo → la esfera se condensa en un panel con su detalle `memoria.nodo`,
 // «Escúchalo» con `memoria.nodo.narrar`) y manos libres permanente (manos.js: botón en la cabecera, `conversacion.continua.*`).
+// v1.16: galería multimedia holográfica (medios.js + galeria3d.js: sección «Medios», medios.mostrar/ocultar) y pantalla flotante
+// (holoctl.js controla la ventana «holo» —holo.html/holo.js—: botón «Pantalla», holo.*, modo continuo de v1.15 + holo.auto).
 import {iniciarEscena} from './escena.js';
 import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
@@ -36,6 +38,8 @@ import {iniciarEquipo} from './equipo.js';
 import {iniciarEjecutor} from './ejecutor.js';
 import {iniciarNodo, ACTIVACIONES_SIN_USUARIO} from './nodo.js';
 import {iniciarManos} from './manos.js';
+import {iniciarMedios} from './medios.js';
+import {iniciarHoloCtl} from './holoctl.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -226,6 +230,10 @@ const VIAS = {
   // v1.13: equipo de especialistas
   consultar_especialista: {etq: 'Especialista', ico: '<circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 14a5.2 5.2 0 0110.4 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'},
   mesa_especialistas: {etq: 'Mesa', ico: '<circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="2.4" r="1.3" fill="currentColor"/><circle cx="13.2" cy="10.6" r="1.3" fill="currentColor"/><circle cx="2.8" cy="10.6" r="1.3" fill="currentColor"/>'},
+  // v1.16: galería y pantalla flotante
+  mostrar_medios: {etq: 'Medios', ico: '<rect x="3.5" y="3" width="10" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 5.5v6.2c0 .7.5 1.3 1.3 1.3H11M5.2 9l2.2-2.4 1.6 1.6 1.3-1.2 1.6 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
+  holo_mostrar: {etq: 'Pantalla', ico: '<rect x="1.8" y="3.2" width="9" height="6.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6.2" y="7" width="8" height="6" rx="1" fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1.3"/>'},
+  holo_ocultar: {etq: 'Quitar pantalla', ico: '<rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 6l5 4M10.5 6l-5 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
   flujo_editar: {etq: 'Editar flujo', ico: '<circle cx="3.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 3.5h3.2a2 2 0 012 2v.7M5.3 12.5h3.2a2 2 0 002-2v-.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'},
 };
 // vías del esquema general bus-v1 (gramatica|chat|tool|aclarar), por si el backend las manda
@@ -460,7 +468,7 @@ function setConexion(c) {
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
     solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c);
-    ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); }
+    ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); medios.conexion(c); holo.conexion?.(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -531,12 +539,13 @@ async function autotest() {
   if (p === '!pedido') { pasos.shift(); await pedidoPanel(); return setTimeout(autotest, 600); }
   // v1.13: «!equ:<acción>[:arg]» (panel, cerrarpanel, cargado[:n], estado:id,est, preguntar:id, mesa, elegir:id, pedido:<t>, convocar,
   // escribir:<t>, ac[:n], tecla:<key>, caja:<t>, vaciar)
+  // v1.16: «!med:<acción>[:arg]» (galería, ver medios.js) y «!holo:<acción>[:arg]» (pantalla flotante, ver holoctl.js)
   // v1.14: «!eje:<acción>[:arg]» (solicitud, nsol:n, foco, ver, fondo, permitir, rechazar, intro, sintetico, copiar, caducada, plegada, panel,
   // cerrarpanel, procesos:n, url, estado:i,e, consola:i, lineas:n, subir, detener:i, abrir:i, accion:n)
   // v1.15: «!nodo:<acción>[:arg]» (abrir:<id>|tipo=<t>, cargado, accion:narrar|preguntar|abrir|continuar, rel[:i], scroll[:fin|px],
   // voz:<fase>, esc, fuera, cerrado); «!man:<acción>[:arg]» (clic, estado:na|off|on|pausa, aviso:0|1, ok, olvidar)
   for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
-    ['!nodo:', nodo], ['!man:', manos]]) {
+    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -586,6 +595,7 @@ const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado(
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
 // v1.15: panel del centro del grafo (detalle del nodo); el grafo le pasa los clics en los nodos
 nodo = iniciarNodo({escena, grafo: () => grafo, cmd, errorLegible: (e) => errorLegible(e), txt: $('txt'), autoAltura: () => autoAltura(), rm: RM, prueba: !!cfg.autotest,
+  tiraMedios: (contenedor, ids) => medios.tira(contenedor, ids),   // v1.16 (medios se crea más abajo; solo se usa al abrir un nodo)
   limDer: () => $('panel').getBoundingClientRect().left || innerWidth,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
   decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return false; } $('txt').value = t; autoAltura(); enviarTexto(); return true; }});
@@ -655,6 +665,11 @@ equipo = iniciarEquipo({cmd, errorLegible, txt: $('txt'), autoAltura, tituloTare
 // ---------- v1.14: ejecutor (comandos peligrosos con confirmación, procesos y acciones libres) ----------
 const ejecutor = iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl: log, txt: $('txt'), especialista: (id) => equipo?.info(id),
   log: logUi, prueba: !!cfg.autotest});
+// ---------- v1.16: galería multimedia y pantalla flotante ----------
+const medios = iniciarMedios({cmd, errorLegible, rm: RM, log: logUi, prueba: !!cfg.autotest,
+  alCambiar: (abierta) => { if (abierta && grafo.fijado()) grafo.soltar(); document.body.classList.toggle('medios-abierto', abierta); }});
+const holo = T ? iniciarHoloCtl({T, cmd, log: logUi, prueba: !!cfg.autotest, medios, atencion: (d) => atencion(d)})
+  : {evento() {}, conexion() {}, prueba: null};
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
 async function pedidoPanel() {
   if (!T) return;
@@ -683,6 +698,7 @@ function resaltar(el) {
   if (tareas.abierto()) tareas.cerrar();
   if (equipo.abierto()) equipo.cerrar(false);
   if (ejecutor.abierto()) ejecutor.cerrar();
+  if (medios.abierto()) medios.cerrar();   // v1.16
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
   log.style.scrollBehavior = RM ? 'auto' : 'smooth';
@@ -749,6 +765,7 @@ addEventListener('keydown', (e) => {
   if (equipo.abierto()) return;     // v1.13: el panel Equipo gestiona su teclado
   if (ejecutor.abierto()) return;   // v1.14: el panel Procesos gestiona su teclado
   if (manos.avisoAbierto()) return; // v1.15: el aviso de manos libres gestiona su teclado (Esc cierra)
+  if (medios.abierto()) return;     // v1.16: la galería y su visor gestionan su teclado (flechas, Intro, Esc)
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
     else if (e.key === 'Tab') {
@@ -793,6 +810,9 @@ if (T) {
     else if (n.startsWith('flujo.')) flujos.evento(n, d);
     else if (n.startsWith('tarea.')) tareas.evento(n, d);   // v1.12
     else if (n.startsWith('ejecutor.')) ejecutor.evento(n, d);   // v1.14
+    // v1.16: galería (medios.*) y pantalla flotante (holo.*, modo continuo de v1.15)
+    if (n.startsWith('medios.')) medios.evento(n, d);
+    if (n.startsWith('holo.') || n.startsWith('turno.') || n === 'conversacion.continua.estado' || n === 'medios.mostrar') holo.evento(n, d);
   });
   setConexion(await T.core.invoke('estado_conexion'));
   pedidoPanel();
@@ -802,7 +822,7 @@ $('txt').focus();
 if (cfg.captura && cfg.captura_ms) setTimeout(() => T.core.invoke('captura'), cfg.captura_ms);
 
 // ---------- depuración (JARVIS_UI_DEBUG=1): fps y latencia envolvente→píxel ----------
-let nf = 0, tf = performance.now();
+var nf = 0, tf = performance.now();   // var: el primer cuadro puede llegar antes de evaluar esta línea (await arriba)
 function frameDebug() {
   if (pulsos.length) { const a = monoAhora(); for (const tm of pulsos) lat.push((a - tm) / 1e6); pulsos = []; }
   if (lat.length >= 20) { T.core.invoke('latencia', {muestras: lat}); lat = []; }
