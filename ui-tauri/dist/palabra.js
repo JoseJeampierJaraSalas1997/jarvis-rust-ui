@@ -310,7 +310,7 @@ export function iniciarPalabra(opts) {
         // v1.11.1: modo «auto» (manos libres) | «ptt» (v1.11) | «espera» (aún no se sabe: esperando el primer `esperando`)
         modo: r.modo === 'ptt' ? 'ptt' : r.modo === 'auto' ? 'auto' : 'espera', hechasBk: null, actual: null, tHablar: 0, zonas: [], volVisto: false, pausado: false,
         repite: '', nota: '', cmdPausa: false};
-      if (ses.modo === 'auto') ses.fase = 'espera';
+      if (ses.modo === 'auto') { ses.fase = 'espera'; log('palabra: sesión manos libres (confirmada por el backend)'); }
       if (ses.modo === 'espera') {
         ses.fase = 'espera';
         clearTimeout(tFallback);
@@ -339,7 +339,7 @@ export function iniciarPalabra(opts) {
   function recolocarFoco() {
     if (!ses || !opts.abierto() || opts.vista() !== 'palabra') return;
     const a = document.activeElement, cont = ses.modo === 'ptt' ? $('pl-grabar') : $('pl-auto');
-    if (!a || a === document.body || !cont.contains(a) || a.offsetParent === null || (a === $('pl-salir') && !$('pl-pausa').disabled)) foco().focus();
+    if (!a || a === document.body || !cont.contains(a) || a.offsetParent === null || a.disabled) foco().focus();
   }
   const nOk = () => [...ses.hechas.values()].reduce((a, s) => a + s.size, 0);
   const pasoActual = () => ses.pasos.find((p) => ses.hechas.get(p.indice).size < p.repeticiones) || ses.pasos[ses.pasos.length - 1];
@@ -418,7 +418,9 @@ export function iniciarPalabra(opts) {
     pintarVol(ses.ultDb ?? null, ses.ultZ || 'silencio');
     // botones
     const pb = $('pl-pausa');
-    pb.disabled = ses.cmdPausa || !conectado || ses.modo !== 'auto' || fin;
+    // durante el comando NO se deshabilita: el botón tiene el foco y, deshabilitado, lo perdería (y Espacio dejaría de llegar)
+    pb.disabled = !conectado || ses.modo !== 'auto' || fin;
+    pb.setAttribute('aria-busy', String(!!ses.cmdPausa));
     $('pl-pausa-l').textContent = ses.pausado ? 'Reanudar' : 'Pausar';
     pb.setAttribute('aria-pressed', String(ses.pausado));
     pb.title = ses.pausado ? 'Reanudar (Espacio)' : 'Pausar (Espacio)';
@@ -621,7 +623,7 @@ export function iniciarPalabra(opts) {
     } catch (e) {
       if (!ses) return;
       ses.nota = codigo(e) === 'desconocido' ? 'Esta versión de Jarvis no puede pausar. Usa «Salir»: lo grabado se conserva.' : errorLegible(e);
-    } finally { if (ses) ses.cmdPausa = false; pintar(); }
+    } finally { if (ses) ses.cmdPausa = false; pintar(); recolocarFoco(); }
   }
   function onMuestraAuto(d, p) {
     clearInterval(iTick);
