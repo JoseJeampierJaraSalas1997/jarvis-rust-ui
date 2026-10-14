@@ -292,7 +292,8 @@ export default class JarvisOverlay extends Extension {
         if (!w || this._holoVistas?.has(w)) return;
         const sigs = [];
         this._holoVistas.set(w, sigs);
-        const probar = () => { if (this._esHoloW(w)) this._aplicarHolo(w); };
+        // en un idle: recién creada aún no está en la pila de mutter (make_above daría «stack_position >= 0» en el log)
+        const probar = () => { if (this._esHoloW(w)) GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { if (this._holoVistas?.has(w)) this._aplicarHolo(w); return GLib.SOURCE_REMOVE; }); };
         sigs.push(w.connect('notify::title', probar));
         sigs.push(w.connect('shown', probar));
         sigs.push(w.connect('position-changed', () => { if (this._esHoloW(w)) this._guardarPosHolo(w); }));
@@ -304,7 +305,8 @@ export default class JarvisOverlay extends Extension {
         if (!w.is_on_all_workspaces()) w.stick();
         if (this._holoColocadas.has(w)) return;
         this._holoColocadas.add(w);
-        const wa = w.get_work_area_current_monitor(), r = w.get_frame_rect();
+        const wa = w.get_work_area_current_monitor(), f = w.get_frame_rect();
+        const r = {width: f.width > 40 ? f.width : 420, height: f.height > 40 ? f.height : 540};   // aún sin tamaño: el de la app
         const area = {x: wa.x, y: wa.y, w: wa.width, h: wa.height};
         let pos = null;
         try { const [ok, b] = GLib.file_get_contents(this._holoRuta); if (ok) pos = posicionValida(new TextDecoder().decode(b), area, {w: r.width, h: r.height}); } catch {}
@@ -589,7 +591,11 @@ export default class JarvisOverlay extends Extension {
                     // v1.10: progreso de los flujos de trabajo para el widget
                     'flujo.*',
                     // v1.12: tareas en segundo plano (fila del widget y destello «Tarea lista» de la isla)
-                    'tarea.*']}}) + '\n';
+                    'tarea.*',
+                    // v1.14: comando peligroso del ejecutor (caducidad de la píldora de aprobación)
+                    'ejecutor.solicitud',
+                    // v1.15: manos libres permanente (línea «Te escucho siempre» del widget)
+                    'conversacion.*']}}) + '\n';
             this._conn.get_output_stream().write_bytes_async(new GLib.Bytes(new TextEncoder().encode(hola)), GLib.PRIORITY_DEFAULT, cancel,
                 (o, r) => { try { o.write_bytes_finish(r); } catch (e) { /* lo detecta la lectura */ } });
             this._in = new Gio.DataInputStream({base_stream: this._conn.get_input_stream()});

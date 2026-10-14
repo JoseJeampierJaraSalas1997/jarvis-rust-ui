@@ -13,6 +13,10 @@
 // v1.12: tareas del agente en segundo plano (tareas.js: chip «Tareas N», panel con cancelar y recientes, progreso en la burbuja).
 // v1.13: equipo de especialistas (equipo.js: panel «Equipo», «Preguntar», mesa, autocompletar «@»; quién responde en la burbuja de la
 // tarea con su nombre y color) y consumo (fotogramas.js: la esfera se pinta a 0/12/20/30/60 fps según el estado y la ventana).
+// v1.14: ejecutar (ejecutor.js: tarjeta «Jarvis quiere ejecutar» para lo peligroso, panel «Procesos» con consola en vivo y la línea
+// «▸ Abrí Spotify» de lo que hace libremente).
+// v1.15: centro del grafo funcional (nodo.js: clic en un nodo → la esfera se condensa en un panel con su detalle `memoria.nodo`,
+// «Escúchalo» con `memoria.nodo.narrar`) y manos libres permanente (manos.js: botón en la cabecera, `conversacion.continua.*`).
 // v1.16: galería multimedia holográfica (medios.js + galeria3d.js: sección «Medios», medios.mostrar/ocultar) y pantalla flotante
 // (holoctl.js controla la ventana «holo» —holo.html/holo.js—: botón «Pantalla», holo.*, modo continuo de v1.15 + holo.auto).
 import {iniciarEscena} from './escena.js';
@@ -31,6 +35,9 @@ import {iniciarEstudio} from './estudio.js';
 import {iniciarFlujos} from './flujos.js';
 import {iniciarTareas} from './tareas.js';
 import {iniciarEquipo} from './equipo.js';
+import {iniciarEjecutor} from './ejecutor.js';
+import {iniciarNodo, ACTIVACIONES_SIN_USUARIO} from './nodo.js';
+import {iniciarManos} from './manos.js';
 import {iniciarMedios} from './medios.js';
 import {iniciarHoloCtl} from './holoctl.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
@@ -82,12 +89,13 @@ let archivos = null; // archivos.js (v1.7)
 let reunion = null;  // reunion.js (v1.8)
 let estudio = null;  // estudio.js (v1.9)
 let flujos = null;   // flujos.js (v1.10)
+let nodo = null;     // nodo.js (v1.15)
 const escena = iniciarEscena({
   contenedor: $('escena'), rm: RM, low: false, bandas: bandasTTS,
   reservaDerecha: () => $('panel').getBoundingClientRect().width + 32,
   reservaArriba: () => deleg?.reservaArriba() || 0,
   reservaAbajo: () => reunion?.reservaAbajo() || 0,   // v1.8: en modo reunión la esfera se encoge arriba
-  alLayout: () => grafo?.colocar(),
+  alLayout: () => { nodo?.colocar(); grafo?.colocar(); },
   alFrame: cfg.debug ? frameDebug : null,
   alFps: cfg.debug ? (f, antes) => T.core.invoke('log_ui', {linea: `escena fps ${antes} → ${f}`}) : null,   // v1.13
 });
@@ -373,7 +381,8 @@ function onTurno(nombre, d) {
     if (d.activacion === 'texto' && pendienteTexto) { tr.usuario = pendienteTexto.el; pendienteTexto = null; }
     // v1.10 B: un turno `flujo` (lo abre un flujo de trabajo: continuación tras una tarjeta o lanzado con flujo.ejecutar) no tiene
     // transcripción: no se pinta «Escuchando…»
-    else if (d.activacion !== 'texto' && d.activacion !== 'flujo' && !tr.usuario) { tr.usuario = agregar(burbuja('usuario', 'Escuchando…')); tr.usuario.classList.add('escuchando'); }
+    // v1.15: la narración de un nodo (`memoria.nodo.narrar`) es un turno sin transcripción
+    else if (d.activacion !== 'texto' && !ACTIVACIONES_SIN_USUARIO.includes(d.activacion) && !tr.usuario) { tr.usuario = agregar(burbuja('usuario', 'Escuchando…')); tr.usuario.classList.add('escuchando'); }
   } else if (nombre === 'turno.transcripcion') {
     if (!tr.usuario && pendienteTexto && norm(pendienteTexto.texto) === norm(d.texto)) { tr.usuario = pendienteTexto.el; pendienteTexto = null; }
     if (!tr.usuario) tr.usuario = agregar(burbuja('usuario'));
@@ -402,6 +411,7 @@ function onTurno(nombre, d) {
     preguntas.evento(d);
   } else if (nombre === 'turno.fin') {
     cerrarTurno(id, d.resultado, d.motivo);
+    nodo?.turnoFin(d);   // v1.15: fin (o corte) de la narración de un nodo
   }
   actualizarControles();
 }
@@ -442,6 +452,7 @@ function setEstado(nuevo, motivo) {
   if (estado === 'escuchando' && motivo === 'grabando' && !voz.enrolando()) grabando = true;
   if (estado !== 'escuchando') grabando = false;
   pintarEstado(); actualizarControles();
+  nodo?.estadoGlobal(estado);   // v1.15: la onda de «Escúchalo» sigue a «hablando»
   // si el backend no manda turno.fin (versión antigua), no dejar el turno colgado
   clearTimeout(tInactivo);
   if (estado === 'inactivo' && turnoActivo) { const id = turnoActivo; tInactivo = setTimeout(() => { if (turnoActivo === id && estado === 'inactivo') { turnoActivo = null; const tr = turnos.get(id); if (tr) quitarAgente(tr); if (tr?.jarvis && !tr.completo && !tr.oraciones.some((x) => x) && !tr.conTarea) { tr.jarvis.remove(); tr.jarvis = null; } actualizarControles(); } }, 4000); }
@@ -456,7 +467,8 @@ function setConexion(c) {
   $('pmodo').textContent = cfg.modo === 'bus' ? 'bus-v1' : 'modo simulado';
   if (!c) { grabando = false; turnoActivo = null; if (pendienteTexto) { pendienteTexto.el.remove(); pendienteTexto = null; } }
   if (c !== setConexion.ult) { setConexion.ult = c; voz.conexion(c); grafo.conexion(c); deleg.conexion(c); archivos.conexion(c); reunion.conexion(c);
-    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c); medios.conexion(c); holo.conexion?.(c); }
+    solicitudes.conexion(c); preguntas.conexion(c); estudio.conexion(c); artefactos.conexion(c); flujos.conexion(c); tareas.conexion(c); equipo.conexion(c);
+    ejecutor.conexion(c); nodo.conexion(c); manos.conexion(c); medios.conexion(c); holo.conexion?.(c); }
   pintarEstado(); actualizarControles();
   if (c && cfg.autotest && !setConexion.auto) { setConexion.auto = true; setTimeout(autotest, 1500); }
 }
@@ -528,8 +540,12 @@ async function autotest() {
   // v1.13: «!equ:<acción>[:arg]» (panel, cerrarpanel, cargado[:n], estado:id,est, preguntar:id, mesa, elegir:id, pedido:<t>, convocar,
   // escribir:<t>, ac[:n], tecla:<key>, caja:<t>, vaciar)
   // v1.16: «!med:<acción>[:arg]» (galería, ver medios.js) y «!holo:<acción>[:arg]» (pantalla flotante, ver holoctl.js)
-  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo],
-    ['!med:', medios], ['!holo:', holo]]) {
+  // v1.14: «!eje:<acción>[:arg]» (solicitud, nsol:n, foco, ver, fondo, permitir, rechazar, intro, sintetico, copiar, caducada, plegada, panel,
+  // cerrarpanel, procesos:n, url, estado:i,e, consola:i, lineas:n, subir, detener:i, abrir:i, accion:n)
+  // v1.15: «!nodo:<acción>[:arg]» (abrir:<id>|tipo=<t>, cargado, accion:narrar|preguntar|abrir|continuar, rel[:i], scroll[:fin|px],
+  // voz:<fase>, esc, fuera, cerrado); «!man:<acción>[:arg]» (clic, estado:na|off|on|pausa, aviso:0|1, ok, olvidar)
+  for (const [pre, mod] of [['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
+    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -577,7 +593,15 @@ function errorLegible(e) { const s = String(e); const cod = s.split(':')[0].trim
 async function cmd(nombre, datos = {}) { if (!T) throw 'desconectado: sin Tauri'; return T.core.invoke('enviar_cmd', {nombre, datos}); }
 const voz = iniciarVoz({cmd, errorLegible, ocupado: () => !conectado || ocupado() || grabando, alCambiar: () => actualizarControles(), debug: cfg.debug,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
-grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug,
+// v1.15: panel del centro del grafo (detalle del nodo); el grafo le pasa los clics en los nodos
+nodo = iniciarNodo({escena, grafo: () => grafo, cmd, errorLegible: (e) => errorLegible(e), txt: $('txt'), autoAltura: () => autoAltura(), rm: RM, prueba: !!cfg.autotest,
+  tiraMedios: (contenedor, ids) => medios.tira(contenedor, ids),   // v1.16 (medios se crea más abajo; solo se usa al abrir un nodo)
+  limDer: () => $('panel').getBoundingClientRect().left || innerWidth,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
+  decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return false; } $('txt').value = t; autoAltura(); enviarTexto(); return true; }});
+const manos = iniciarManos({cmd, errorLegible: (e) => errorLegible(e), aviso: (t, c) => aviso(t, c), prueba: !!cfg.autotest,
+  log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null});
+grafo = iniciarGrafo({escena, cmd, panel: $('panel'), debug: cfg.debug, centro: nodo,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null, obstaculos: () => [...(deleg?.obstaculos() || []), ...(reunion?.obstaculos() || []), ...(estudio?.obstaculos() || []), ...(flujos?.obstaculos() || [])]});
 deleg = iniciarDeleg({cmd, errorLegible, agregar, logEl: log, debug: cfg.debug, prueba: !!cfg.autotest,
   log: cfg.debug ? (l) => T.core.invoke('log_ui', {linea: l}) : null,
@@ -638,6 +662,9 @@ equipo = iniciarEquipo({cmd, errorLegible, txt: $('txt'), autoAltura, tituloTare
     if (antes.trim()) { $('txt').value = antes; autoAltura(); }
     return true;
   }});
+// ---------- v1.14: ejecutor (comandos peligrosos con confirmación, procesos y acciones libres) ----------
+const ejecutor = iniciarEjecutor({cmd, errorLegible, solicitudes, agregar, logEl: log, txt: $('txt'), especialista: (id) => equipo?.info(id),
+  log: logUi, prueba: !!cfg.autotest});
 // ---------- v1.16: galería multimedia y pantalla flotante ----------
 const medios = iniciarMedios({cmd, errorLegible, rm: RM, log: logUi, prueba: !!cfg.autotest,
   alCambiar: (abierta) => { if (abierta && grafo.fijado()) grafo.soltar(); document.body.classList.toggle('medios-abierto', abierta); }});
@@ -659,8 +686,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) pedi
 let atencionAtendida = false;
 const claseAtencion = (t) => { const s = String(t || ''); return s === 'turno.pregunta' || s === 'pregunta' ? 'pregunta' : s.split('.')[0]; };
 function tarjetaDe(clase, ref) {
-  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos, tarea: tareas}[clase];
-  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos, tareas].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
+  const m = {delegacion: deleg, archivos, sistema, estudio, pregunta: preguntas, flujo: flujos, tarea: tareas, ejecutor}[clase];
+  return m?.tarjeta?.(ref) || [deleg, archivos, sistema, estudio, preguntas, flujos, tareas, ejecutor].map((x) => x.tarjeta?.(ref)).find(Boolean) || null;
 }
 function resaltar(el) {
   // los paneles modales no deben tapar lo que se pide
@@ -670,6 +697,7 @@ function resaltar(el) {
   if (flujos.abierto()) flujos.cerrar();
   if (tareas.abierto()) tareas.cerrar();
   if (equipo.abierto()) equipo.cerrar(false);
+  if (ejecutor.abierto()) ejecutor.cerrar();
   if (medios.abierto()) medios.cerrar();   // v1.16
   el.classList.remove('atencion-resalte'); void el.offsetWidth;
   el.classList.add('atencion-resalte');
@@ -677,7 +705,8 @@ function resaltar(el) {
   log.scrollTop = Math.max(0, el.offsetTop - log.offsetTop - 12);
   setTimeout(() => { log.style.scrollBehavior = ''; }, 600);
   setTimeout(() => el.classList.remove('atencion-resalte'), 3600);
-  el.querySelector('.dc-t')?.focus({preventScroll: true});   // el título (nunca el botón de confirmar)
+  // el título (nunca el botón de confirmar); v1.14: si la tarjeta marca un foco por defecto seguro («Rechazar»), ese
+  (el.querySelector('[data-foco-def]:not(:disabled)') || el.querySelector('.dc-t'))?.focus({preventScroll: true});
 }
 async function atencion(d) {
   const clase = claseAtencion(d.tipo);
@@ -734,6 +763,8 @@ addEventListener('keydown', (e) => {
   if (flujos.abierto()) return;     // v1.10: el panel de flujos gestiona su teclado
   if (tareas.abierto()) return;     // v1.12: el panel de tareas gestiona su teclado
   if (equipo.abierto()) return;     // v1.13: el panel Equipo gestiona su teclado
+  if (ejecutor.abierto()) return;   // v1.14: el panel Procesos gestiona su teclado
+  if (manos.avisoAbierto()) return; // v1.15: el aviso de manos libres gestiona su teclado (Esc cierra)
   if (medios.abierto()) return;     // v1.16: la galería y su visor gestionan su teclado (flechas, Intro, Esc)
   if (!$('lector').hidden) {   // lector: Esc cierra, Tab no sale del diálogo
     if (e.key === 'Escape') { e.preventDefault(); cerrarLector(); }
@@ -765,17 +796,20 @@ if (T) {
       ultEnv = monoAhora();
     } else if (n.startsWith('turno.')) onTurno(n, d);
     else if (n.startsWith('enrolamiento.') || n.startsWith('palabra.')) voz.evento(n, d);   // v1.11: palabra.* en «Mi voz»
+    else if (n.startsWith('memoria.nodo.')) nodo.evento(n, d);   // v1.15: memoria.nodo.narracion
     else if (n.startsWith('memoria.')) grafo.evento(n, d);
+    else if (n.startsWith('conversacion.')) manos.evento(n, d);   // v1.15: conversacion.continua.estado
     else if (n.startsWith('delegacion.')) deleg.evento(n, d);
     else if (n.startsWith('archivos.')) archivos.evento(n, d);
     else if (n.startsWith('reunion.')) reunion.evento(n, d);
     else if (n.startsWith('artefacto.')) artefactos.evento(n, d);
     else if (n === 'atencion.requerida') atencion(d);
-    else if (n === 'atencion.resuelta') flujos.resuelta(d.ref_id);   // v1.10: borrador o borrado de flujo respondido en otro sitio
+    else if (n === 'atencion.resuelta') { flujos.resuelta(d.ref_id); ejecutor.resuelta(d.ref_id); }   // v1.10 flujos; v1.14 la tarjeta del ejecutor se pliega
     else if (n.startsWith('sistema.')) sistema.evento(n, d);
     else if (n.startsWith('estudio.')) estudio.evento(n, d);
     else if (n.startsWith('flujo.')) flujos.evento(n, d);
     else if (n.startsWith('tarea.')) tareas.evento(n, d);   // v1.12
+    else if (n.startsWith('ejecutor.')) ejecutor.evento(n, d);   // v1.14
     // v1.16: galería (medios.*) y pantalla flotante (holo.*, modo continuo de v1.15)
     if (n.startsWith('medios.')) medios.evento(n, d);
     if (n.startsWith('holo.') || n.startsWith('turno.') || n === 'conversacion.continua.estado' || n === 'medios.mostrar') holo.evento(n, d);

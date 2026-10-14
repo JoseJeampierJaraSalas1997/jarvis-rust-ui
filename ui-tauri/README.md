@@ -208,6 +208,24 @@ acta»; `tope`/`parada` se explican). Vías `reunion_iniciar` / `reunion_termina
 - **Grafo**: nodos `especialista` (sector propio arriba) con su color en la esfera y su icono en la etiqueta y en el detalle; leyenda
   «Equipo N»; sus tareas recientes son nodos `tarea` enlazados.
 
+**v1.14 — ejecutar: apps, comandos y proyectos** (§v1.14; `dist/ejecutor.js`, `dist/v114.css`; «todo libre salvo lo peligroso»: decide
+el backend, la app enseña y confirma):
+- **Tarjeta «Jarvis quiere ejecutar»** (`ejecutor.solicitud`, roja): quién lo pide (Jarvis, «Jarvis · su agente» si viene de Hermes, o el
+  especialista con su icono y color), el comando en monoespaciado (multilínea, con «Copiar»), la carpeta y **«Por qué te lo pregunto»** con el
+  motivo humano del backend; cuenta atrás (5 min, o `caduca_ts` si llega). **Rechazar / Permitir** → `ejecutor.responder {solicitud_id,
+  nonce, aprobar}`. Anti-aprobación por error: «Rechazar» recibe el foco al aparecer (Intro = rechazar; no se le quita a quien escribe en la
+  caja) y también al resaltarla con `atencion.requerida`; «Permitir» es el último botón, tarda 2 s en armarse, ignora clics sintéticos y nunca
+  recibe el foco solo. Con `atencion.resuelta` la tarjeta **se pliega** a una línea («Permitiste ejecutar: `git push…`», «Rechazaste: …»,
+  «Caducó sin respuesta (no se ejecutó)», «Respondida desde otro sitio»); si la respuesta aún viaja, se pliega al llegar.
+- **Panel «Procesos»** (chip con el nº de corriendo, verde): `ejecutor.procesos` al conectar y al abrir; `ejecutor.proceso` en vivo. Cada
+  proceso: nombre, carpeta, estado (Corriendo · Terminó bien · Terminó con código N · Falló (código N) · Detenido) con su color, comando,
+  **Abrir <host:puerto>** si hay URL (→ `ejecutor.abrir_url {proceso_id}`: la abre el backend; la webview nunca navega), **Detener** (→
+  `ejecutor.detener`). **Consola**: al desplegar, `ejecutor.suscribir` (si la `resp` trae `lineas`, se pintan) y `ejecutor.salida` en vivo,
+  sin ANSI, con autoseguimiento (se suelta al subir: «Ir al final») y **tope de 2000 líneas**; plegar, abrir otra o cerrar el panel →
+  `ejecutor.desuscribir`. Backend sin `ejecutor.procesos`: el chip no aparece.
+- **Conversación**: `ejecutor.accion` → una línea compacta «▸ Abrí Spotify», «▸ Ejecuté `git status` (código 0)» (los `…` como código,
+  creados como nodos; código ≠ 0 en rojo). La isla GNOME muestra la píldora «Necesito tu aprobación: Ejecutar: …» (caduca a los 5 min).
+
 **Consumo (v1.13, `dist/fotogramas.js`)**: la esfera ya no se pinta siempre a 60 fps. Ventana oculta → 0 (bucle parado); sin foco y en
 reposo (inactivo, pausado, error) → 0 (queda el último fotograma); reposo con foco → 20 fps y, si nadie toca la app en 30 s, 12 fps;
 pensando → 30; escuchando / hablando / urgente → 60 (también sin foco: Jarvis contesta mientras miras otra ventana). «Reducir animaciones»:
@@ -215,6 +233,28 @@ imagen fija en reposo y ≤ 30 activa; bajo consumo ≤ 30. Tras cada cambio se 
 60 fps el bucle espera con `setTimeout` (no pide un rAF por refresco). Foco: `onFocusChanged` de Tauri + focus/blur; minimizada:
 `isMinimized`/`isVisible` cada 2 s (en Wayland el cliente no sabe que está minimizado: ahí lo cubre la pérdida de foco). Medición headless:
 `GUION=medir_cpu.py tests/capturas-anidadas.sh DIR PREFIJO`.
+
+**Centro del grafo funcional (v1.15, `dist/nodo.js`)**: clic en un nodo → las partículas de la esfera se condensan en el marco de un
+panel holográfico en el centro (`escena.condensar`: ~60 % recorren el borde y reaccionan a la voz, el resto queda tenue dentro) con el
+detalle de `memoria.nodo {id}`: tipo, título, subtítulo y fecha; resumen; bloques (conversación en burbujas tú / Jarvis con las
+herramientas en una línea discreta y «N mensajes anteriores omitidos», texto en markdown seguro con su título, listas, archivos —carpeta
+recortada, nombre siempre visible— y commits); chips de **relacionados** navegables (el centro cambia a ese nodo); el nodo y sus
+relacionados se resaltan en el grafo. Acciones: **Escúchalo** (`memoria.nodo.narrar`; «Preparando el resumen…», onda de voz que sigue la
+envolvente real del TTS y **Detener** = `turno.cancelar`; el texto de `memoria.nodo.narracion` queda en el panel), **Preguntar sobre
+esto** (rellena la caja con el `contexto` del backend), **Abrir** (se le pide a Jarvis por texto «Abre <ruta>», vía v1.14) y **Continuar**
+(sin comando en el backend todavía: deja en la caja «Continuemos la conversación «…»: »). Se cierra con Esc, la ✕ o un clic en la escena
+fuera del panel (no al hacer clic en el chat); la esfera vuelve. Scroll propio con teclado, `role=dialog` no modal, foco al título al abrir
+y de vuelta al cerrar; «reducir animaciones» sin transiciones. Sin backend v1.15 (`desconocido`) o con `invalido`: lo que trae el nodo
+del grafo (etiqueta, detalle y vecinos) y solo «Preguntar». El turno de la narración (activación `narracion`) no pinta «Escuchando…».
+
+**Manos libres permanente (v1.15, `dist/manos.js`)**: interruptor grande «Manos libres» en la cabecera (`role=switch`,
+`conversacion.continua.set {activo}`; al conectar `conversacion.continua.estado {}`), con el estado del evento
+`conversacion.continua.estado {activo, preferido, motivo?}`: activo → «Te escucho siempre» con un anillo que respira en la cabecera del
+panel de conversación; preferido sin activo → **En pausa** con el motivo en lenguaje humano («En pausa: estás en una reunión», «…grabando
+tu palabra», «…primero graba tu voz en Mi voz»…). Avisos en la conversación cuando cambia solo (empezó / terminó la reunión, «me pediste
+silencio»). `invalido` sin perfil → «Primero graba tu voz en Mi voz…». `conversacion.continua.interrupcion` → destello sutil «Te escucho».
+Primer encendido: aviso corto («Te escucharé siempre…»; Entendido / Apagar; se recuerda en `localStorage`). Backend sin el modo → el botón
+desaparece al probarlo.
 
 Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt` (clic abre, clic otra vez cierra y procesa;
 **Ctrl+Espacio** dentro de la app); **Detener** / Esc = `turno.cancelar` mientras piensa o habla. Sin bus: banner
@@ -276,6 +316,14 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)
+- v1.14 (`src-tauri/src/v114.rs`): `hola` también suscribe `ejecutor.*`. `EjecutorEv` valida `ejecutor.solicitud` (ids sin rutas, nonce ≤ 512,
+  comando ≤ 8000 sin caracteres de control salvo `\n`/`\t`, carpeta y motivo obligatorios, `origen` hermes|jarvis, `especialista` válido,
+  `caduca_ts` aditivo), `ejecutor.proceso` (estado corriendo|terminado|fallo|detenido, `codigo` entero, `url` solo http/https sin espacios ni
+  `<>"'\``; sin `nombre` → el comando), `ejecutor.salida` (≤ 50 líneas de ≤ 16 KiB) y `ejecutor.accion` (app|abrir|comando, resumen ≤ 600,
+  `codigo` entero). Lo que sale: `ejecutor.responder` SOLO `{solicitud_id, nonce, aprobar}`, `ejecutor.procesos` vacío y
+  `detener|suscribir|desuscribir|abrir_url` SOLO `{proceso_id}`. `normalizar_procesos` descarta los mal formados (≤ 100) y
+  `normalizar_suscribir` deja ≤ 2000 líneas. Pruebas con los fixtures reales (`JARVIS_FIXTURES`, o los de `wt-ejecutar`/`wt-app` que tengan
+  `ejecutor.*`; sin ellos la prueba avisa y se omite salvo con `JARVIS_FIXTURES_OBLIGATORIOS=1`).
 - v1.13 (`src-tauri/src/v113.rs`): `equipo.listar` sale vacío y su respuesta se normaliza (id `^[a-z0-9][a-z0-9_-]{0,63}$`, nombre ≤ 60, rol ≤ 160,
   icono palabra ≤ 32, color `#rrggbb`, skills entero ≥ 0, estado libre|trabajando|en_cola, `tarea_id` solo si no está libre; mal formados
   descartados, ≤ 64). `tarea.inicio|progreso|fin` y `tarea.listar` admiten `especialista` (id válido), `especialistas` (1–4, distintos) y
@@ -363,6 +411,14 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   «código» → respuesta con bloque de código; todos los turnos emiten `turno.intencion` y `turno.respuesta`.
 
 ## Pruebas
+- v1.14: `cargo test` (`v114::tests`: fixtures reales, solicitud/proceso/salida/acción válidos e inválidos, filtro de salida, normalización,
+  hola); `node tests/v114.test.mjs` (estados, quién lo pide, caducidad, ANSI, tope de 2000, `código`, orden); `python3 tests/bus_falso.py --probar`
+  incluye `probar_v114` (abrir app, comando libre, peligroso rechazado y aprobado con especialista, prohibido, caducidad, proceso con URL, salida
+  solo suscrito, detener, fallo); bus falso: `--con-procesos`, `--caduca-ejecutor S`, `--escala-proceso F`; «abre X», «ejecuta `cmd`» («… caduca»
+  → 12 s, «… desarrollador» → especialista), «levanta el proyecto X» («… ruidoso» → 2600 líneas, «… que falla»). Capturas:
+  `GUION=capturas_v114.py tests/capturas-anidadas.sh DIR v114`. Autotest `!eje:<acción>[:arg]` (`solicitud`, `nsol:n`, `foco`, `ver`, `fondo`,
+  `permitir`, `rechazar`, `intro`, `sintetico`, `copiar`, `caducada`, `plegada`, `panel`, `cerrarpanel`, `procesos:n`, `url`, `estado:i,e`,
+  `consola:i`, `lineas:n`, `subir`, `detener:i`, `abrir:i`, `accion:n`); `!eje:permitir` equivale al clic y solo existe con `JARVIS_UI_AUTOTEST`.
 - v1.12: `cargo test` (`v112::tests`: hola, eventos válidos/inválidos, salida de cancelar, listar, pedido de panel); `node tests/v112.test.mjs`
   (fases, progreso, explicaciones en lenguaje claro, duraciones, «hace…»); `python3 tests/bus_falso.py --probar` incluye `probar_v112`
   (turno libre, cola, cancelar en cola y en curso, ok + atención, error, tiempo agotado); bus falso: `--con-tareas`, `--tarea-en-curso`,
@@ -401,6 +457,10 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
   cancelación; `atencion.requerida` en cada solicitud. Opciones nuevas: `--con-artefactos`, `--escala-estudio F`, `--atencion-tras S`.
 - `node tests/v19.test.mjs`: CSP y `prepararHtml` (la CSP siempre primero, sin `refresh`/`<base>`), rutas y fechas de artefactos,
   respuestas de preguntas y cierre por turno, valores legibles de ajustes, %/ETA/rutas/fases del estudio.
+- **v1.15**: `node tests/v115.test.mjs`; Rust `cargo test --lib v115` con los fixtures reales de `wt-manos` (o `JARVIS_FIXTURES_V115`);
+  bus falso `bus_falso_v115.py` (`memoria.nodo` por tipo, narración con turno `narracion`, `conversacion.continua.*` con pausa por reunión,
+  «Jarvis, silencio», «interrumpe»; `--continua-activa`, `--continua-sin-perfil`, `--sin-v115`); capturas
+  `GUION=capturas_v115.py tests/capturas-anidadas.sh DIR v115` (autotest `!nodo:` y `!man:`; 29 comprobaciones).
 - **Capturas sin tocar la sesión real**: `tests/capturas-anidadas.sh DIR [PREFIJO]` arranca un GNOME Shell 50 **headless** con su propia
   sesión D-Bus, XDG y runtime temporales (la isla de este repo copiada y apuntando al bus falso), y dentro la app con el autotest
   (`tests/capturas_v19.py`): A) artefactos, preguntas, sistema y estudio con capturas `PREFIJO-NN-*.png` (snapshot de WebKit) y un

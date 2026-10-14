@@ -38,6 +38,7 @@ P.add_argument("--reunion-s", type=float, default=120.0, help="duración de la r
 P.add_argument("--solo-v19", action="store_true", help="solo el reposo y la atención inmediata (v1.9)")
 P.add_argument("--solo-v110", action="store_true", help="solo el reposo y el widget de escritorio (v1.10 C)")
 P.add_argument("--solo-v112", action="store_true", help="solo el reposo y las tareas en segundo plano (v1.12)")
+P.add_argument("--solo-v115", action="store_true", help="solo el reposo y la línea de manos libres del widget (v1.15)")
 P.add_argument("--solo-v113", action="store_true", help="solo el reposo y el especialista en la fila de tarea del widget (v1.13)")
 P.add_argument("--schemas", default="", help="directorio de esquemas de la copia de la extensión (gsettings --schemadir)")
 A = P.parse_args()
@@ -156,6 +157,11 @@ async def atender(r, w):
                 comandos.append(("equipo.listar", m.get("id")))
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "equipo.listar", "ref": m.get("id"),
                                      "datos": {"especialistas": EQUIPO}}, ensure_ascii=False) + "\n").encode())
+            elif m.get("tipo") == "cmd" and m.get("nombre") == "conversacion.continua.estado":
+                # v1.15: el widget pide el estado de manos libres al conectar
+                comandos.append(("conversacion.continua.estado", m.get("id")))
+                w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "conversacion.continua.estado", "ref": m.get("id"),
+                                     "datos": {"activo": True, "preferido": True}}, ensure_ascii=False) + "\n").encode())
             elif m.get("tipo") == "cmd" and m.get("nombre") == "reunion.estado":
                 # v1.8: la isla pide el estado de la reunión al conectar
                 w.write((json.dumps({"v": 1, "tipo": "resp", "nombre": "reunion.estado", "ref": m.get("id"),
@@ -723,6 +729,28 @@ async def equipo_v113():
     comprobar("reposo final: solo el reloj", w.get("temporizadores") == ["_tWReloj"] and not w.get("timeline"), json.dumps(w))
 
 
+async def manos_v115():
+    """v1.15: línea discreta de manos libres en el widget («● Te escucho siempre», pausa por reunión, apagado)."""
+    V = "v115-isla-"
+    comprobar("hola se suscribe a conversacion.*", "conversacion.*" in subs_hola, str(subs_hola))
+    comprobar("el widget pide conversacion.continua.estado al conectar",
+              any(c[0] == "conversacion.continua.estado" and str(c[1]).startswith("widget-continua-") for c in comandos), str(comandos))
+    gset("widget-plegado", "false")
+    w = await esperar_w(lambda w: w.get("continua") == "● Te escucho siempre", 5)
+    comprobar("widget: «● Te escucho siempre» (estado al conectar)", w.get("continua") == "● Te escucho siempre", json.dumps(w))
+    comprobar("widget: la isla sigue oculta", not diag().get("visible"))
+    await asyncio.sleep(1.0)
+    captura("01-widget-te-escucho-siempre", V)
+    pub("conversacion.continua.estado", {"activo": False, "preferido": True, "motivo": "reunion"})
+    w = await esperar_w(lambda w: w.get("continua") == "● En pausa: reunión", 3)
+    comprobar("widget: pausa por reunión", w.get("continua") == "● En pausa: reunión", json.dumps(w))
+    await asyncio.sleep(0.8)
+    captura("02-widget-pausa-reunion", V)
+    pub("conversacion.continua.estado", {"activo": False, "preferido": False, "motivo": "voz"})
+    w = await esperar_w(lambda w: w.get("continua") == "", 3)
+    comprobar("widget: apagado, sin línea", w.get("continua") == "" and w.get("temporizadores") == ["_tWReloj"], json.dumps(w))
+
+
 async def tareas_v112():
     """v1.12: tareas en segundo plano en la isla (solo el destello del final) y en el widget (fila en curso + aviso)."""
     V = "v112-isla-"
@@ -896,7 +924,7 @@ async def guion():
 
     await medir_cpu("reposo, isla oculta", 10)
 
-    if A.solo_v19 or A.solo_v110 or A.solo_v112 or A.solo_v113:
+    if A.solo_v19 or A.solo_v110 or A.solo_v112 or A.solo_v113 or A.solo_v115:
         if A.solo_v19:
             await atencion_v19()
         if A.solo_v110:
@@ -905,6 +933,8 @@ async def guion():
             await tareas_v112()
         if A.solo_v113:
             await equipo_v113()
+        if A.solo_v115:
+            await manos_v115()
         ok = sum(1 for _, b in resultados if b)
         log(f"RESUMEN {ok}/{len(resultados)} comprobaciones OK")
         for n, b in resultados:
@@ -1090,6 +1120,6 @@ def montaje():
 
 
 asyncio.run(guion())
-if not (A.solo_v110 or A.solo_v112 or A.solo_v113):
+if not (A.solo_v110 or A.solo_v112 or A.solo_v113 or A.solo_v115):
     montaje()
 montaje_widget()

@@ -97,6 +97,21 @@ derecha del monitor principal (sobre el área de trabajo):
 - La isla no cambia: la consulta y la mesa son tareas v1.12 (destello «Tarea lista» al terminar bien).
 - Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v113` (capturas `v113-isla-*`).
 
+## Ejecutar (v1.14)
+
+- Un comando peligroso del ejecutor (`ejecutor.solicitud` + `atencion.requerida {tipo:"ejecutor.solicitud"}`) abre la misma píldora ámbar
+  que v1.7/v1.9: «Necesito tu aprobación: Ejecutar: rm -rf build». Se cierra con `atencion.resuelta` (se aprobó o rechazó en la app, o el
+  backend la dio por caducada) o al caducar: `caduca_ts` si el backend lo manda; si no, 5 min desde que llega (`CADUCA_EJECUTOR_S`), también
+  si la atención llega antes que la solicitud. La isla no aprueba nada: hay que ir a la tarjeta de la app. `hola` suscribe solo
+  `ejecutor.solicitud` (ni la salida de los procesos ni las acciones libres llegan a la extensión). Prueba: `node --test tests/isla.test.mjs`.
+## Manos libres permanente (v1.15)
+
+- **Widget**: bajo la fecha, una línea discreta «● Te escucho siempre» (verde) o «● En pausa: reunión» (coral) según
+  `conversacion.continua.estado {activo, preferido, motivo?}`; apagado, nada. El widget lo pide al conectar (`conversacion.continua.estado`;
+  un backend sin el comando responde error: se ignora) y la extensión se suscribe a `conversacion.*`. Sin temporizadores nuevos.
+- La isla no cambia (es efímera; el indicador persistente es el widget).
+- Prueba anidada: `nested-test/probar-isla.sh DIR --solo-v115` (capturas `v115-isla-*`).
+
 ## Pantalla flotante de la app (v1.16)
 
 La app crea una segunda ventana, `holo` (título **`jarvis-holo`**): transparente, sin decoración, fuera de la barra de tareas. En X11
@@ -108,7 +123,8 @@ escritorios», mutter ignora el `always_on_top` de GTK y una app no puede saber 
 - llama a **`make_above()`** y **`stick()`** (y de nuevo cada vez que la ventana se vuelve a mostrar: ocultarla la desmapea y mutter crea otra
   MetaWindow);
 - **recuerda la posición** (`position-changed` → `~/.config/jarvis-ui/holo-pos.json`, 0,6 s después de soltarla) y la restaura con
-  `move_frame` al volver a aparecer; la primera vez, abajo a la derecha del área de trabajo;
+  `move_frame` al volver a aparecer (la primera vez se intenta abajo a la derecha del área de trabajo, pero en el shell anidado mutter
+  la coloca él mismo al mapearla: la primera posición la decide mutter; desde ahí se respeta la que dejes);
 - la isla y el atajo «enfocar Jarvis» ignoran esa ventana (`_esJarvis` la excluye: no es «la app»).
 
 **No se instala sola**: copia `jarvis-overlay@jarvis.local` a `~/.local/share/gnome-shell/extensions/` y reinicia la sesión (Wayland).

@@ -13,11 +13,8 @@ directorio temporal) y en una «casa» falsa junto a ella. Se niega a escribir e
   --medios-desconocido: los comandos medios.* no existen (backend anterior a v1.16).
 · Voz/router: «enséñame/muéstrame la captura|imagen|video|foto … (de ayer)» → turno vía `mostrar_medios` + `medios.mostrar {medio_ids,
   disposicion}` («la última captura» / «el video» → `uno`); «cierra la galería» → `medios.ocultar`; «ponte en pantalla» → `holo.estado
-  {visible:true, modo:"completo"}`; «quita la pantalla» → `holo.estado {visible:false}` + `medios.ocultar`; «levanta el proyecto …» →
-  `ejecutor.proceso` (corriendo, con URL) + `holo.estado {visible, contenido:{tipo:"proceso"}}`; «activa manos libres» / «desactiva manos libres» →
-  `conversacion.continua.estado {activo}` (v1.15). `holo.mostrar` / `holo.ocultar` (cmd) → `holo.estado` (motivo app); `holo.estado`, `holo.auto.set {activo}`.
-· --manos-libres: al conectar, `conversacion.continua.estado {activo:true}` (para que la pantalla flotante aparezca sola).
-· --confirmacion-holo: además de levantar el proyecto, una `atencion.requerida` (tipo ejecutor) para el atajo de la pantalla flotante.
+  {visible:true, modo:"completo"}`; «quita la pantalla» → `holo.estado {visible:false}` + `medios.ocultar` («levanta el proyecto …» es de v1.14: bus_falso_v114.py); «activa manos libres» / «desactiva manos libres» →
+  el modo continuo de v1.15 (estado y evento de bus_falso_v115.py). `holo.mostrar` / `holo.ocultar` (cmd) → `holo.estado` (motivo app); `holo.estado`, `holo.auto.set {activo}`.
 """
 import asyncio, os, shutil, struct, subprocess, time, zlib
 
@@ -102,9 +99,8 @@ def dir_medios():
 
 
 class V116:
-    def iniciar_v116(self, con_medios=False, medios_desconocido=False, manos_libres=False, confirmacion_holo=False):
+    def iniciar_v116(self, con_medios=False, medios_desconocido=False):
         self.medios, self.medios_desconocido = {}, medios_desconocido
-        self.continua, self.confirmacion_holo = manos_libres, confirmacion_holo
         self.holo, self.holo_auto = {"visible": False, "modo": "completo"}, True
         self.n_proc = 0
         if con_medios:
@@ -179,6 +175,14 @@ class V116:
             return True, {"activo": self.holo_auto}
         return None
 
+    def anotar_nodo_v116(self, nombre, r):
+        """memoria.nodo de una sesión (v1.15) + bloque {"tipo":"medios","medio_ids":[…]} con los medios sintéticos (como el backend)."""
+        if nombre != "memoria.nodo" or not r or not r[0] or not self.medios or r[1].get("tipo") != "sesion":
+            return r
+        ids = [m["medio_id"] for m in sorted(self.medios.values(), key=lambda m: -m["ts"]) if m["tipo"] != "web"][:5]
+        r[1].setdefault("bloques", []).append({"tipo": "medios", "medio_ids": ids})
+        return r
+
     def lista(self, d):
         v = sorted(self.medios.values(), key=lambda m: -m["ts"])
         if d.get("tipo"):
@@ -210,10 +214,6 @@ class V116:
         self.holo = {"visible": visible, "modo": modo or self.holo["modo"]}
         self.pub("holo.estado", self.estado_holo(motivo, contenido))
 
-    def al_hola_v116(self, c):
-        if self.continua:
-            asyncio.get_running_loop().call_later(0.4, lambda: c.evento("conversacion.continua.estado", {"activo": True}))
-
     # ---------- router ----------
     def router_v116(self, tid, texto):
         low = texto.lower()
@@ -230,15 +230,14 @@ class V116:
             return self.turno_simple(tid, ["Listo."], antes=quitar)
         if "cierra la galería" in low or "cierra la galeria" in low:
             return self.turno_simple(tid, ["Cerrada."], antes=lambda: self.pub("medios.ocultar", {"motivo": "voz"}))
-        if "levanta el proyecto" in low:
-            return self.levantar(tid, texto)
         if any(k in low for k in ("enséñame", "ensename", "muéstrame", "muestrame")) and any(k in low for k in ("captura", "imagen", "video", "foto", "medio")):
             return self.mostrar(tid, low)
         return None
 
     def poner_continua(self, activo):
-        self.continua = activo
-        self.pub("conversacion.continua.estado", {"activo": activo})
+        # el estado del modo continuo es el de bus_falso_v115.py (conversacion.continua.*)
+        self.continua, self.continua_pausada = activo, False
+        self.pub_continua(activo)
 
     async def turno_simple(self, tid, frases, antes=None, via="conversar"):
         if antes:
@@ -267,16 +266,6 @@ class V116:
         self.pub("medios.mostrar", dict({"medio_ids": ids, "disposicion": "uno" if uno else "galeria", "turno_id": tid}, **({"titulo": titulo} if titulo else {})))
         n = len(ids)
         await self.responder(tid, ["Aquí la tienes." if n == 1 else f"Te muestro {n}."], via="mostrar_medios")
-
-    async def levantar(self, tid, texto):
-        self.n_proc += 1
-        pid = f"p-{self.n_proc:04d}"
-        self.pub("ejecutor.proceso", {"proceso_id": pid, "nombre": "tienda-web (npm run dev)", "comando": "npm run dev", "carpeta": "~/proyectos/tienda-web",
-                                      "estado": "corriendo", "url": "http://localhost:5173/"})
-        self.poner_holo(True, None, "voz", {"tipo": "proceso"})
-        if self.confirmacion_holo:
-            self.pub("atencion.requerida", {"tipo": "ejecutor.solicitud", "ref_id": "e-0001", "titulo": "Jarvis quiere ejecutar: git push"})
-        await self.responder(tid, ["Levanté tienda-web.", "Está en localhost cinco uno siete tres."], via="tarea_agente")
 
 
 async def probar_v116(j, cmd, hasta, eventos):

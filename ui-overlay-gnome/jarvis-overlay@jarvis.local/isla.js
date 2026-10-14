@@ -10,12 +10,15 @@
 // breve «Tarea lista» (fase `tarea`, ~2,6 s, sin timeline). En reunión no destella (silencio); si hay un turno en curso, el destello
 // espera a que acabe. `atencion.requerida {tipo:"tarea.fin"}` NO abre la píldora ámbar (no hay nada que aprobar): cuenta como ese
 // mismo destello (una vez por tarea_id).
+// v1.14: un comando peligroso del ejecutor (`ejecutor.solicitud`, con `atencion.requerida {tipo:"ejecutor.solicitud"}`) abre la misma
+// píldora ámbar; se cierra con `atencion.resuelta` o al caducar (`caduca_ts` si llega; si no, 5 min, como dice el contrato).
 
 export const FASES = ['oculta', 'escuchando', 'pensando', 'hablando', 'fin', 'rechazado', 'aviso', 'reunion', 'consejo', 'acta', 'atencion', 'tarea'];
 
 // v1.9 — atención inmediata
 export const CADUCA_ATENCION_S = 600;   // si no se conoce la caducidad de la solicitud
 export const CADUCA_PREGUNTA_S = 300;   // el backend toma el turno siguiente como respuesta durante 5 min
+export const CADUCA_EJECUTOR_S = 300;   // v1.14: un comando peligroso sin respuesta se rechaza solo a los 5 min
 export const MAX_TITULO_ATENCION = 60;
 /** `delegacion.solicitud` → `delegacion`, `archivos.eliminar.solicitud` → `archivos`, `turno.pregunta` → `pregunta`. */
 export function claseAtencion(tipo) {
@@ -123,6 +126,11 @@ export function interpretar(obj) {
     case 'delegacion.solicitud': case 'archivos.eliminar.solicitud': case 'sistema.cambio.solicitud': case 'estudio.solicitud': {
         const ts = Number(d.caduca_ts);
         return typeof d.solicitud_id === 'string' && Number.isFinite(ts) && ts > 0 ? {tipo: 'atencion-caduca', ref: d.solicitud_id, caducaTs: ts} : null;
+    }
+    case 'ejecutor.solicitud': {   // v1.14: `caduca_ts` es aditivo; sin él, 5 min desde que llega
+        const ts = Number(d.caduca_ts);
+        if (typeof d.solicitud_id !== 'string' || !d.solicitud_id) return null;
+        return {tipo: 'atencion-caduca', ref: d.solicitud_id, caducaTs: Number.isFinite(ts) && ts > 0 ? ts : Date.now() / 1000 + CADUCA_EJECUTOR_S};
     }
     case 'turno.pregunta':
         return typeof d.pregunta_id === 'string' ? {tipo: 'atencion-pregunta', ref: d.pregunta_id, turnoId: d.turno_id ?? null} : null;
@@ -278,7 +286,7 @@ export class ModeloIsla {
         case 'atencion': {
             const ahora = ev.ahoraS ?? Date.now() / 1000;
             const prev = this.atencion.get(ev.ref);
-            const caducaTs = this.caducas.get(ev.ref) ?? prev?.caducaTs ?? ahora + (ev.clase === 'pregunta' ? CADUCA_PREGUNTA_S : CADUCA_ATENCION_S);
+            const caducaTs = this.caducas.get(ev.ref) ?? prev?.caducaTs ?? ahora + (ev.clase === 'pregunta' ? CADUCA_PREGUNTA_S : ev.clase === 'ejecutor' ? CADUCA_EJECUTOR_S : CADUCA_ATENCION_S);
             this.atencion.delete(ev.ref);   // la más reciente, al final
             this.atencion.set(ev.ref, {clase: ev.clase, titulo: ev.titulo, caducaTs, turnoId: prev?.turnoId ?? this.turnosPregunta.get(ev.ref) ?? null});
             if (['oculta', 'reunion', 'tarea'].includes(this.fase)) { this.fase = 'atencion'; return true; }

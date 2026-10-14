@@ -66,9 +66,12 @@ fn guardar(app: &AppHandle, forzar: bool) {
 fn aplicar_modo(w: &WebviewWindow, p: &PrefsHolo) {
     let (ancho, alto) = p.tam();
     let mini = p.modo == "mini";
-    let _ = w.set_resizable(!mini);
-    let _ = w.set_min_size(Some(tauri::LogicalSize::new(if mini { HOLO_MINI } else { 280 } as f64, if mini { HOLO_MINI } else { 200 } as f64)));
+    // primero quitar el mínimo (si no, GTK no deja bajar de 280×200 al pasar a orbe), luego el tamaño y al final el mínimo del modo
+    let _ = w.set_min_size(None::<tauri::LogicalSize<f64>>);
+    let _ = w.set_resizable(true);
     let _ = w.set_size(tauri::LogicalSize::new(ancho as f64, alto as f64));
+    if !mini { let _ = w.set_min_size(Some(tauri::LogicalSize::new(280.0, 200.0))); }
+    if debug() { eprintln!("UI holo tamaño {ancho}x{alto}"); }
 }
 
 fn ventana(app: &AppHandle) -> Result<WebviewWindow, String> {

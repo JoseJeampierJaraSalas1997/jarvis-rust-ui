@@ -699,6 +699,20 @@ mod tests {
     }
 
     #[test]
+    fn bloque_medios_de_memoria_nodo() {
+        // fixture real del backend fusionado (wt-app): resp.memoria.nodo.sesion_con_medios.json; si no está, un bloque equivalente
+        let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../wt-app/jarvis/ipc/schema/fixtures/validos/resp.memoria.nodo.sesion_con_medios.json");
+        let d = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|v| v["datos"].clone())
+            .unwrap_or_else(|| json!({"id": "sesion:s1", "tipo": "sesion", "titulo": "S", "bloques": [{"tipo": "medios", "medio_ids": [ID]}], "relacionados": [], "acciones": []}));
+        let id = d["id"].as_str().unwrap_or("").to_string();
+        let n = crate::normalizar_nodo(&d, &id).unwrap();
+        let b = n["bloques"].as_array().unwrap().iter().find(|b| b["tipo"] == "medios").expect("bloque medios conservado");
+        assert!(b["medio_ids"].as_array().unwrap().iter().all(|i| id_medio_ok(i.as_str().unwrap())));
+        assert!(crate::bloque(&json!({"tipo": "medios", "medio_ids": ["../x", ID, ID]})).unwrap()["medio_ids"] == json!([ID]));
+        assert!(crate::bloque(&json!({"tipo": "medios", "medio_ids": ["x"]})).is_none());
+    }
+
+    #[test]
     fn prefs_holo() {
         assert_eq!(PrefsHolo::desde(&json!({})), PrefsHolo::default());
         let p = PrefsHolo::desde(&json!({"modo": "mini", "ancho": 99999, "alto": 10, "x": 100, "y": -30, "auto": false}));

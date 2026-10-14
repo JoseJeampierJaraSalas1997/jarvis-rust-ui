@@ -2,7 +2,7 @@
 """Guion de capturas v1.16 DENTRO del GNOME Shell headless anidado (lo lanza capturas-anidadas.sh con GUION=capturas_v116.py;
 no usar en la sesión real).
 
-Galería multimedia con medios SINTÉTICOS (bus_falso --con-medios: imágenes, capturas, web y un video VP8 hechos aquí, en el directorio
+Tira de medios en el detalle de una sesión del grafo. Galería multimedia con medios SINTÉTICOS (bus_falso --con-medios: imágenes, capturas, web y un video VP8 hechos aquí, en el directorio
 temporal): carrusel 3D, girar con las flechas, ampliar, imagen siguiente, video con controles, filtros por tipo/fecha/origen, búsqueda,
 web, ruta protegida (no se sirve), Esc; `medios.mostrar` por voz («enséñame la captura de ayer», «enséñame el video») y «cierra la galería».
 Pantalla flotante (ventana `jarvis-holo`): botón, siempre encima + en todos los escritorios (lo pone la extensión: se comprueba con
@@ -85,6 +85,9 @@ def a_png():
 
 PASOS_1 = [
     "!esperar:2500",
+    # ---- tira de medios en el detalle de una sesión (v1.15, nodo.js)
+    "!grafo", "!esperar:900", "!nodo:abrir:tipo=sesion", "!nodo:cargado", "!esperar:2000", "!nodo:info", "!captura:00-sesion-con-tira-de-medios",
+    "!nodo:esc", "!nodo:cerrado",
     # ---- galería
     "!med:abrir", "!med:cargado:12", "!med:texturas:4", "!esperar:1200", "!captura:01-galeria-carrusel-3d",
     "!med:sig", "!med:sig", "!esperar:900", "!captura:02-galeria-flechas",
@@ -104,7 +107,7 @@ PASOS_1 = [
     "Enséñame el video", "!med:visor", "!esperar:1500", "!captura:13-voz-el-video-ampliado", "!libre", "!med:cerrar",
     # ---- pantalla flotante
     "!holo:boton", "!holo:visible:1", "!esperar:1500", "!holo:marca:holo-boton",
-    "Levanta el proyecto tienda-web", "!holo:texto:Levanté", "!holo:proceso", "!holo:conf:1", "!esperar:400",
+    "Levanta el proyecto tienda-web", "!holo:texto:Levanto", "!holo:proceso", "!libre", "Ejecuta `rm -rf build`", "!holo:conf:1", "!esperar:400",
     "!holo:captura:14-holo-respuesta-onda-proceso", "!holo:marca:holo-respuesta", "!libre",
     "Enséñame las fotos", "!holo:medios:3", "!esperar:900", "!holo:captura:15-holo-medios", "!libre", "!med:cerrar",
     "!holo:confclic", "!esperar:900",
@@ -161,7 +164,7 @@ def marca(m):
 
 def run():
     log("autotest v1.16 (galería multimedia y pantalla flotante)")
-    txt = pasada("galeria-holo", PASOS_1, ("--con-medios", "--confirmacion-holo"), "app-v116-1.log", 600, marca)
+    txt = pasada("galeria-holo", PASOS_1, ("--con-medios",), "app-v116-1.log", 600, marca)
     for patron, nombre in ((r"medios\.lista 12 medios \(1[01] con miniatura\)", "lista de 12 medios con miniaturas (videos sin miniatura)"),
                            (r"prueba medios texturas [4-9]", "las miniaturas llegan como texturas WebGL por jarvis-medio://"),
                            (r"visor imagen m-0c0a000000000001 1600x900", "ampliar: la captura original a 1600×900"),
@@ -179,7 +182,9 @@ def run():
                            (r"medios\.mostrar 1/1 medios \(uno\)", "«enséñame el video» → visor directo"),
                            (r"UI holo creada", "ventana holo creada en tiempo de ejecución"),
                            (r"holo abrir \(usuario\)", "botón «Pantalla»"),
-                           (r"holo prueba texto:Levanté ok", "respuesta en streaming en la pantalla flotante"),
+                           (r"nodo info .*\"medios\"", "detalle de sesión con el bloque medios (v1.15)"),
+                           (r"medios\.obtener m-0c0a000000000001 url=true", "la tira pide medios.obtener"),
+                           (r"holo prueba texto:Levanto ok", "respuesta en streaming en la pantalla flotante"),
                            (r"holo prueba proceso ok", "proceso levantado (v1.14) en la pantalla flotante"),
                            (r"holo prueba medios:3 ok", "medios en la pantalla flotante"),
                            (r"holo accion confirmaciones", "atajo a las confirmaciones → app"),

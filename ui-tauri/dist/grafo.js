@@ -5,6 +5,8 @@
 // Todo el texto del backend entra con textContent (nunca HTML).
 // v1.13: nodos `especialista` (equipo de especialistas) con el color y el icono de cada uno (validados en Rust) y entrada «Equipo» en la
 // leyenda; sus tareas recientes son nodos `tarea` enlazados a él.
+// v1.15: con `centro` (nodo.js), el clic en un nodo ya no abre el tooltip fijado: el centro del grafo se transforma en el panel con su
+// detalle (`memoria.nodo`); el nodo y sus relacionados se resaltan y, mientras el panel está abierto, el hover solo resalta (sin tooltip).
 import {iconoSvg, colorDe} from './especialistas.js';
 
 export const TIPOS = {
@@ -45,7 +47,7 @@ export function icono(forma, col) {
 }
 const corta = (s) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > MAX_ETQ ? s.slice(0, MAX_ETQ - 1).trimEnd() + '…' : s; };
 
-export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
+export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos, centro: pc}) {
   const $ = (id) => document.getElementById(id);
   const capa = $('gcapa'), tip = $('gtip'), ley = $('gley'), vacio = $('gvacio'), resumen = $('gres');
   let g = null;                 // grafo normalizado (nodos, aristas, actualizado)
@@ -79,7 +81,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
       if (porId.has(a.de) && porId.has(a.a)) { vecinos.get(a.de).push(a.a); vecinos.get(a.a).push(a.de); }
     }
     if (hover && !porId.has(hover)) hover = null;
-    if (fijado && !porId.has(fijado)) { fijado = null; }
+    if (fijado && !porId.has(fijado) && !pc?.abierto()) { fijado = null; }
     // etiquetas DOM (una por nodo distinto de «yo»), reutilizando las existentes
     const vivos = new Set();
     for (const n of g?.nodos || []) {
@@ -103,6 +105,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
     } else if (yoEl) { yoEl.remove(); yoEl = null; }
     pintarLeyenda();
     escena.setGrafo(g);        // la escena llama a colocar() tras el encuadre
+    if (pc?.abierto()) { escena.resaltar(fijado, pc.relacionados()); ocultarTip(); return; }
     if (fijado || hover) mostrarTip(fijado || hover);
     else ocultarTip();
   }
@@ -146,8 +149,11 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
     const ocupado = [];
     if (lr) ocupado.push({x: lr.left - 6, y: lr.top - 6, w: lr.width + 12, h: lr.height + 12});
     for (const o of (obstaculos && obstaculos()) || []) ocupado.push({x: o.left - 6, y: o.top - 6, w: o.width + 12, h: o.height + 12});
-    // «yo»: debajo del núcleo
-    if (yoEl) {
+    const cr = pc?.rect();   // v1.15: el panel del centro tapa las etiquetas que caen debajo
+    if (cr) ocupado.push({x: cr.left - 4, y: cr.top - 4, w: cr.width + 8, h: cr.height + 8});
+    // «yo»: debajo del núcleo (v1.15: oculto mientras el panel del centro ocupa la esfera)
+    if (yoEl) yoEl.classList.toggle('off', !!pc?.abierto());
+    if (yoEl && !pc?.abierto()) {
       const w = yoEl.offsetWidth, h = yoEl.offsetHeight;
       const r = {x: centro.x - w / 2, y: centro.y + 14, w, h};
       yoEl.style.transform = `translate(${Math.round(r.x)}px,${Math.round(r.y)}px)`;
@@ -179,7 +185,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
         if (ocupado.some((o) => o.id !== p.id && solapa(r, o))) continue;
         ok = r; break;
       }
-      if (ok || p.id === foco) {
+      if (ok || (p.id === foco && !cr)) {
         const r = ok || der;
         el.style.transform = `translate(${Math.round(r.x)}px,${Math.round(r.y)}px)`;
         el.classList.remove('off');
@@ -188,6 +194,7 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
       el.classList.toggle('foco', p.id === foco);
       el.classList.toggle('tenue', !!foco && p.id !== foco && !vecinos.get(foco)?.includes(p.id));
     }
+    if (pc?.abierto()) return;
     if (fijado || hover) mostrarTip(fijado || hover, true);
   }
 
@@ -210,8 +217,9 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
   function setHover(id) {
     if (id === hover) return;
     hover = id;
-    escena.resaltar(fijado || hover);
     document.body.classList.toggle('sobre-nodo', !!hover);
+    if (pc?.abierto()) { escena.resaltar(hover || fijado, hover ? null : pc.relacionados()); colocar(); return; }
+    escena.resaltar(fijado || hover);
     colocar();
     if (fijado || hover) mostrarTip(fijado || hover); else ocultarTip();
   }
@@ -258,13 +266,23 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
   function ocultarTip() { tip.hidden = true; tip.dataset.id = ''; }
   function fijar(id) {
     if (!porId.has(id)) return false;
-    fijado = id; escena.resaltar(id); colocar(); mostrarTip(id);
+    fijado = id;
+    if (pc) { ocultarTip(); pc.abrir(id, porId.get(id), (vecinos.get(id) || []).map((x) => porId.get(x)).filter(Boolean)); escena.resaltar(id, pc.relacionados()); colocar(); return true; }
+    escena.resaltar(id); colocar(); mostrarTip(id);
     return true;
   }
+  /** v1.15: el panel del centro abrió un nodo que no está en el grafo (relacionado fuera del grafo) o cambió sus relacionados. */
+  function marcar(id) {
+    fijado = id && porId.has(id) ? id : null;
+    escena.resaltar(fijado, pc?.relacionados()); colocar();
+  }
   function soltar() {
-    if (!fijado) return false;
-    fijado = null; escena.resaltar(hover); colocar();
-    if (hover) mostrarTip(hover); else ocultarTip();
+    const habia = !!fijado || !!pc?.abierto();
+    if (!habia) return false;
+    fijado = null;
+    if (pc?.abierto()) pc.cerrar();
+    escena.resaltar(hover); colocar();
+    if (hover && !pc) mostrarTip(hover); else ocultarTip();
     return true;
   }
   const enEscena = (e) => e.target.tagName === 'CANVAS' || e.target === document.body || e.target.id === 'escena';
@@ -274,14 +292,19 @@ export function iniciarGrafo({escena, cmd, panel, debug, log, obstaculos}) {
     const id = nodoEn(e.clientX, e.clientY);
     if (id) { if (fijado === id) soltar(); else fijar(id); }
     else soltar();
+    if (pc?.abierto() || id) e.preventDefault();   // v1.15: el clic en la escena no le quita el foco al panel del centro
   });
   document.addEventListener('mouseleave', () => setHover(null));
 
   return {
     conexion(c) { if (c) pedir(0); },
     evento(nombre) { if (nombre === 'memoria.cambio') pedir(250); },
-    colocar, fijar, soltar, recargar: () => pedir(0),
-    fijado: () => !!fijado,
+    colocar, fijar, soltar, marcar, recargar: () => pedir(0),
+    fijado: () => !!fijado || !!pc?.abierto(),
+    /** v1.15: nodo del grafo (o undefined), vecinos y si está */
+    nodo: (id) => porId.get(id),
+    vecinosDe: (id) => (vecinos.get(id) || []).map((x) => porId.get(x)).filter(Boolean),
+    primero: (tipo) => g?.nodos.find((n) => n.tipo === tipo)?.id || null,
     n: () => (g?.nodos.length || 0),
   };
 }

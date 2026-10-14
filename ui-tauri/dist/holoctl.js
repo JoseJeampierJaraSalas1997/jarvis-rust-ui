@@ -121,6 +121,7 @@ export function iniciarHoloCtl({T, cmd, log, prueba, medios, atencion}) {
   /** Al conectar: el estado del backend (auto y, si la pidió por voz antes de abrir la app, visible). */
   async function conexion(c) {
     if (!c) return;
+    try { const c2 = await cmd('conversacion.continua.estado', {}); continua = !!c2.activo; pintar(); } catch { /* backend sin v1.15 */ }
     const r = await aBackend('holo.estado');
     if (r?.visible && !visible) abrir('voz', r.modo);
   }

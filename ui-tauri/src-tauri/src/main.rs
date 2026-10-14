@@ -75,6 +75,15 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         "tarea.cancelar" => validar_cancelar_tarea(&datos).map_err(|e| format!("invalido: {e}"))?,
         // v1.13: equipo.listar va vacío
         "equipo.listar" => json!({}),
+        // v1.14: ejecutor — responder solo {solicitud_id, nonce, aprobar}; procesos vacío; el resto solo {proceso_id}
+        "ejecutor.responder" => validar_responder_ejecutor(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "ejecutor.procesos" => json!({}),
+        "ejecutor.detener" | "ejecutor.suscribir" | "ejecutor.desuscribir" | "ejecutor.abrir_url" =>
+            validar_id_proceso(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        // v1.15: detalle y narración de un nodo (solo el id); manos libres permanente (solo {activo}; el estado va vacío)
+        "memoria.nodo" | "memoria.nodo.narrar" => validar_id_nodo(&datos, &nombre).map_err(|e| format!("invalido: {e}"))?,
+        "conversacion.continua.set" => validar_set_continua(&datos).map_err(|e| format!("invalido: {e}"))?,
+        "conversacion.continua.estado" => json!({}),
         // v1.16: galería (filtros validados; obtener solo el id) y pantalla flotante (contenido opcional)
         "medios.lista" => validar_lista_medios(&datos).map_err(|e| format!("invalido: {e}"))?,
         "medios.obtener" => validar_obtener_medio(&datos).map_err(|e| format!("invalido: {e}"))?,
@@ -84,6 +93,7 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
         _ => datos,
     };
     let flujo_id = datos.get("flujo_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let id_nodo = datos.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let medio_id = datos.get("medio_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let r = enviar_cmd_crudo(&app, nombre.clone(), datos).await?;
     // v1.10: todas las respuestas de flujos (y la del estudio por carpetas) validadas con la forma del backend real
@@ -129,6 +139,22 @@ async fn enviar_cmd(app: State<'_, App>, nombre: String, datos: Value) -> Result
             if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI equipo.listar: {d} especialistas descartados"); }
             return normalizar_listar_equipo(&r).map_err(n);
         }
+        // v1.14: ejecutor (procesos mal formados descartados; la cola del log al suscribirse, validada)
+        "ejecutor.procesos" => {
+            let d = descartados_procesos(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI ejecutor.procesos: {d} procesos descartados"); }
+            return normalizar_procesos(&r).map_err(n);
+        }
+        "ejecutor.suscribir" => return normalizar_suscribir(&r).map_err(n),
+        "ejecutor.responder" | "ejecutor.detener" | "ejecutor.desuscribir" | "ejecutor.abrir_url" => return Ok(normalizar_objeto(&r)),
+        // v1.15: detalle de nodo validado y recortado (bloques mal formados descartados), narración y modo continuo
+        "memoria.nodo" => {
+            let d = descartados_nodo(&r);
+            if d > 0 && env_si("JARVIS_UI_DEBUG") { eprintln!("UI memoria.nodo: {d} bloques descartados"); }
+            return normalizar_nodo(&r, &id_nodo).map_err(n);
+        }
+        "memoria.nodo.narrar" => return normalizar_narrar(&r).map_err(n),
+        "conversacion.continua.set" | "conversacion.continua.estado" => return normalizar_continua(&r, &nombre).map_err(n),
         _ => {}
     }
     // v1.4: historial y repos llegan validados (entradas mal formadas descartadas)
@@ -173,7 +199,7 @@ async fn enviar_cmd_crudo(app: &State<'_, App>, nombre: String, datos: Value) ->
     match &app.modo {
         Modo::Bus(c) => {
             let c = c.clone();
-            tauri::async_runtime::spawn_blocking(move || c.enviar(&nombre, datos, TIMEOUT_CMD))
+            tauri::async_runtime::spawn_blocking(move || { let t = timeout_de(&nombre); c.enviar(&nombre, datos, t) })
                 .await.map_err(|e| format!("interno: {e}"))?
         }
         Modo::Sim(s) => s.lock().unwrap().cmd(&nombre, &datos),
