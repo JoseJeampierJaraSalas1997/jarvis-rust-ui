@@ -259,6 +259,10 @@ Clave GSettings nueva: `medios-dir` (s, `''`).
   `ModeloWidget` (estado, último intercambio, flujos, estudio, comandos con `id` único, vencimientos; lee las aprobaciones y la reunión del
   `ModeloIsla` compartido), fecha/hora en español, recorte con elipsis, posición por defecto y ajuste al monitor. Test: `tests/widget.test.mjs`.
 - `vista-widget.js` (v1.10): la parte St/Clutter del widget (tarjeta, burbuja, arrastre, capas, temporizadores).
+- `ajustes.js`: GSettings tolerante a un esquema desfasado. Cada clave se comprueba con `settings_schema.has_key()`; si el esquema cargado no la tiene
+  (JS nuevo con el `gschemas.compiled` de antes), se usa su valor por defecto y lo escrito queda en memoria, en vez de tumbar `enable()`
+  con «GSettings key … not found» (14/10, `widget-plegado`). Las preferencias se saltan las filas de las claves que falten. Tests:
+  `tests/ajustes.test.mjs` (defectos = esquema XML, claves usadas) y `tests/sintaxis.test.mjs` (todos los módulos parsean).
 - `orbe.js`: el orbe tiene 6 capas (halo, anillo punteado, arcos, partículas, onda y núcleo) pintadas con Cairo **una sola vez**. Por cuadro solo cambian el giro, la escala y la opacidad de las capas (transformaciones de Clutter en la GPU), así que no se rasteriza nada en cada frame.
 - `extension.js`: actor `St` en `Main.layoutManager.uiGroup` (por encima de las ventanas). Usa un `Clutter.Timeline` ligado al reloj de cuadros del compositor, que **solo existe mientras la isla está visible**, y `ease()` para las transiciones (respeta solo «reducir animaciones»).
 - **Bus**: cliente NDJSON de `$XDG_RUNTIME_DIR/jarvis/bus-v1.sock` (`hola` con `suscribir: estado.*, tts.*, turno.*, despertar.*, reunion.*`; desde v1.9, `atencion.*, delegacion.*, archivos.*, sistema.*, estudio.*` para saber cuándo se resuelve una solicitud; desde v1.10, `flujo.*` para el widget;
@@ -335,6 +339,9 @@ gnome-extensions info jarvis-overlay@jarvis.local       # State: ACTIVE
 gsettings --schemadir "$DEST/schemas" reset-recursively org.gnome.shell.extensions.jarvis-overlay
 ```
 
+- **No hay instalador versionado**: son estos pasos a mano. Compila siempre los esquemas sobre la copia instalada (`glib-compile-schemas "$DEST/schemas"`)
+  y cierra sesión: hasta entonces GNOME sigue con el código y el esquema que cargó al entrar. Si el esquema cargado no tiene una clave que
+  el JS pide, la extensión arranca con su valor por defecto y lo dice en el journal (`el esquema cargado no tiene la clave …`).
 - **Si `~/.local/.../jarvis-overlay@jarvis.local` es un enlace simbólico** a otro worktree (p. ej. `~/jarvis-personal/rust-bench/...`), el paso 2 lo sustituye por una copia de esta rama. Si prefieres un enlace: `ln -sfn "$PWD/jarvis-overlay@jarvis.local" "$DEST"`. Recuerda volver a compilar los esquemas y cerrar sesión.
 - **Comprobaciones rápidas**:
   - `gdbus call --session --dest local.jarvis.Overlay --object-path /local/jarvis/Overlay --method org.freedesktop.DBus.Properties.Get local.jarvis.Overlay Diagnostico` muestra la fase, si está conectada al bus y si hay timers (en reposo: `"timeline":false,"temporizadores":[]`).
