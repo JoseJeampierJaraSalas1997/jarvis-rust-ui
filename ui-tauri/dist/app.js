@@ -24,6 +24,8 @@
 // encender Jarvis», solo al pulsarlo). La app es de una sola instancia (relanzarla muestra esta ventana: evento «instancia»).
 // v1.19: «Escucha lo que yo escucho» (escucha.js: interruptor «Escucha» de la cabecera → `escucha.continua`, que refleja `escucha.estado`;
 // tarjetas `escucha.tarjeta` agrupadas en la conversación; las tareas `tipo:"escucha"` se pintan con las etapas de v1.18 en tareas.js).
+// Cabecera «Prioridades + Más» (barra.js): el estado y los interruptores, fijos a la izquierda; los paneles por prioridad y lo que no cabe,
+// al menú «⋯ Más» (los mismos botones); lo activo (reunión, flujo, tareas en curso…) siempre a la vista.
 import {iniciarEscena} from './escena.js';
 import {QUIETO_MS} from './fotogramas.js';
 import {iniciarVoz} from './voz.js';
@@ -49,6 +51,7 @@ import {iniciarControl} from './control.js';
 import {iniciarEncender} from './encender.js';
 import {iniciarNavegacion} from './navegacion.js';
 import {iniciarEscucha} from './escucha.js';
+import {iniciarBarra} from './barra.js';
 import {textoHerramienta, etiquetaHerramienta, familia, estadoDetalle, detalleLegible, nombreBase, INICIO_VIA, marcaVision} from './agente.js';
 
 const T = window.__TAURI__;
@@ -584,6 +587,7 @@ async function autotest() {
   // voz:<fase>, esc, fuera, cerrado); «!man:<acción>[:arg]» (clic, estado:na|off|on|pausa, aviso:0|1, ok, olvidar)
   // v1.19: «!esc:<acción>[:arg]» (escucha.js: switch, oculto, estado:na|off|on|pausa, clic, title, tarjetas:n, grupos:n, abrir[:i], pista, mas,
   // info); las tareas de escucha usan «!tar:etapa[:n]»
+  // cabecera: «!barra:<acción>[:arg]» (barra.js: abrir, cerrar, mas:N espera N paneles en «Más», en:<id>,barra|mas, info)
   // v1.18: «!nav:<acción>[:arg]» (navegacion.js: indicador[:n], clic, cerrar, n:N, nmin:N, buscar:<t>, vaciar, perfil:<p>, dia:<d>, tema:<t>,
   // olvidar[:i], olvidardom[:i], todo, si, no, abrir[:i], modo:<perfil>,<modo>, nueva, fila[:i], info); en tareas.js «!tar:etapa|pausar|
   // pausada|informe|informeburbuja|avance» y en nodo.js «!nodo:pagina|informe»
@@ -596,7 +600,7 @@ async function autotest() {
     pasos.shift(); logUi && logUi(`instancia: ventana principal visible=${vis}`); return setTimeout(autotest, 300);
   }
   for (const [pre, mod] of [['!pc:', control], ['!art:', artefactos], ['!preg:', preguntas], ['!sis:', sistema], ['!est:', estudio], ['!flu:', flujos], ['!tar:', tareas], ['!equ:', equipo], ['!eje:', ejecutor],
-    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo], ['!nav:', navegacion], ['!esc:', escucha]]) {
+    ['!nodo:', nodo], ['!man:', manos], ['!med:', medios], ['!holo:', holo], ['!nav:', navegacion], ['!esc:', escucha], ['!barra:', barra]]) {
     if (!p.startsWith(pre)) continue;
     const [accion, ...resto] = p.slice(pre.length).split(':');
     const ms = mod.prueba(accion, resto.join(':'));
@@ -736,6 +740,8 @@ const escucha = iniciarEscucha({cmd, errorLegible, log: logUi, prueba: !!cfg.aut
   decir: (t) => { if (!conectado || ocupado() || grabando || enviando) { aviso('Jarvis está ocupado; prueba en un momento.'); return false; } $('txt').value = t; autoAltura(); enviarTexto(); return true; }});
 const holo = T ? iniciarHoloCtl({T, cmd, log: logUi, prueba: !!cfg.autotest, medios, atencion: (d) => atencion(d), encender: () => encender.resaltar()})
   : {evento() {}, conexion() {}, prueba: null};
+// ---------- cabecera: qué paneles caben y cuáles van a «Más» (recalcula sola con el ancho y con el estado de cada chip) ----------
+const barra = iniciarBarra({rm: RM, log: logUi}) || {prueba: () => 100, abierto: () => false};
 // La extensión GNOME pide abrir el panel de tareas (clic en la fila de tarea o en el aviso del widget): al arrancar y al ganar el foco
 async function pedidoPanel() {
   if (!T) return;

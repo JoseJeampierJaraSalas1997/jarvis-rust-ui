@@ -12,7 +12,6 @@
 #navb .navb-c{display:none;font:500 11px var(--mono)}
 @keyframes navb-latido{0%,100%{opacity:1}50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){#navb[data-e=aprende] .navb-p{animation:none}}
-@media (max-width:1500px){#navb .navb-l{display:none}#navb .navb-c{display:inline}}
 
 /* ---------- sección Navegación (capa sobre la escena, como la galería) ---------- */
 #pnav{position:fixed;z-index:7;left:16px;top:64px;bottom:16px;right:calc(var(--pw) + 32px);display:flex;flex-direction:column;

@@ -41,7 +41,6 @@
 #flub .fbt{font:500 11.5px var(--mono);font-variant-numeric:tabular-nums;color:#D4F7B2}
 #flub[data-e=espera]{border-color:rgba(255,178,56,.7)}#flub[data-e=espera] .fbt{color:#FFE2A8}
 #flub[data-e=err]{border-color:rgba(232,184,74,.6)}
-@media (max-width:1140px){#flu>span{display:none}}
 
 /* ---------- tarjeta: borrador de flujo ---------- */
 .fcard,.fres{--cc:rgba(166,235,106,.7);position:relative;align-self:stretch;display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;border:1px solid var(--cc);border-radius:10px;
@@ -219,10 +218,8 @@ body.con-flujo.con-estudio #gley{bottom:calc(var(--estudio-h,0px) + var(--flujo-
 .ec-c input:disabled,.fl-conf input:disabled{opacity:.6}
 #pflu .mini.prim span{color:inherit;letter-spacing:0}
 
-/* ---------- cabecera: con Flujos y los chips de estudio/flujo no cabe todo en 1440 px ---------- */
+/* ---------- cabecera: chips de una línea y sin encogerse (lo que no cabe lo pasa barra.js al menú «Más») ---------- */
 #hdr .chip{white-space:nowrap;flex:none}
-@media (max-width:1560px){#hdr .atajo{display:none}}
-@media (max-width:1360px){#arts>span,#flu>span{display:none}}
 
 /* v1.10 B (backend real): confirmar el borrado de un flujo (flujo.borrar.solicitud) — tarjeta con el patrón de solicitud.js */
 .scard.fbcard{--cc:rgba(255,90,90,.7)}

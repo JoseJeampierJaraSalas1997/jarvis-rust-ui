@@ -1,0 +1,44 @@
+/* Cabecera «Prioridades + Más» (barra.js). A la izquierda, fijos, el estado y los interruptores; detrás, #hdr-zona con los paneles por
+   orden de prioridad, el botón «⋯ Más ▾» y la chuleta de atajos (solo si cabe todo). Lo que no cabe lo mueve barra.js al menú, así que
+   ya no hacen falta las reglas por ancho que escondían el texto de los chips o la chuleta (quitadas de v19, v110, v112-v114, v116, v118). */
+#hdr{gap:10px}
+#hdr .marca{flex:none}
+#hdr-zona{flex:1 1 0;min-width:0;align-self:stretch;display:flex;align-items:center;gap:8px}
+#hdr-zona .atajo{margin-left:auto;flex:none;white-space:nowrap}
+#hdr-mas-w{flex:none;display:flex}
+
+/* ---------- botón «⋯ Más ▾» (mismo aspecto que los chips de paneles) ---------- */
+#hdr-mas{position:relative;gap:5px;padding:0 9px 0 10px;color:var(--tx2);border-color:var(--line);cursor:pointer;font-size:12px;font-weight:600;background:var(--panel)}
+#hdr-mas:hover{border-color:var(--a1);color:var(--tx)}
+#hdr-mas[aria-expanded="true"]{border-color:var(--a1);color:var(--tx);background:rgba(0,212,255,.12)}
+#hdr-mas svg{width:14px;height:14px}
+#hdr-mas .mas-car{width:11px;height:11px;margin-left:-1px;transition:transform .15s}
+#hdr-mas[aria-expanded="true"] .mas-car{transform:rotate(180deg)}
+/* punto: hay algo activo (late) o con novedades escondido en «Más» */
+#hdr-mas .mas-punto{position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--a2);box-shadow:0 0 8px var(--a2)}
+#hdr-mas[data-punto=activo]{border-color:rgba(0,229,176,.6);color:var(--tx)}
+#hdr-mas[data-punto=activo] .mas-punto{animation:latido 1.6s ease-in-out infinite}
+#hdr-mas.rm .mas-punto{animation:none}
+
+/* ---------- menú: los mismos chips, como filas ---------- */
+#hdr-mas-menu{position:fixed;z-index:9;min-width:210px;max-width:min(380px,calc(100vw - 16px));overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:6px;
+ background:var(--panel2);border:1px solid var(--line2);border-radius:10px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+ box-shadow:0 0 0 1px rgba(0,0,0,.5),0 14px 40px rgba(0,0,0,.5),0 0 36px rgba(0,136,255,.16);animation:entra .14s ease-out}
+#hdr-mas-menu::before{content:"";position:absolute;top:-1px;left:-1px;width:14px;height:14px;border:2px solid var(--a1);border-right:0;border-bottom:0;
+ border-top-left-radius:10px;pointer-events:none}
+/* :where() deja la especificidad en un id: gana a la base de cada chip (#tar{…}) pero no a sus estados (#tar[data-e=curso]{…}) */
+#hdr-mas-menu :where(.chip){width:100%;height:34px;flex:none;justify-content:flex-start;gap:10px;padding:0 12px 0 10px;border-radius:6px;
+ border-color:transparent;background:transparent;font-size:12.5px;text-align:left}
+#hdr-mas-menu :where(.chip):hover,#hdr-mas-menu :where(.chip):focus-visible{background:rgba(0,212,255,.1);border-color:var(--line2);color:var(--tx)}
+#hdr-mas-menu :where(.chip):focus-visible{outline-offset:-2px}
+/* contadores, cronos y puntos de estado, a la derecha de la fila */
+#hdr-mas-menu .rn-bt,#hdr-mas-menu .dest,#hdr-mas-menu .fbt,#hdr-mas-menu .ebt,#hdr-mas-menu .tar-n,#hdr-mas-menu .pro-n{margin-left:auto}
+#hdr-mas-menu .tar-p,#hdr-mas-menu .equ-p{position:static;margin-left:auto;flex:none}
+#hdr-mas-menu .tar-n:not([hidden])~.tar-p{margin-left:0}
+#hdr-mas-menu #holob[data-e=auto]::after{position:static;margin-left:auto;flex:none}
+#hdr-mas-menu .navb-p{margin:0 4px 0 4px}
+
+/* ---------- compacta (barra.js): si lo activo y «Más» no caben (1280 px con reunión, flujo y tareas; ventana mínima), el logotipo sin
+   la palabra «JARVIS». Solo entonces: en el caso normal la marca se queda entera ---------- */
+#hdr.compacta .marca span{display:none}
+@media (prefers-reduced-motion:reduce){#hdr-mas-menu{animation:none}#hdr-mas .mas-car{transition:none}}
