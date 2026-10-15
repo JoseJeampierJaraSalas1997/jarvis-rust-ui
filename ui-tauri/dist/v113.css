@@ -10,7 +10,6 @@
 #equ[data-e=curso]{border-color:rgba(143,180,255,.7);color:var(--tx)}
 #equ .equ-p{position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;box-shadow:0 0 8px currentColor;animation:latido 1.6s ease-in-out infinite}
 #equ .equ-p[hidden]{display:none}
-@media (max-width:1360px){#equ .equ-l{display:none}}
 
 /* ---------- panel ---------- */
 #pequ{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:50%;transform:translate(-50%,-50%);width:min(860px,calc(100vw - var(--pw) - 72px));

@@ -10,7 +10,6 @@
 #holob[data-e=on] svg,#holob[data-e=mini] svg{color:#02121A}
 #holob[data-e=auto]{border-color:rgba(0,212,255,.6);color:var(--tx)}
 #holob[data-e=auto]::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--a2);box-shadow:0 0 8px var(--a2)}
-@media (max-width:1500px){#med .med-l,#holob .holob-l{display:none}}
 
 /* ---------- sección Medios: capa sobre la escena (la conversación sigue a la derecha) ---------- */
 #pmed{position:fixed;z-index:7;left:16px;top:64px;bottom:16px;right:calc(var(--pw) + 32px);display:flex;flex-direction:column;

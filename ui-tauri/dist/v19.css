@@ -170,6 +170,3 @@
  .es-giro,#estu[data-e=curso] svg,.es-barra.indet i{animation:none}
 }
 body.con-estudio #gley{bottom:calc(var(--estudio-h,0px) + 26px)}
-/* cabecera estrecha (ventana mínima 900 px): fuera la chuleta de atajos y, si hace falta, el texto de «Artefactos» */
-@media (max-width:1240px){#hdr .atajo{display:none}}
-@media (max-width:1040px){#arts>span{display:none}#hdr{gap:10px}}

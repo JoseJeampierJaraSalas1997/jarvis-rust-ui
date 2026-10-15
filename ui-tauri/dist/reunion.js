@@ -12,6 +12,7 @@
 // Todo el texto del backend entra con textContent o por el markdown seguro (md.js); nunca como HTML.
 import {renderMarkdown, copiarTexto} from './md.js';
 import {mmss, duracionLegible} from './deleg.js';
+import {anclaDe} from './barra.js';
 
 const MAX_SEGMENTOS = 600;       // filas de transcripción en el DOM (las más antiguas se quitan)
 const MAX_CONSEJOS = 30;
@@ -105,7 +106,7 @@ export function iniciarReunion({cmd, errorLegible, agregar, logEl, aviso, alCamb
     if (vista === 'terminar' && (!reu || reu.terminando)) return;
     focoPop = document.activeElement;
     pop.dataset.v = vista; pop.hidden = false; boton.setAttribute('aria-expanded', 'true');
-    const r = boton.getBoundingClientRect();
+    const r = anclaDe(boton).getBoundingClientRect();   // si «Reunión» está en el menú «Más» de la cabecera, bajo «Más»
     pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
     $('rn-pop-msg').textContent = '';
     if (vista === 'iniciar') { $('rn-tit-in').value = ''; $('rn-tit-in').focus(); } else $('rn-no').focus();

@@ -63,7 +63,6 @@
 #pro[data-e=curso]{border-color:rgba(61,220,151,.65);color:var(--tx)}
 #pro .pro-n{min-width:18px;height:18px;padding:0 5px;display:inline-grid;place-items:center;border-radius:9px;background:var(--xp);color:#04140C;
  font:700 11px var(--mono);font-variant-numeric:tabular-nums}
-@media (max-width:1360px){#pro .pro-l{display:none}}
 
 /* ---------- panel «Procesos» ---------- */
 #ppro{position:fixed;z-index:8;left:calc((100vw - var(--pw) - 32px)/2);top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - var(--pw) - 72px));

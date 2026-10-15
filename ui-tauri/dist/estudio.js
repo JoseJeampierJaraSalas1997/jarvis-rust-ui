@@ -13,6 +13,7 @@
 //   ninguna. Sin `carpetas` (backend v1.9) la tarjeta es la de antes.
 import {tamLegible} from './archivos.js';
 import {duracionLegible} from './deleg.js';
+import {anclaDe} from './barra.js';
 
 export const FASES = {
   inventario: 'Haciendo el inventario', extraccion: 'Leyendo archivos', extrayendo: 'Leyendo archivos', texto: 'Leyendo archivos',
@@ -310,7 +311,7 @@ export function iniciarEstudio({cmd, errorLegible, solicitudes, agregar, logEl, 
   $('es-stop').addEventListener('click', () => { confirmando = true; pintar(); $('es-no').focus(); });
   $('es-no').addEventListener('click', () => { confirmando = false; pintar(); $('es-stop').focus(); });
   $('es-si').addEventListener('click', (e) => { if (e.isTrusted) accion('estudio.cancelar'); });
-  $('es-min').addEventListener('click', () => { oculto = true; pintar(); btn.focus(); });
+  $('es-min').addEventListener('click', () => { oculto = true; pintar(); anclaDe(btn).focus(); });   // en «Más»: el foco, al botón «Más»
   $('es-cerrar').addEventListener('click', () => { clearTimeout(tFin); prog = null; fin = null; pintar(); });
   btn.addEventListener('click', () => { oculto = !oculto; pintar(); });
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape' && confirmando) { e.preventDefault(); e.stopPropagation(); confirmando = false; pintar(); } });
