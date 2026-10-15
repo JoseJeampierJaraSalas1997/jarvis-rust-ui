@@ -88,6 +88,7 @@ fn ventana(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let (Some(x), Some(y)) = (p.x, p.y) { b = b.position(x as f64, y as f64); }
     let w = b.build().map_err(|e| format!("interno: {e}"))?;
     permitir_cors(&w);
+    crate::vigilar_proceso_web(&w);   // también tiene su proceso web
     let h = app.clone();
     w.on_window_event(move |ev| match ev {
         tauri::WindowEvent::Moved(pos) => {

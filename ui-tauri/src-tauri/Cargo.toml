@@ -25,9 +25,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
 
-# Captura de la ventana para verificación (solo con JARVIS_UI_CAPTURA): mismas versiones que usa wry.
+# Captura de la ventana para verificación (solo con JARVIS_UI_CAPTURA) y `web-process-terminated` (v2_20; wry ya activa v2_38):
+# mismas versiones que usa wry.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "=2.0.2", default-features = false }
+webkit2gtk = { version = "=2.0.2", default-features = false, features = ["v2_20"] }
 cairo-rs = { version = "0.18", default-features = false }
 
 [features]

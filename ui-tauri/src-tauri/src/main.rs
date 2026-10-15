@@ -3,8 +3,10 @@
 //! Variables: JARVIS_BUS_SOCK=<ruta>, JARVIS_UI_SIM=1 (conversación simulada) | ciclo (turnos en bucle, para medir)
 //! | modulos, JARVIS_UI_DEBUG=1 (HUD de fps/latencia), JARVIS_UI_CAPTURA=<ruta.ppm> (captura de la ventana tras
 //! el primer turno, o a los JARVIS_UI_CAPTURA_MS ms; solo pruebas), JARVIS_UI_AUTOTEST=<texto> (la UI envía ese texto al conectar, solo pruebas).
+//! WEBKIT_DISABLE_DMABUF_RENDERER: si no viene definida, la app la pone a 1 antes de iniciar GTK (ver `ui_core::estabilidad`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
@@ -21,6 +23,8 @@ enum Modo { Bus(Arc<Conexion>), Sim(Arc<Mutex<Sim>>), Modulos }
 struct App { modo: Modo }
 /// v1.17: cuándo se lanzó por última vez «Volver a encender Jarvis».
 struct Encendido(Mutex<Option<Instant>>);
+/// La app se está cerrando: una caída del proceso web ya no se recarga (ver `vigilar_proceso_web`).
+static SALIENDO: AtomicBool = AtomicBool::new(false);
 
 fn env_si(k: &str) -> bool { matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("si") | Ok("sí")) }
 
@@ -384,7 +388,43 @@ fn guardar_ppm(s: cairo::Surface, ruta: &str) -> Result<(), String> {
     std::fs::write(ruta, out).map_err(|e| e.to_string())
 }
 
+/// Si el proceso web de WebKitGTK muere (`web-process-terminated`; el 14/10, dentro del driver EGL de NVIDIA), recarga la vista al
+/// cabo de `RECARGA_ESPERA`, como mucho `RECARGAS_MAX` veces por `RECARGAS_VENTANA` (`LimiteRecargas`), y lo deja en el log. No
+/// recarga durante el cierre ni si lo terminó la propia app (`TerminatedByApi`). Una vez por ventana: la principal y la `holo`.
+#[cfg(target_os = "linux")]
+pub(crate) fn vigilar_proceso_web(w: &tauri::WebviewWindow) {
+    let etiqueta = w.label().to_string();
+    let r = w.with_webview(move |pw| {
+        use webkit2gtk::{WebProcessTerminationReason as Motivo, WebViewExt};
+        let limite = std::cell::RefCell::new(LimiteRecargas::default());
+        pw.inner().connect_web_process_terminated(move |wv, motivo| {
+            let (que, recargable) = match motivo {
+                Motivo::Crashed => ("se cayó", true),
+                Motivo::ExceededMemoryLimit => ("superó el límite de memoria", true),
+                Motivo::TerminatedByApi => ("lo terminó la app", false),
+                _ => ("terminó (motivo desconocido)", true),
+            };
+            if SALIENDO.load(Ordering::SeqCst) { eprintln!("UI webview {etiqueta}: el proceso web {que} durante el cierre; no recargo"); return; }
+            if !recargable { eprintln!("UI webview {etiqueta}: el proceso web {que}; no recargo"); return; }
+            let mut l = limite.borrow_mut();
+            if !l.permitir(Instant::now()) {
+                eprintln!("UI webview {etiqueta}: el proceso web {que}; NO recargo: ya van {RECARGAS_MAX} recargas en {} s", RECARGAS_VENTANA.as_secs());
+                return;
+            }
+            eprintln!("UI webview {etiqueta}: el proceso web {que}; recargo la vista ({}/{RECARGAS_MAX} en {} s)", l.recientes(), RECARGAS_VENTANA.as_secs());
+            let wv = wv.clone();
+            webkit2gtk::glib::timeout_add_local_once(RECARGA_ESPERA, move || { if !SALIENDO.load(Ordering::SeqCst) { wv.reload(); } });
+        });
+    });
+    if let Err(e) = r { eprintln!("UI webview: no pude vigilar el proceso web ({e})"); }
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn vigilar_proceso_web(_w: &tauri::WebviewWindow) {}
+
 fn main() {
+    // Antes de iniciar GTK (y de crear hilos): sin el renderer DMA-BUF de WebKitGTK, que se caía en el driver EGL de NVIDIA
+    let puestas = fijar_entorno_webkit();
+    if !puestas.is_empty() && env_si("JARVIS_UI_DEBUG") { eprintln!("UI entorno WebKitGTK: {} (no venían del lanzador)", puestas.join(", ")); }
     // v1.17: el lanzador (`flock` + `exec`) nos deja su candado abierto; si lo guardáramos, relanzar desde el menú saldría sin hacer nada
     instancia::soltar_candado_lanzador();
     let sim = std::env::var("JARVIS_UI_SIM").unwrap_or_default();
@@ -428,6 +468,7 @@ fn main() {
             if w.label() != "main" { return; }
             match ev {
                 tauri::WindowEvent::CloseRequested { .. } => {
+                    SALIENDO.store(true, Ordering::SeqCst);
                     if let Some(h) = w.app_handle().get_webview_window(holo::ETIQUETA) { let _ = h.hide(); }
                 }
                 tauri::WindowEvent::Destroyed => {
@@ -482,13 +523,17 @@ fn main() {
                         |l| eprintln!("[bus] {l}")));
                 }
             }
-            if let Some(w) = app.get_webview_window("main") { holo::permitir_cors(&w); }
+            if let Some(w) = app.get_webview_window("main") { holo::permitir_cors(&w); vigilar_proceso_web(&w); }
             if let Some(l) = escucha { instancia::escuchar(l, app.handle().clone()); }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error al iniciar tauri");
     app.run(move |_h, ev| {
-        if let tauri::RunEvent::Exit = ev { if let instancia::Instancia::Primera(_, ruta) = &unica { let _ = std::fs::remove_file(ruta); } }
+        if let tauri::RunEvent::ExitRequested { .. } = ev { SALIENDO.store(true, Ordering::SeqCst); }
+        if let tauri::RunEvent::Exit = ev {
+            SALIENDO.store(true, Ordering::SeqCst);
+            if let instancia::Instancia::Primera(_, ruta) = &unica { let _ = std::fs::remove_file(ruta); }
+        }
     });
 }

@@ -41,6 +41,9 @@ pub use v118::*;
 /// v1.19: «Escucha lo que yo escucho» (interruptor «Escucha», tarjetas `escucha.tarjeta` y análisis de lo que suena).
 pub mod v119;
 pub use v119::*;
+/// Estabilidad de la webview: sin el renderer DMA-BUF de WebKitGTK y recarga limitada si se cae el proceso web.
+pub mod estabilidad;
+pub use estabilidad::*;
 
 pub const ESTADOS: &[&str] = &["inactivo", "escuchando", "pensando", "hablando", "urgente", "pausado", "error"];
 /// Estados que F1 emite de verdad (urgente/pausado están en el esquema pero F1 no los emite).
