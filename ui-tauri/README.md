@@ -17,7 +17,10 @@ __NV_DISABLE_EXPLICIT_SYNC=1 JARVIS_UI_SIM=1 ./target/release/ui-tauri
 python3 ../tests/bus_falso.py &      # $XDG_RUNTIME_DIR/jarvis/bus-app-test.sock
 __NV_DISABLE_EXPLICIT_SYNC=1 JARVIS_BUS_SOCK=$XDG_RUNTIME_DIR/jarvis/bus-app-test.sock ./target/release/ui-tauri
 ```
-Si WebKit falla en NVIDIA/Wayland, añadir `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+La app pone `WEBKIT_DISABLE_DMABUF_RENDERER=1` antes de iniciar GTK si no viene definida (el proceso web de WebKitGTK se caía en el driver
+EGL de NVIDIA; `=0` para probar con el renderer DMA-BUF). Si aun así el proceso web muere (`web-process-terminated`), la ventana recarga
+la vista, como mucho 3 veces por minuto, y lo deja en stderr (`UI webview main: el proceso web se cayó; recargo la vista (1/3 en 60 s)`).
+Ver `src-tauri/src/estabilidad.rs`.
 
 **Mi voz** (contrato app-v1 §v1.1): botón en la cabecera con el estado del perfil (sin perfil / activa / desactivada /
 no disponible). Abre un panel modal con `perfil.estado`, el interruptor «Solo responder a mi voz» (`perfil.activar`),
@@ -366,6 +369,7 @@ Controles: Enter envía, Shift+Enter salto de línea; micrófono = `escucha.ptt`
 | `JARVIS_UI_LANZADOR` | v1.17: lanzador de «Volver a encender Jarvis» (pruebas: uno falso). Por defecto `~/jarvis-personal/wt-app/scripts/jarvis-app` |
 | `JARVIS_UI_REDUCIR_ANIMACIONES=1` | v1.17: fuerza «reducir animaciones» (además de prefers-reduced-motion) |
 | `JARVIS_UI_INSTANCIA_SOCK` | v1.17: socket de instancia única (por defecto `$XDG_RUNTIME_DIR/jarvis/ui.sock`) |
+| `WEBKIT_DISABLE_DMABUF_RENDERER` | Si falta, la app la pone a `1` (caídas del proceso web en el driver EGL de NVIDIA); definida (p. ej. `0`) se respeta |
 | `JARVIS_UI_CAPTURA` (+`_MS`) | Solo pruebas: guarda la ventana en PPM (snapshot de WebKit) tras el primer turno o a los N ms; con pasos `!captura:x` → `<ruta>-x.ppm` |
 
 ## Núcleo Rust (`src-tauri/src/lib.rs`, `main.rs`)

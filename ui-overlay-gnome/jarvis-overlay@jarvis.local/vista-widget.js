@@ -27,7 +27,7 @@ const etiqueta = (clase, props = {}) => {
 };
 
 export class VistaWidget {
-    /** @param ext la extensión: _s (GSettings), _st (St.Settings), _modelo (ModeloIsla), _enviar(), _abrirApp(), _conn, _nivel */
+    /** @param ext la extensión: _s (AjustesSeguros: GSettings con defectos si el esquema está desfasado), _st (St.Settings), _modelo (ModeloIsla), _enviar(), _abrirApp(), _conn, _nivel */
     constructor(ext) {
         this._ext = ext; this._s = ext._s; this._st = ext._st;
         this.modelo = new ModeloWidget(ext._modelo);
@@ -380,8 +380,8 @@ export class VistaWidget {
             const tc = md.textoContinua;   // v1.15
             this._etqContinua.visible = !!tc; this._etqContinua.text = tc ? `● ${tc}` : '';
             this._etqContinua.style_class = 'jarvis-widget-continua' + (md.continua?.activo ? '' : ' pausa');
-            const te = md.textoEscucha;   // v1.19
-            this._etqEscucha.visible = !!te; this._etqEscucha.text = te ? `● ${te}` : '';
+            const esc = md.textoEscucha;   // v1.19 (no `te`: ya es el del estudio, más abajo en este bloque)
+            this._etqEscucha.visible = !!esc; this._etqEscucha.text = esc ? `● ${esc}` : '';
             this._etqEscucha.style_class = 'jarvis-widget-escucha' + (md.isla.escuchando ? '' : ' pausa');
             const on = md.escuchaEncendida;
             this._btnEscucha.visible = md.escuchaSoportada === true && md.estado !== 'desconectado';

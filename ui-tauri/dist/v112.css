@@ -12,7 +12,6 @@
  font:700 11px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:0}
 #tar .tar-p{display:none;position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--tk-ok);box-shadow:0 0 8px var(--tk-ok)}
 #tar[data-e=nuevo] .tar-p{display:block}
-@media (max-width:1360px){#tar .tar-l{display:none}}
 
 /* ---------- burbuja: «En segundo plano…» ---------- */
 .tbg{white-space:normal;margin-top:9px;padding:8px 10px 9px;border:1px solid rgba(143,180,255,.4);border-radius:8px;background:rgba(143,180,255,.07);

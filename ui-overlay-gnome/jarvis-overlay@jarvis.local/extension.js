@@ -34,6 +34,7 @@ import {Orbe} from './orbe.js';
 import {VistaWidget} from './vista-widget.js';
 import {esHolo, posicionValida, posicionInicial} from './holo.js';
 import {ControlEscritorio} from './control.js';
+import {AjustesSeguros} from './ajustes.js';
 
 const DBUS_XML = `<node><interface name="local.jarvis.Overlay">
   <method name="SetEstado"><arg type="s" direction="in" name="estado"/></method>
@@ -58,7 +59,11 @@ const APP_JARVIS = ['ui-tauri', 'local.jarvis.app', 'jarvis'];
 
 export default class JarvisOverlay extends Extension {
     enable() {
-        this._s = this.getSettings();
+        // GSettings a través de AjustesSeguros: con un esquema desfasado (Wayland no recarga la extensión sin cerrar sesión) una clave
+        // que falte da su valor por defecto en vez de tumbar enable() (14/10: `widget-plegado`). Ver ajustes.js.
+        let s = null;
+        try { s = this.getSettings(); } catch (e) { console.warn(`[jarvis-overlay] sin esquema GSettings (${e.message}): valores por defecto`); }
+        this._s = new AjustesSeguros(s);
         this._modelo = new ModeloIsla();
         this._cola = []; this._nivel = 0; this._nivelObj = 0; this._tPrev = 0; this._tUltEnv = 0;
         this._fuente = 'ninguna'; this._mostrada = false; this._vista = null;
@@ -560,13 +565,15 @@ export default class JarvisOverlay extends Extension {
 
     _conectarAtajo() {
         if (this._atajoActivo) { Main.wm.removeKeybinding('atajo'); this._atajoActivo = false; }
+        // mutter lee la clave con la API de C, que no la comprueba: con un esquema que no la tenga, ni se intenta
+        if (!this._s.tiene('atajo')) { console.warn("[jarvis-overlay] atajo NO registrado: el esquema cargado no tiene la clave 'atajo'"); return; }
         const accels = this._s.get_strv('atajo'); if (!accels.length) return;
         const c = this._conflictos(accels);
         if (c.length && !this._s.get_boolean('forzar-atajo')) {
             console.warn(`[jarvis-overlay] atajo ${accels} NO registrado: choca con ${c.join(', ')}. Cambia 'atajo' o activa 'forzar-atajo'.`);
             return;
         }
-        Main.wm.addKeybinding('atajo', this._s, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.ALL, () => this._alternar());
+        Main.wm.addKeybinding('atajo', this._s.crudo, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.ALL, () => this._alternar());
         this._atajoActivo = true;
     }
 

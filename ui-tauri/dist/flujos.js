@@ -19,6 +19,7 @@
 //   ejecución en curso (pasos, paso actual y qué espera).
 import {renderMarkdown} from './md.js';
 import {duracionLegible, mmss} from './deleg.js';
+import {anclaDe} from './barra.js';
 
 export const ACCIONES = {
   conversar: 'Conversar', buscar_web: 'Búsqueda web', tarea_agente: 'Tarea (agente)', crear_artefacto: 'Crear artefacto',
@@ -662,7 +663,7 @@ export function iniciarFlujos({cmd, errorLegible, agregar, decir, logEl, log, pr
   $('fe-stop').addEventListener('click', () => { confirmando = true; pintarEj(); $('fe-no').focus(); });
   $('fe-no').addEventListener('click', () => { confirmando = false; pintarEj(); $('fe-stop').focus(); });
   $('fe-si').addEventListener('click', (e) => { if (e.isTrusted) cancelar(); });
-  $('fe-min').addEventListener('click', () => { ocultoEj = true; pintarEj(); chip.focus(); });
+  $('fe-min').addEventListener('click', () => { ocultoEj = true; pintarEj(); anclaDe(chip).focus(); });   // en «Más»: el foco, al botón «Más»
   $('fe-cerrar').addEventListener('click', () => { clearTimeout(tFin); actual = null; pintarEj(); });
   chip.addEventListener('click', () => { ocultoEj = !ocultoEj; pintarEj(); });
   pe.addEventListener('keydown', (e) => { if (e.key === 'Escape' && confirmando) { e.preventDefault(); e.stopPropagation(); confirmando = false; pintarEj(); } });
